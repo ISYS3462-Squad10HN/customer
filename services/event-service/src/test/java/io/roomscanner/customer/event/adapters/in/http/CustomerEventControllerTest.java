@@ -51,6 +51,7 @@ class CustomerEventControllerTest {
   private final JsonMapper json = JsonMapper.builder().build();
   private EmbeddedDatabase db;
   private MockMvc mvc;
+  private CustomerEventController controller;
   private JdbcEventStore events;
   private JdbcClient sql;
   private RegionalEvent event;
@@ -91,7 +92,53 @@ class CustomerEventControllerTest {
                     ? Optional.of(seoul)
                     : Optional.empty(),
             service);
-    mvc = MockMvcBuilders.standaloneSetup(new CustomerEventController(catalogue, service)).build();
+    controller = new CustomerEventController(catalogue, service);
+    mvc = MockMvcBuilders.standaloneSetup(controller).build();
+  }
+
+  @Test
+  void privateGatewayHandoffPreservesCustomerAndAdminAuthorization() throws Exception {
+    UUID other = UUID.randomUUID();
+    var gateway = new EventGatewaySession("event-fixture", java.time.Clock.systemUTC());
+    var app = MockMvcBuilders.standaloneSetup(controller).addFilters(gateway).build();
+    app.perform(get("/events"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                .contentTypeCompatibleWith("application/json"))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                .string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+        .andExpect(jsonPath("$.message").value("Sign in to continue."))
+        .andExpect(jsonPath("$.traceId").isNotEmpty());
+    app.perform(hop(put(favorite()), owner, "CUSTOMER")).andExpect(status().isOk());
+    app.perform(hop(get("/events/favorites"), owner, "CUSTOMER"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].eventId").value(event.id().toString()));
+    app.perform(hop(get("/events/favorites"), other, "CUSTOMER"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(0));
+    app.perform(hop(delete(favorite()), other, "CUSTOMER")).andExpect(status().isNoContent());
+    app.perform(hop(get("/events/favorites"), owner, "CUSTOMER"))
+        .andExpect(jsonPath("$.items[0].eventId").value(event.id().toString()));
+
+    period = Optional.empty();
+    app.perform(hop(get(detail()), owner, "CUSTOMER")).andExpect(status().isForbidden());
+    app.perform(hop(get(detail()), owner, "ADMIN")).andExpect(status().isOk());
+    app.perform(hop(get(detail()), owner, "ADMIN").header("Authorization", "Bearer fixture"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  private MockHttpServletRequestBuilder hop(
+      MockHttpServletRequestBuilder req, UUID customer, String role) {
+    return req.header("X-Event-Gateway", "event-fixture")
+        .header("X-Customer-Id", customer.toString())
+        .header("X-Customer-Role", role)
+        .header("X-Session-Id", UUID.randomUUID().toString())
+        .header("X-Token-Id", UUID.randomUUID().toString())
+        .header(
+            "X-Session-Expires-At", Long.toString(Instant.now().plusSeconds(300).getEpochSecond()));
   }
 
   @ParameterizedTest

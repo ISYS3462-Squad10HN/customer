@@ -509,8 +509,11 @@ public class PartnerOutcomes {
             && !quote.cancellationPolicy().isBlank());
     long total = minorUnits(quote.total());
     long perNight = minorUnits(quote.pricePerNight());
+    // PMS Part 1 Money applies unchanged to newly accepted Part 2 quotes.
+    // Existing orders and refunds continue to use their recorded currency.
     require(
-        quote.total().equals(quote.subtotal())
+        "USD".equals(quote.total().currency())
+            && quote.total().equals(quote.subtotal())
             && quote.total().currency().equals(quote.pricePerNight().currency())
             && total == Math.multiplyExact(perNight, (long) nights * stay.roomQuantity()));
     requireOwnersPaymentPage(order.squadCode(), quote.paymentUrl());
