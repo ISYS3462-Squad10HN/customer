@@ -80,6 +80,30 @@ the Commerce provider flag. Those require separate application acceptance.
 Run `python3 scripts/deploy/testing/test_apply.py` on Linux and build the
 `testing` target of `infra/docker/discovery.fixture.Dockerfile` for the fixture tests.
 
+### Paired PP fixture mode (source prerequisite only)
+
+The standalone fixture-process property `fixture.provider.mode` defaults to
+`offline`. Its separate `paired` source guard excludes the PP catalogue,
+bookings, event suggestions and payout fixture beans; contradictory PP-only
+feature switches, including the USD quote-cutover initializer, fail startup.
+PMS fixtures keep their existing independent setting and their own broker
+identity. There is no fallback to PP fixtures in paired mode.
+
+The current signed guest apply still manages the offline provider and checks the
+synthetic Tokyo Bay results. This guard does not authorize a mode change in
+Testing, alter Kafka permissions or process retained requests. Before a separate
+reviewed cutover, CP and PP owners must agree the restricted authenticated
+Testing connection, permitted exchange scope, maintenance window, mutually
+exclusive responders and backlog disposition. The paired verification must
+distinguish real PP records from prior fixture traffic. Restore and verify the
+signed offline baseline before normal automated delivery resumes. Production and
+public media delivery are separate.
+
+Even a signed delivery with no new images probes the offline fixture, so it
+cannot overlap a paired window. The booking fixture rebuilds its state from the
+start of the retained request topics without a consumer group. Changing the
+group ID alone does not isolate bookings from a previous window.
+
 ## Testing sign-in
 
 The normal gateway needs the Identity routes from #395. Identity itself also needs
@@ -124,6 +148,8 @@ profile are unchanged.
    phone, reload, sign out and confirm a protected link requires sign-in.
    Verify separate client allowances through the real ingress. Mail delivery
    and SSO require their own setup. Release the lock and resume the controller.
+
+The Identity environment template includes independent, default-off `TESTING_IDENTITY_MAIL_*` settings. Use only the approved Testing sender, DNS client name, HTTPS portal origin and STARTTLS relay configuration, not Production values. In the protected installed Identity file, include both optional SMTP credential lines only for an authenticated Testing relay; omit both otherwise. The same Testing HTTPS portal origin supplies customer avatar links when the profile is enabled, even if mail is off. The isolated stack does not gain a mail connection from these settings. A separately approved relay path and test-mailbox acceptance are prerequisites, and mail stays off without them. Keep activation/reset mail with the Identity outbox, not the shared Inbox, and do not log the link or secrets.
 
 For rollback, restore the previous installed configuration and approved image
 set together. Recheck the signed checkpoint and search. Preserve the keys and
