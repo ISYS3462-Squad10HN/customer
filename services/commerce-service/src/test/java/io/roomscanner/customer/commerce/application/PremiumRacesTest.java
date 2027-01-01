@@ -46,8 +46,18 @@ class PremiumRacesTest extends CommerceDatabaseTest {
   @BeforeEach
   void fixture() {
     when(port.account()).thenReturn("platform");
-    premium = new PremiumMembershipService(jdbc, tx, new CommerceRepository(jdbc), outbox, clock);
+    when(port.acceptsCardTokens()).thenReturn(true);
     payments = new BookingPaymentService(jdbc, tx, port, outbox, clock);
+    premium =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            new CommerceRepository(jdbc),
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("https://portal.example", false),
+            payments,
+            "pk_test_fixture");
   }
 
   private PaymentPort.Result paid(String reference) {
@@ -82,6 +92,90 @@ class PremiumRacesTest extends CommerceDatabaseTest {
             + statuses
             + ")",
         Integer.class);
+  }
+
+  @Test
+  void noOriginRefusesBeforeCreatingAPremiumPayment() {
+    var unavailable =
+        new PremiumMembershipService(
+            jdbc,
+            tx,
+            new CommerceRepository(jdbc),
+            outbox,
+            clock,
+            new PremiumCheckoutDestination("", false),
+            payments,
+            "pk_test_fixture");
+    assertThatThrownBy(() -> unavailable.checkout(customer, "closed-key-0000000000", RETURN))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.status()).isEqualTo(503));
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_payment where customer_id=?",
+                Integer.class,
+                customer))
+        .isZero();
+  }
+
+  @Test
+  void unavailableNormalCardInputLeavesNoUnpaidPaymentOrReservedKey() {
+    when(port.acceptsCardTokens()).thenReturn(false);
+    String attempt = "closed-card-key-000000";
+    assertThatThrownBy(() -> premium.checkout(customer, attempt, RETURN))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.code()).isEqualTo("CARD_PAYMENTS_OFF"));
+    assertThat(purchases("'REQUIRES_ACTION'")).isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where customer_id=? and operation='PREMIUM'",
+                Integer.class,
+                customer))
+        .isZero();
+    verifyNoInteractions(outbox);
+
+    when(port.acceptsCardTokens()).thenReturn(true);
+    var accepted = premium.checkout(customer, attempt, RETURN);
+    when(port.acceptsCardTokens()).thenReturn(false);
+    assertThat(premium.checkout(customer, attempt, RETURN)).isEqualTo(accepted);
+    assertThatThrownBy(() -> premium.checkout(customer, "other-closed-key-00000", RETURN))
+        .isInstanceOfSatisfying(
+            CommerceError.class, error -> assertThat(error.code()).isEqualTo("CARD_PAYMENTS_OFF"));
+    assertThat(purchases("'REQUIRES_ACTION'")).isOne();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where customer_id=? and operation='PREMIUM'",
+                Integer.class,
+                customer))
+        .isOne();
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void absentOrNonSandboxKeyCannotReserveANormalPremiumPayment() {
+    for (String key : new String[] {"", "pk_test_", "pk_live_fixture", "pk_test_bad key"}) {
+      var unavailable =
+          new PremiumMembershipService(
+              jdbc,
+              tx,
+              new CommerceRepository(jdbc),
+              outbox,
+              clock,
+              new PremiumCheckoutDestination("https://portal.example", false),
+              payments,
+              key);
+      assertThatThrownBy(() -> unavailable.checkout(customer, "no-sandbox-key-00000", RETURN))
+          .isInstanceOfSatisfying(
+              CommerceError.class,
+              error -> assertThat(error.code()).isEqualTo("CARD_PAYMENTS_OFF"));
+    }
+    assertThat(purchases("'REQUIRES_ACTION'")).isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from commerce_booking_request where customer_id=? and operation='PREMIUM'",
+                Integer.class,
+                customer))
+        .isZero();
+    verifyNoInteractions(outbox);
   }
 
   @Test
