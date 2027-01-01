@@ -64,6 +64,8 @@ class NotificationCursorRouteTest {
           () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
     }
     properties.add("GATEWAY_COMMERCE_SECRET", () -> SECRET);
+    properties.add("GATEWAY_EVENT_SECRET", () -> "event-fixture-secret");
+    properties.add("GATEWAY_NOTIFICATION_SECRET", () -> "inbox-fixture-secret");
   }
 
   private static HttpServer fixtureServer(String service) throws IOException {
@@ -94,6 +96,15 @@ class NotificationCursorRouteTest {
                     : h.containsKey("X-Commerce-Gateway") ? "unexpected" : "absent");
             response.set("X-Fixture-Cookie", String.valueOf(h.containsKey("Cookie")));
             response.set("X-Fixture-Role", String.valueOf(h.containsKey("X-Customer-Role")));
+            response.set(
+                "X-Fixture-Engagement-Hop",
+                "event-fixture-secret".equals(h.getFirst("X-Event-Gateway"))
+                        && !h.containsKey("X-Notification-Gateway")
+                    ? "event"
+                    : "inbox-fixture-secret".equals(h.getFirst("X-Notification-Gateway"))
+                            && !h.containsKey("X-Event-Gateway")
+                        ? "inbox"
+                        : "absent");
             if (path.equals("/notifications/stream")) {
               if (STALE.equals(h.getFirst("Last-Event-ID"))) {
                 request.sendResponseHeaders(410, -1);
@@ -141,6 +152,8 @@ class NotificationCursorRouteTest {
               .header("X-Customer-Id", UUID.randomUUID().toString())
               .header("X-Commerce-Gateway", "forged")
               .header("X-Customer-Role", "ADMIN")
+              .header("X-Event-Gateway", "forged")
+              .header("X-Notification-Gateway", "forged")
               .header("Cookie", "rs_refresh=fixture")
               .method(method, HttpRequest.BodyPublishers.noBody());
       if (token != null) request.header("Authorization", "Bearer " + token);
@@ -213,11 +226,13 @@ class NotificationCursorRouteTest {
       assertThat(result.headers().firstValue("Cache-Control")).contains("no-store");
       assertThat(result.headers().firstValue("X-Fixture-Path")).contains(parts[1]);
       assertThat(result.headers().firstValue("X-Fixture-Method")).contains(parts[0]);
-      assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("true");
-      assertThat(result.headers().firstValue("X-Fixture-Customer")).contains("absent");
+      assertThat(result.headers().firstValue("X-Fixture-Bearer")).contains("false");
+      assertThat(result.headers().firstValue("X-Fixture-Customer")).contains(CUSTOMER.toString());
       assertThat(result.headers().firstValue("X-Fixture-Hop")).contains("absent");
       assertThat(result.headers().firstValue("X-Fixture-Cookie")).contains("false");
-      assertThat(result.headers().firstValue("X-Fixture-Role")).contains("false");
+      assertThat(result.headers().firstValue("X-Fixture-Role")).contains("true");
+      assertThat(result.headers().firstValue("X-Fixture-Engagement-Hop"))
+          .contains(parts[1].startsWith("/events") ? "event" : "inbox");
     }
     int prior = SEEN.get();
     for (var operation :
