@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Deterministic SMTP transaction and isolated setup checks without a live service."""
 import asyncio
+from contextlib import ExitStack, contextmanager
 from email import policy
 from email.message import EmailMessage
 import importlib.util
+import hashlib
+import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
@@ -151,6 +155,8 @@ class MailTransactionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SetupReadinessTest(unittest.TestCase):
+    JVM_OPTIONS = ("JAVA_TOOL_OPTIONS=-Xmx256m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12"
+                   " -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12")
     def layout(self):
         network = {"Internal": True, "Driver": "bridge",
                    "Options": {"com.docker.network.bridge.name": "br-rs508-mail"},
@@ -163,7 +169,7 @@ class SetupReadinessTest(unittest.TestCase):
                     "Config": {"Labels": {"com.docker.compose.project": ready.PROJECT,
                                           "com.docker.compose.service": "identity-service"},
                                "Env": ["roomscanner.identity.mail.enabled=false",
-                                       "roomscanner.identity.sandbox-only=true"]},
+                                       "roomscanner.identity.sandbox-only=true", self.JVM_OPTIONS]},
                     "Mounts": [{"Type": "bind", "Source": ready.STORE, "RW": False,
                                 "Destination": "/etc/roomscanner/mail/ca.p12"}]}
         return network, identity
@@ -193,6 +199,26 @@ class SetupReadinessTest(unittest.TestCase):
                     identity["Config"]["Env"] = []
                 with self.assertRaises(RuntimeError):
                     ready.check_layout(network, identity)
+
+    def test_running_identity_must_use_the_expected_jvm_truststore(self):
+        options = self.JVM_OPTIONS
+        invalid = ([],
+                   [options.replace("/etc/roomscanner/mail/ca.p12", "/tmp/other.p12")],
+                   [options.replace("trustStorePassword=changeit", "trustStorePassword=wrong")],
+                   [options.replace("trustStoreType=PKCS12", "trustStoreType=JKS")],
+                   [options.replace(" -Djavax.net.ssl.trustStoreType=PKCS12", "")],
+                   [options, options],
+                   [options + " -Djavax.net.ssl.trustStore=/tmp/other.p12"],
+                   [options + " -Djavax.net.ssl.trustStoreProvider=unexpected"],
+                   [options, "JDK_JAVA_OPTIONS=-Djavax.net.ssl.trustStore=/tmp/other.p12"],
+                   [options, "_JAVA_OPTIONS=-Djavax.net.ssl.trustStoreType=JKS"])
+        for index, settings in enumerate(invalid):
+            for allowing_mail in (False, True):
+                with self.subTest(case=index, preflight=allowing_mail):
+                    network, identity = self.layout()
+                    identity["Config"]["Env"] = identity["Config"]["Env"][:2] + settings
+                    with self.assertRaisesRegex(RuntimeError, "Identity JVM mail truststore"):
+                        ready.check_layout(network, identity, allow_enabled=allowing_mail)
 
     def test_truststore_must_be_root_owned_regular_and_not_writable_by_others(self):
         path = Path(ready.STORE)
@@ -255,6 +281,114 @@ class SetupReadinessTest(unittest.TestCase):
                 patch.object(Path, "read_text", return_value='{"network":"old"}'):
             with self.assertRaisesRegex(RuntimeError, "stale"):
                 ready.preflight(accounts)
+
+
+class TruststoreReadinessTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.directory = Path(cls.temp.name)
+        for name in ("expected", "other"):
+            keypair, ca, store = (cls.directory / (name + suffix)
+                                  for suffix in ("-key.p12", ".crt", ".p12"))
+            cls.keytool("-genkeypair", "-alias", name, "-dname", "CN=Fixture " + name,
+                        "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "2",
+                        "-ext", "BC=ca:true", "-keystore", str(keypair),
+                        "-storetype", "PKCS12", "-storepass", "changeit", "-keypass", "changeit")
+            cls.keytool("-exportcert", "-rfc", "-alias", name, "-keystore", str(keypair),
+                        "-storetype", "PKCS12", "-storepass", "changeit", "-file", str(ca))
+            cls.keytool("-importcert", "-noprompt", "-alias", name, "-file", str(ca),
+                        "-keystore", str(store), "-storetype", "PKCS12", "-storepass", "changeit")
+        # The real store retains the JVM's ordinary trusted roots alongside the sandbox CA.
+        cls.keytool("-importcert", "-noprompt", "-alias", "additional-root",
+                    "-file", str(cls.directory / "other.crt"),
+                    "-keystore", str(cls.directory / "expected.p12"),
+                    "-storetype", "PKCS12", "-storepass", "changeit")
+        (cls.directory / "corrupt.p12").write_bytes(b"not a PKCS12 truststore")
+
+    @staticmethod
+    def keytool(*args):
+        subprocess.run(["keytool", *args], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30)
+
+    @contextmanager
+    def deployment(self, name, mounted_name=None):
+        store = self.directory / (name + ".p12")
+        mounted = self.directory / ((mounted_name or name) + ".p12")
+        ca = self.directory / "expected.crt"
+        accounts = ",".join(sorted(ACCOUNTS))
+        real_run = subprocess.run
+        probes = []
+        with tempfile.TemporaryDirectory(dir=self.directory) as scratch, ExitStack() as stack:
+            recipients = Path(scratch) / "recipients"
+            recipients.write_text(accounts, encoding="ascii")
+            receipt = Path(scratch) / "ready.json"
+            for attribute, value in (("STORE", str(store)), ("CA", str(ca)), ("CERT", str(ca)),
+                                     ("RECIPIENTS", recipients), ("RECEIPT", receipt)):
+                stack.enter_context(patch.object(ready, attribute, value))
+            network, identity = SetupReadinessTest().layout()
+            network["Id"] = "synthetic-network"
+            identity["Config"]["Env"].append("roomscanner.identity.sandbox-emails=" + accounts)
+            stack.enter_context(patch.object(ready, "check_store"))
+            stack.enter_context(patch.object(ready, "check_recipients", return_value=(1, 2, 3)))
+            stack.enter_context(patch.object(ready, "active_units"))
+            stack.enter_context(patch.object(ready, "inspect", side_effect=lambda kind, _: (
+                network if kind == "network" else identity)))
+            stack.enter_context(patch.object(ready.sys, "argv", ["ready"]))
+            stack.enter_context(patch.object(ready.os, "geteuid", return_value=0, create=True))
+
+            def command(args, **kwargs):
+                if args[0] == "nsenter":
+                    probes.append(args)
+                    return subprocess.CompletedProcess(args, 0)
+                self.assertEqual(args[:5], ["docker", "exec", "--user", "10001:10001", "identity"])
+                self.assertEqual(kwargs["stdout"], subprocess.PIPE)
+                self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+                if args[5] == "sha256sum":
+                    self.assertEqual(args[6:], [ready.MOUNTED_STORE])
+                    output = hashlib.sha256(mounted.read_bytes()).hexdigest() + "  " + ready.MOUNTED_STORE + "\n"
+                    return subprocess.CompletedProcess(args, 0, output.encode("ascii"))
+                self.assertEqual(args[5], "keytool")
+                local = args[5:]
+                self.assertEqual(local[local.index("-keystore") + 1], ready.MOUNTED_STORE)
+                local[local.index("-keystore") + 1] = str(mounted)
+                return real_run(local, **kwargs)
+
+            stack.enter_context(patch.object(ready.subprocess, "run", side_effect=command))
+            yield accounts, receipt, network, identity, probes
+
+    def test_matching_trusted_ca_is_required_before_readiness_and_preflight(self):
+        with self.deployment("expected") as (accounts, receipt, _, _, probes):
+            ready.main()
+            self.assertTrue(receipt.is_file())
+            ready.preflight(accounts)
+            self.assertEqual(len(probes), 1)
+
+    def test_corrupt_wrong_ca_and_non_trusted_entry_cannot_pass_either_gate(self):
+        for name in ("corrupt", "other", "expected-key"):
+            with self.subTest(store=name), self.deployment(name) as (accounts, receipt, network, identity, probes):
+                with self.assertRaisesRegex(RuntimeError, "mail truststore"):
+                    ready.main()
+                self.assertFalse(receipt.exists())
+                self.assertFalse(probes)
+                # Old readiness could issue this otherwise current proof without parsing the store.
+                receipt.write_text(json.dumps(ready.proof(network, identity)))
+                with self.assertRaisesRegex(RuntimeError, "mail truststore"):
+                    ready.preflight(accounts)
+                self.assertFalse(probes)
+
+
+    def test_a_changed_host_store_cannot_reuse_an_old_read_only_bind_mount(self):
+        with self.deployment("other", mounted_name="expected") as (accounts, receipt, network, identity, probes):
+            # The mounted certificate is correct, but a later recreation would use the other file.
+            with self.assertRaisesRegex(RuntimeError, "mail truststore mount differs"):
+                ready.main()
+            self.assertFalse(receipt.exists())
+            receipt.write_text(json.dumps(ready.proof(network, identity)))
+            with self.assertRaisesRegex(RuntimeError, "mail truststore mount differs"):
+                ready.preflight(accounts)
+            self.assertFalse(probes)
 
 
 if __name__ == "__main__":

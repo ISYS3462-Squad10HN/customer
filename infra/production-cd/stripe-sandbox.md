@@ -86,7 +86,12 @@ Room booking requires an independently approved partner connection.
    Start the firewall unit, then the sink unit, after the network exists.
    Run `/usr/bin/python3 -IB /usr/local/libexec/rs508-prod-mail-ready.py`
    as root on each host. It checks the network, root-owned truststore, active
-   units, trusted STARTTLS and rejection of another recipient. Stop on failure.
+   units, Identity's expected JVM truststore settings, and that the mounted
+   PKCS12 is readable by the non-root JVM, matches the host file byte for byte,
+   and contains the exact private CA as a trusted certificate entry. It then
+   verifies STARTTLS against that CA and rejection of another recipient.
+   Before enabling mail, preflight rechecks the same truststore and readiness
+   proof. Stop on failure.
 2. Enable the mail flag, Identity registration, sign-in and profile on both
    backends through the approved release path. Registration and activation mail
    are restricted to the four configured synthetic addresses. Password-reset

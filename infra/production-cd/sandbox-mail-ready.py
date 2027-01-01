@@ -4,6 +4,7 @@ import json
 import hashlib
 import os
 import re
+import shlex
 from pathlib import Path
 import smtplib
 import ssl
@@ -16,6 +17,7 @@ PROJECT = "roomscanner-customer-deploy"
 NETWORK = PROJECT + "_rs508-prod-mail"
 IDENTITY = PROJECT + "-identity-service-1"
 STORE = "/etc/roomscanner-production/rs508-prod-mail/ca.p12"
+MOUNTED_STORE = "/etc/roomscanner/mail/ca.p12"
 CA = "/etc/roomscanner-production/rs508-prod-mail/ca.crt"
 CERT = "/etc/roomscanner-production/rs508-prod-mail/server.crt"
 RECIPIENTS = Path("/etc/roomscanner-production/rs508-prod-mail/recipients")
@@ -52,6 +54,53 @@ def check_store(path):
             "untrusted mail truststore")
 
 
+# Keytool reads the Java truststore using the same parser and public password as Identity.
+# The PEM compared below must be a trusted certificate entry, not just part of a key chain.
+PEM_CERTIFICATE = re.compile(r"-----BEGIN CERTIFICATE-----\r?\n"
+                             r"(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----")
+TRUSTED_CERTIFICATE = re.compile(r"(?m)^Entry type: trustedCertEntry\r?\n\r?\n("
+                                 + PEM_CERTIFICATE.pattern + r")")
+
+
+def digest(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def truststore_command(identity, *args):
+    # Read the exact mounted store as the image's non-root application user. The
+    # commands neither change the store nor expose their output to logs.
+    result = subprocess.run(["docker", "exec", "--user", "10001:10001", identity["Id"], *args],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=False)
+    require(result.returncode == 0, "mail truststore cannot be read by Identity")
+    return result.stdout
+
+
+def check_truststore(identity):
+    try:
+        ca_bytes = Path(CA).read_bytes()
+        ca = ca_bytes.decode("ascii").strip()
+        require(PEM_CERTIFICATE.fullmatch(ca), "mail truststore CA must be one PEM certificate")
+        expected = ssl.PEM_cert_to_DER_cert(ca)
+        store_hash = digest(STORE)
+        mounted = truststore_command(identity, "sha256sum", MOUNTED_STORE).decode("ascii").split()
+        require(mounted == [store_hash, MOUNTED_STORE], "mail truststore mount differs from the host file")
+        output = truststore_command(identity, "keytool", "-J-Duser.language=en", "-J-Duser.country=US",
+                                    "-list", "-rfc", "-storetype", "PKCS12",
+                                    "-keystore", MOUNTED_STORE, "-storepass", "changeit")
+        certificates = TRUSTED_CERTIFICATE.findall(output.decode("utf-8"))
+        require(any(ssl.PEM_cert_to_DER_cert(certificate) == expected for certificate in certificates),
+                "mail truststore is missing the exact trusted SMTP CA")
+        return {"store": store_hash, "ca": hashlib.sha256(ca_bytes).hexdigest()}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise RuntimeError("mail truststore verification failed") from None
+
+
+def check_probed_truststore(current, validated):
+    require(all(current[key] == value for key, value in validated.items()),
+            "mail truststore or CA changed during verification")
+
+
 def check_recipients():
     check_directory(RECIPIENTS.parent)
     require(RECIPIENTS.resolve(strict=True) == RECIPIENTS, "noncanonical account list")
@@ -78,6 +127,26 @@ def configured_accounts(identity):
     return entries[0]
 
 
+def check_jvm_truststore(env):
+    message = "unexpected Identity JVM mail truststore configuration"
+    options = [entry.partition("=")[2] for entry in env
+               if entry.partition("=")[0] == "JAVA_TOOL_OPTIONS"]
+    require(len(options) == 1, message)
+    # The signed image uses JAVA_TOOL_OPTIONS; other JVM environment sources could override it.
+    for name in ("JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"):
+        alternatives = [entry.partition("=")[2] for entry in env if entry.partition("=")[0] == name]
+        require(len(alternatives) <= 1 and not any(alternatives), message)
+    expected = {"-Djavax.net.ssl.trustStore": MOUNTED_STORE,
+                "-Djavax.net.ssl.trustStorePassword": "changeit",
+                "-Djavax.net.ssl.trustStoreType": "PKCS12"}
+    try:
+        configured = [option for option in shlex.split(options[0])
+                      if option.startswith("-Djavax.net.ssl.trustStore")]
+    except ValueError:
+        raise RuntimeError(message) from None
+    require(sorted(configured) == sorted(key + "=" + value for key, value in expected.items()), message)
+
+
 def check_layout(network, identity, allow_enabled=False):
     labels = network.get("Labels") or {}
     require(network.get("Internal") is True and network.get("Driver") == "bridge"
@@ -96,7 +165,7 @@ def check_layout(network, identity, allow_enabled=False):
             and labels.get("com.docker.compose.project") == PROJECT
             and labels.get("com.docker.compose.service") == "identity-service",
             "unexpected Identity container")
-    mounts = [m for m in identity["Mounts"] if m["Destination"] == "/etc/roomscanner/mail/ca.p12"]
+    mounts = [m for m in identity["Mounts"] if m["Destination"] == MOUNTED_STORE]
     require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
             and mounts[0]["Source"] == STORE and mounts[0]["RW"] is False,
             "missing read-only mail truststore")
@@ -110,6 +179,7 @@ def check_layout(network, identity, allow_enabled=False):
         if key == "roomscanner.identity.mail.enabled" and not allow_enabled:
             require(value.lower() != "true", "disable Identity mail before checking readiness")
     require(sandbox_only, "Identity must restrict registration to the synthetic account")
+    check_jvm_truststore(env)
     return identity["State"]["Pid"]
 
 
@@ -139,9 +209,6 @@ def active_units():
 
 
 def proof(network, identity):
-    def digest(path):
-        with open(path, "rb") as source:
-            return hashlib.file_digest(source, "sha256").hexdigest()
     return {"network": network["Id"], "store": digest(STORE), "ca": digest(CA), "cert": digest(CERT),
             "recipients": list(check_recipients()),
             "accounts": hashlib.sha256(configured_accounts(identity).encode("ascii")).hexdigest()}
@@ -157,7 +224,9 @@ def preflight(desired):
     network, identity = inspect("network", NETWORK), inspect("container", IDENTITY)
     check_layout(network, identity, allow_enabled=True)
     require(desired == configured_accounts(identity), "desired mail accounts differ from running Identity")
-    require(json.loads(RECEIPT.read_text()) == proof(network, identity), "mail readiness proof is stale")
+    current = proof(network, identity)
+    require(json.loads(RECEIPT.read_text()) == current, "mail readiness proof is stale")
+    check_probed_truststore(current, check_truststore(identity))
 
 
 def main():
@@ -181,11 +250,14 @@ def main():
     check_recipients()
     accounts = configured_accounts(identity)
     require(RECIPIENTS.read_text(encoding="ascii").strip() == accounts, "Identity and mail accounts differ")
+    validated = check_truststore(identity)
     subprocess.run(["nsenter", "--target", str(pid), "--net", "--",
                     "/usr/bin/python3", "-IB", str(Path(__file__).resolve()), "--probe", CA],
                    input=accounts.encode("ascii"), check=True)
+    current = proof(network, identity)
+    check_probed_truststore(current, validated)
     with tempfile.NamedTemporaryFile(mode="w", dir=RECEIPT.parent, delete=False) as output:
-        json.dump(proof(network, identity), output, sort_keys=True)
+        json.dump(current, output, sort_keys=True)
         temp = Path(output.name)
     temp.chmod(0o644)
     temp.replace(RECEIPT)
