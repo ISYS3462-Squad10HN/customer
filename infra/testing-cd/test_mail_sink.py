@@ -144,7 +144,10 @@ class SetupReadinessTest(unittest.TestCase):
         identity = {"Id": "identity", "State": {"Running": True, "Pid": 42},
                     "Config": {"Labels": {"com.docker.compose.project": ready.PROJECT,
                                           "com.docker.compose.service": "identity-service"},
-                               "Env": ["roomscanner.identity.mail.enabled=false"]},
+                               "Env": ["roomscanner.identity.mail.enabled=false",
+                                       "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 "
+                                       "-Djavax.net.ssl.trustStorePassword=changeit "
+                                       "-Djavax.net.ssl.trustStoreType=PKCS12"]},
                     "Mounts": [{"Type": "bind", "Source": ready.STORE, "RW": False,
                                 "Destination": "/etc/roomscanner/mail/ca.p12"}]}
         return network, identity
