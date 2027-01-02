@@ -802,7 +802,10 @@ class Stack:
             }
         return {"services": services}
 
-    def use_images(self, images, changed, provider=False):
+    def use_images(self, images, changed, provider=False, *, rehearsal_mutation=None, reconcile_fixture=True):
+        # The ordinary path keeps its existing behavior. Only the already
+        # authenticated rehearsal supplies the durable per-unit observer.
+        need(reconcile_fixture or rehearsal_mutation is not None, "fixture reconciliation cannot be suppressed")
         overlay = self.image_overlay(images, provider)
         for unit, image in images.items():
             run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
@@ -810,13 +813,24 @@ class Stack:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
         atomic_json(self.overlay, overlay)
         if provider:
-            self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                         PROVIDER, overlay=True, timeout=90)
-            self.verify_provider(images)
+            if reconcile_fixture:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, False)
+                self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                             PROVIDER, overlay=True, timeout=90)
+                self.verify_provider(images)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, True)
+            else:
+                self.verify_provider(images)
         for unit in ORDER:
             if unit in changed:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, False)
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                              unit, overlay=True, timeout=90)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, True)
     def verify_provider(self, images):
         info = self.inspect(PROVIDER)
         need(info["Image"] == images[DISCOVERY] and info["State"]["Running"]

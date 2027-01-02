@@ -242,8 +242,8 @@ class GuestRuntime:
             store.need(data["Image"] == checkpoint["images"][mapped_unit] and
                        labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
                        labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
-                       (allow_stopped or (state["Running"] is True and state["OOMKilled"] is False and
-                       data["RestartCount"] == 0)),
+                       (allow_stopped or (state["Running"] is True and state["Status"] == "running" and
+                       state["OOMKilled"] is False and data["RestartCount"] == 0)),
                        "running rehearsal image, provenance or state changed during configuration verification")
         # A service config hash binds mount paths, not the bytes inside a
         # bind-mounted file. Compare controlled file mounts and, when running,
@@ -305,6 +305,40 @@ class GuestRuntime:
         self._verify_effective_configuration(observed, self._configuration())
         return deepcopy(observed)
 
+    def _mutation_hook(self, direction):
+        def update(unit, complete):
+            self.require_exclusive()
+            record = self.enrollment.ledger.pending()
+            store.need(record is not None and record["pair"] == self.pair,
+                       "rehearsal mutation no longer matches durable intent")
+            expected = deepcopy(record)
+            mutations = expected.setdefault("pending_mutations", {})
+            if complete:
+                store.need(mutations.get(unit) == direction, "unmatched rehearsal mutation completion")
+                del mutations[unit]
+                self.enrollment.ledger.finish_mutation(record["decision"], self.pair, unit, direction)
+            else:
+                mutations[unit] = direction
+                self.enrollment.ledger.begin_mutation(record["decision"], self.pair, unit, direction)
+            # Do not proceed on an uncertain start/finish acknowledgement.
+            store.need(self.enrollment.ledger.pending() == expected,
+                       "rehearsal mutation intent not durably confirmed")
+        return update
+
+    def _baseline_stopped(self, record, unit, data):
+        state = data["State"]
+        if state["Running"] is not False:
+            return False
+        # A stopped old/new-baseline image looks identical after an unrelated
+        # failure and interrupted replacement. Only this consumed decision's
+        # still-pending exact unit operation can establish ownership.
+        store.need(unit in store.mutation_units(record) and
+                   record.get("pending_mutations", {}).get(unit) in ("candidate", "baseline") and
+                   state["Status"] in ("created", "exited") and state["OOMKilled"] is False and
+                   data["RestartCount"] == 0,
+                   "stopped baseline is not a verified transaction-owned intermediate")
+        return True
+
     def replace_candidate(self, pair, units):
         self.require_exclusive()
         store.need(pair == self.pair and set(units) == set(store.replacements(pair)) and
@@ -323,7 +357,8 @@ class GuestRuntime:
             self._image(candidate["images"][unit], unit, candidate, tag=tag)
         self._unchanged_manifest(bundle)
         self._configuration()
-        self.stack.use_images(candidate["images"], units, candidate["fixture"])
+        self.stack.use_images(candidate["images"], units, candidate["fixture"],
+                              rehearsal_mutation=self._mutation_hook("candidate"))
 
     def restore_baseline(self, pair, units):
         self.require_exclusive()
@@ -350,7 +385,10 @@ class GuestRuntime:
                 continue
             actual = data["Image"]
             if actual == image:
-                self._configuration_unit(baseline, config, unit, base_hashes[unit], data)
+                stopped = self._baseline_stopped(record, unit, data)
+                self._configuration_unit(baseline, config, unit, base_hashes[unit], data, allow_stopped=stopped)
+                if stopped:
+                    changed.append(unit)
             else:
                 store.need(unit in units and actual == candidate["images"][unit],
                            "runtime image outside approved rehearsal pair")
@@ -366,11 +404,15 @@ class GuestRuntime:
                 # The exact candidate overlay or changed clients establish a
                 # transaction-owned replacement window. Otherwise an absent
                 # baseline fixture alone is not enough to infer one.
-                store.need(not current_is_baseline or changed,
+                store.need(not current_is_baseline or changed or
+                           record.get("pending_mutations", {}).get(self.api.PROVIDER) in ("candidate", "baseline"),
                            "baseline fixture absent without an observed rehearsal replacement")
                 fixture_changed = True
             elif fixture["Image"] == baseline["images"][self.api.DISCOVERY]:
-                self._configuration_unit(baseline, config, self.api.PROVIDER, base_hashes[self.api.PROVIDER], fixture)
+                stopped = self._baseline_stopped(record, self.api.PROVIDER, fixture)
+                self._configuration_unit(baseline, config, self.api.PROVIDER, base_hashes[self.api.PROVIDER], fixture,
+                                         allow_stopped=stopped)
+                fixture_changed = stopped
             else:
                 store.need(fixture["Image"] == candidate["images"][self.api.DISCOVERY],
                            "fixture image outside approved rehearsal pair")
@@ -393,7 +435,9 @@ class GuestRuntime:
         # Even with zero changed clients the approved baseline overlay/fixture
         # may need restoration. Caller must still verify the complete baseline
         # and require explicit disposition of the unsuccessful rehearsal.
-        self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"])
+        self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"],
+                              rehearsal_mutation=self._mutation_hook("baseline"),
+                              reconcile_fixture=fixture_changed)
 
 
 def run_operator(operation, api, stack, target, state_file, journal_file, enrollment, require_exclusive):

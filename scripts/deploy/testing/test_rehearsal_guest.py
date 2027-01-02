@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import apply as deploy
 import rehearsal_caller as caller
@@ -42,7 +42,7 @@ class RecoveryModel:
         stack.inspect.side_effect = self.inspect
         stack.compose.side_effect = self.compose
         stack.rehearsal_hashes.side_effect = self.render
-        stack.use_images.side_effect = lambda *args: STACK_IMPL.use_images(stack, *args)
+        stack.use_images.side_effect = lambda *args, **kwargs: STACK_IMPL.use_images(stack, *args, **kwargs)
         stack.verify_provider.side_effect = lambda images: self.verify_fixture(images)
         stack.verify_restored_mode.side_effect = lambda images, provider: self.verify_fixture(images)
 
@@ -67,6 +67,9 @@ class RecoveryModel:
                 "org.opencontainers.image.revision": PAIR[side]["source_revisions"][mapped]})
         self.containers[unit] = data
 
+    def stop_container(self, unit, status="exited"):
+        self.containers[unit]["State"].update(Status=status, Running=False)
+
     def inspect(self, unit, *, allow_absent=False, allow_rehearsal_absent=False):
         if unit not in self.containers:
             if allow_absent or allow_rehearsal_absent:
@@ -88,7 +91,17 @@ class RecoveryModel:
             unit = args[6]
             side = "candidate" if present == self.overlays["candidate"] else "baseline"
             self.updates.append((unit, side))
+            forward_stops = {"forward-client-stop": "identity-service", "forward-fixture-stop": deploy.PROVIDER}
+            if side == "candidate" and forward_stops.get(self.interrupt) == unit:
+                self.stop_container(unit)
+                self.interrupt = None
+                raise Interrupted()
             self.set_container(unit, side)
+            restore_stops = {"restore-client-created": "identity-service", "restore-last-created": "api-gateway"}
+            if side == "baseline" and restore_stops.get(self.interrupt) == unit:
+                self.stop_container(unit, "created")
+                self.interrupt = None
+                raise Interrupted()
             if self.interrupt == "fixture" and unit == deploy.PROVIDER and side == "candidate":
                 self.interrupt = None
                 raise Interrupted()
@@ -96,7 +109,8 @@ class RecoveryModel:
         raise AssertionError(f"unexpected synthetic Compose action: {args}")
 
     def verify_fixture(self, images):
-        if self.containers[deploy.PROVIDER]["Image"] != images[deploy.DISCOVERY]:
+        data = self.containers[deploy.PROVIDER]
+        if data["Image"] != images[deploy.DISCOVERY] or not data["State"]["Running"]:
             raise store.Held("synthetic fixture mismatch")
 
 
@@ -362,22 +376,62 @@ class EntryTests(unittest.TestCase):
         candidate_bundle = {"revision": "b" * 40, "base": "a" * 40, "digest": "b" * 64, "images": {
             unit: (self.root / (unit + ".tar.gz"), "tag-" + unit, PAIR["candidate"]["images"][unit], "b" * 40)
             for unit in SCOPE}, "specs": {unit: {"sha256": "d" * 64} for unit in SCOPE}}
+        def verified(_stack, images, _config, fixture):
+            for unit in deploy.PORTS:
+                data = model.containers[unit]
+                if data["Image"] != images[unit] or not data["State"]["Running"]:
+                    raise store.Held("synthetic application not ready")
+            if fixture:
+                model.verify_fixture(images)
+        begin_mutation = store.Ledger.begin_mutation
+        finish_mutation = store.Ledger.finish_mutation
+        def mutate_before_or_after(instance, decision, pair, unit, direction):
+            if model.interrupt == "before-marker" and direction == "candidate":
+                model.interrupt = None
+                raise Interrupted()
+            begin_mutation(instance, decision, pair, unit, direction)
+            if model.interrupt == "after-marker" and direction == "candidate":
+                model.interrupt = None
+                raise Interrupted()
+        def finish_before_or_after(instance, decision, pair, unit, direction):
+            if model.interrupt == "before-marker-completion" and direction == "candidate":
+                model.interrupt = None
+                raise Interrupted()
+            finish_mutation(instance, decision, pair, unit, direction)
+            if model.interrupt == "after-marker-completion" and direction == "candidate":
+                model.interrupt = None
+                raise Interrupted()
         with (patch.object(guest.GuestRuntime, "_configuration", return_value=model.config),
               patch.object(guest.GuestRuntime, "_retained",
                            side_effect=lambda rev: baseline_bundle if rev == "a" * 40 else candidate_bundle),
               patch.object(guest.GuestRuntime, "_unchanged_manifest"),
               patch.object(guest.GuestRuntime, "_image"), patch.object(deploy, "sha", return_value="d" * 64),
               patch.object(deploy, "run"), patch.object(deploy, "atomic_json", side_effect=model.write_overlay),
-              patch.object(deploy, "verify_recovery")):
+              patch.object(deploy, "verify_recovery", side_effect=verified) as complete_health,
+              patch.object(store.Ledger, "begin_mutation", mutate_before_or_after),
+              patch.object(store.Ledger, "finish_mutation", finish_before_or_after)):
             with self.assertRaises(Interrupted):
                 self.command(["--rehearsal", "begin"], operator=True)
-            self.assertEqual(ledger.pending()["stage"], "consumed")
+            restore_phase = interruption.startswith("restore-")
+            self.assertEqual(ledger.pending()["stage"], "candidate-verified" if restore_phase else "consumed")
             self.assertEqual(active.read_bytes(), original)
-            for unit in deploy.PORTS:
-                self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
-            self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["candidate"])
-            expected_fixture = "candidate" if interruption == "fixture" else "baseline"
-            self.assertEqual(model.containers[deploy.PROVIDER]["Image"], PAIR[expected_fixture]["images"][deploy.DISCOVERY])
+            self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")),
+                             model.overlays["baseline" if restore_phase else "candidate"])
+            expected_pending = {
+                "overlay": {}, "fixture": {deploy.PROVIDER: "candidate"},
+                "forward-client-stop": {"identity-service": "candidate"},
+                "forward-fixture-stop": {deploy.PROVIDER: "candidate"},
+                "restore-client-created": {"identity-service": "baseline"},
+                "restore-last-created": {"api-gateway": "baseline"},
+                "before-marker": {}, "after-marker": {deploy.PROVIDER: "candidate"},
+                "before-marker-completion": {deploy.PROVIDER: "candidate"}, "after-marker-completion": {},
+            }[interruption]
+            self.assertEqual(ledger.pending()["pending_mutations"], expected_pending)
+            if not restore_phase:
+                for unit in deploy.PORTS:
+                    self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
+            if interruption in ("before-marker", "after-marker"):
+                self.assertEqual(model.updates, [])
             with self.assertRaises(store.Held):
                 self.command(["--current"])
             if drift == "overlay":
@@ -388,37 +442,55 @@ class EntryTests(unittest.TestCase):
                 model.containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
             elif drift == "fixture-hash":
                 model.containers[deploy.PROVIDER]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
+            elif drift == "unapproved-stopped":
+                model.stop_container("identity-service")
+            elif drift == "outside-stopped":
+                model.stop_container("service-registry")
+            elif drift == "stopped-oom":
+                model.containers["identity-service"]["State"]["OOMKilled"] = True
+            elif drift == "stopped-restart":
+                model.containers["identity-service"]["RestartCount"] = 1
+            elif drift == "stopped-hash":
+                model.containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
+            elif drift == "stopped-provenance":
+                model.containers["identity-service"]["Config"]["Labels"]["org.opencontainers.image.revision"] = "e" * 40
+            before = deepcopy(model.updates)
+            calls_before = self.stack.use_images.call_count
             if drift is not None:
-                before = deepcopy(model.updates)
                 with self.assertRaises(store.Held):
                     self.command(["--rehearsal", "recover"], operator=True)
                 self.assertEqual(model.updates, before)
-                self.stack.use_images.assert_called_once()  # Only the interrupted candidate.
+                self.assertEqual(self.stack.use_images.call_count, calls_before)
                 self.assertEqual(ledger.pending()["stage"], "failed")
                 with self.assertRaises(store.Held):
                     self.command(["--rehearsal", "dispose"], operator=True)
                 with self.assertRaises(store.Held):
                     self.command(["--current"])
                 return
-            # A new invocation must reconstruct authority from the original
-            # protected request and a matching durable consumed decision, not
-            # the lost process's in-memory candidate or a guessed overlay.
             output = self.command(["--rehearsal", "recover"], operator=True)
             self.assertIn("not an active deployment", output)
             self.assertEqual(ledger.pending()["stage"], "unsuccessful")
+            self.assertEqual(ledger.pending()["pending_mutations"], {})
             self.assertEqual(active.read_bytes(), original)
             self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["baseline"])
-            self.assertEqual(model.containers[deploy.PROVIDER]["Image"], PAIR["baseline"]["images"][deploy.DISCOVERY])
-            self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], [], True)
-            self.assertTrue(all(unit == deploy.PROVIDER for unit, _ in model.updates))
-            for unit in deploy.PORTS:
-                self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
+            expected_clients = (["identity-service"] if interruption == "forward-client-stop" else
+                                SCOPE if interruption == "restore-client-created" else
+                                ["api-gateway"] if interruption == "restore-last-created" else [])
+            expected_fixture = interruption in ("fixture", "forward-client-stop", "forward-fixture-stop",
+                                                "before-marker-completion", "after-marker-completion")
+            self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], expected_clients, True,
+                                                     rehearsal_mutation=ANY, reconcile_fixture=expected_fixture)
+            self.assertEqual({unit for unit, side in model.updates[len(before):] if side == "baseline"},
+                             set(expected_clients) | ({deploy.PROVIDER} if expected_fixture else set()))
+            for unit in [*deploy.PORTS, deploy.PROVIDER]:
+                mapped = deploy.DISCOVERY if unit == deploy.PROVIDER else unit
+                self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][mapped])
+                self.assertTrue(model.containers[unit]["State"]["Running"])
+            complete_health.assert_called_with(self.stack, PAIR["baseline"]["images"], model.config, True)
             with self.assertRaises(store.Held):
                 self.command(["--current"])
             self.assertIn("not an active deployment", self.command(["--rehearsal", "dispose"], operator=True))
             ledger.require_settled()
-            # Removal of the source test records is operator-owned and cannot
-            # happen through the actual ordinary entry point.
             with self.assertRaises(store.Held):
                 self.command(["--current"])
             self.request.unlink()
@@ -432,6 +504,30 @@ class EntryTests(unittest.TestCase):
     def test_entry_recovers_after_candidate_fixture_before_first_client(self):
         self.exercise_interrupted_overlay("fixture")
 
+    def test_entry_recovers_transaction_owned_forward_stopped_baseline_client(self):
+        self.exercise_interrupted_overlay("forward-client-stop")
+
+    def test_entry_recovers_transaction_owned_forward_stopped_baseline_fixture(self):
+        self.exercise_interrupted_overlay("forward-fixture-stop")
+
+    def test_entry_recovers_interrupted_restore_before_first_baseline_client_start(self):
+        self.exercise_interrupted_overlay("restore-client-created")
+
+    def test_entry_recovers_only_last_stopped_baseline_client_after_partial_restore(self):
+        self.exercise_interrupted_overlay("restore-last-created")
+
+    def test_entry_recovers_interruption_before_marker_start_write(self):
+        self.exercise_interrupted_overlay("before-marker")
+
+    def test_entry_recovers_interruption_after_marker_start_write(self):
+        self.exercise_interrupted_overlay("after-marker")
+
+    def test_entry_recovers_interruption_before_marker_completion_write(self):
+        self.exercise_interrupted_overlay("before-marker-completion")
+
+    def test_entry_recovers_interruption_after_marker_completion_write(self):
+        self.exercise_interrupted_overlay("after-marker-completion")
+
     def test_entry_interrupted_recovery_refuses_unrelated_overlay(self):
         self.exercise_interrupted_overlay("overlay", drift="overlay")
 
@@ -440,6 +536,24 @@ class EntryTests(unittest.TestCase):
 
     def test_entry_interrupted_recovery_refuses_stale_candidate_fixture_configuration(self):
         self.exercise_interrupted_overlay("fixture", drift="fixture-hash")
+
+    def test_entry_recovery_refuses_in_scope_stopped_without_durable_mutation(self):
+        self.exercise_interrupted_overlay("overlay", drift="unapproved-stopped")
+
+    def test_entry_recovery_refuses_outside_scope_stopped(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="outside-stopped")
+
+    def test_entry_recovery_refuses_oom_killed_stopped_baseline(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-oom")
+
+    def test_entry_recovery_refuses_restarted_stopped_baseline(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-restart")
+
+    def test_entry_recovery_refuses_stopped_baseline_with_wrong_config_hash(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-hash")
+
+    def test_entry_recovery_refuses_stopped_baseline_with_wrong_provenance(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-provenance")
 
 
 class RuntimeTests(unittest.TestCase):
@@ -490,7 +604,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.api.run.call_count, 7)
         for call, unit in zip(self.api.run.call_args_list, SCOPE):
             self.assertEqual(call.args[-1], str(self.root / (unit + ".tar.gz")))
-        self.stack.use_images.assert_called_once_with(PAIR["candidate"]["images"], SCOPE, True)
+        self.stack.use_images.assert_called_once_with(PAIR["candidate"]["images"], SCOPE, True,
+                                                      rehearsal_mutation=ANY)
         self.assertEqual(self.state.read_bytes(), self.original)
 
     def test_candidate_wrong_signed_identity_or_wrong_base_refuses_before_import(self):
@@ -562,7 +677,8 @@ class RuntimeTests(unittest.TestCase):
     def test_baseline_restore_does_not_touch_unrelated_units_or_active_checkpoint(self):
         model = self.restoration_model(current="candidate", running="candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True,
+                                                      rehearsal_mutation=ANY, reconcile_fixture=True)
         self.assertEqual(self.state.read_bytes(), self.original)
         self.stack.use_images.reset_mock()
         model.containers["commerce-service"]["Image"] = "sha256:" + "e" * 64
@@ -585,7 +701,8 @@ class RuntimeTests(unittest.TestCase):
         model = self.restoration_model(current="candidate")
         del model.containers["discovery-service"]
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True,
+                                                      rehearsal_mutation=ANY, reconcile_fixture=False)
         self.stack.use_images.reset_mock()
         real_stack = deploy.Stack(self.root, self.root, engagement=False)
         real_stack.compose = Mock(return_value="")
@@ -600,6 +717,35 @@ class RuntimeTests(unittest.TestCase):
         real_stack.compose.return_value = "a" * 64 + "\n" + "b" * 64
         with self.assertRaises(RuntimeError):
             real_stack.inspect("discovery-service", allow_rehearsal_absent=True)
+
+    def test_true_baseline_stopped_application_or_fixture_without_marker_stays_held(self):
+        model = self.restoration_model()
+        for unit in ("identity-service", deploy.PROVIDER):
+            model.stop_container(unit)
+            with self.assertRaisesRegex(store.Held, "not a verified transaction-owned intermediate"):
+                self.runtime.restore_baseline(PAIR, SCOPE)
+            self.stack.use_images.assert_not_called()
+            model.set_container(unit, "baseline")
+
+    def test_stopped_baseline_with_marker_requires_exact_controlled_mount(self):
+        model = self.restoration_model(current="candidate")
+        self.enrollment.ledger.pending.return_value["pending_mutations"] = {"identity-service": "candidate"}
+        model.stop_container("identity-service")
+        source = str(self.root / "synthetic-controlled-file")
+        target = "/synthetic/ca.p12"
+        self.runtime._controlled_files = {source: "f" * 64}
+        model.config["services"]["identity-service"]["volumes"] = [
+            {"type": "bind", "source": source, "target": target, "read_only": True}]
+        model.containers["identity-service"]["Mounts"] = [
+            {"Type": "bind", "Source": source, "Destination": target, "RW": True}]
+        with self.assertRaisesRegex(store.Held, "controlled configuration mount differs"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        model.containers["identity-service"]["Mounts"][0]["RW"] = False
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["identity-service"], True,
+                                                      rehearsal_mutation=ANY, reconcile_fixture=False)
+        self.api.run.assert_not_called()  # No exec into stopped container.
 
     def test_unrelated_overlay_or_runtime_configuration_prevents_even_partial_recovery(self):
         model = self.restoration_model(current="candidate")
@@ -634,7 +780,8 @@ class RuntimeTests(unittest.TestCase):
         model = self.restoration_model(current="baseline")
         model.set_container(deploy.PROVIDER, "candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True,
+                                                      rehearsal_mutation=ANY, reconcile_fixture=True)
 
     def test_missing_or_changed_durable_intent_after_recovery_preflight_prevents_restoration(self):
         self.restoration_model(current="candidate")
@@ -713,8 +860,8 @@ class RuntimeTests(unittest.TestCase):
         for unit, field, changed in (
                 ("identity-service", "Image", "sha256:" + "e" * 64),
                 (deploy.PROVIDER, "Image", "sha256:" + "e" * 64),
-                ("web", "State", {"Running": False, "OOMKilled": False}),
-                ("commerce-service", "State", {"Running": True, "OOMKilled": True}),
+                ("web", "State", {"Status": "exited", "Running": False, "OOMKilled": False}),
+                ("commerce-service", "State", {"Status": "running", "Running": True, "OOMKilled": True}),
                 ("event-service", "RestartCount", 1)):
             with self.subTest(unit=unit, field=field):
                 original = containers[unit][field]

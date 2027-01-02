@@ -51,6 +51,102 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(store.Held, "ordinary operation held"):
             ledger.require_settled()
 
+    def test_mutation_progress_is_exact_scoped_and_phase_bound(self):
+        pair = deepcopy(PAIR)
+        for field in ("images", "source_revisions"):
+            pair["candidate"][field]["service-registry"] = pair["baseline"][field]["service-registry"]
+        self.consume(pair=pair)
+        with self.assertRaises(store.Held):
+            self.ledger.begin_mutation(B, pair, "identity-service", "candidate")
+        with self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, pair, "service-registry", "candidate")
+        with self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, pair, "provider-fixture", "candidate")
+        with self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, pair, "identity-service", "baseline")
+        self.ledger.begin_mutation(A, pair, "identity-service", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {"identity-service": "candidate"})
+        with self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, pair, "identity-service", "candidate")
+        with self.assertRaises(store.Held):
+            self.ledger.candidate_verified(A, pair["candidate"])
+        self.ledger.note_failure(A)
+        self.assertEqual(self.new().pending()["pending_mutations"], {"identity-service": "candidate"})
+        self.ledger.begin_mutation(A, pair, "discovery-service", "baseline")
+        self.ledger.begin_mutation(A, pair, "identity-service", "baseline")
+        with self.assertRaises(store.Held):
+            self.ledger.finish_mutation(A, pair, "identity-service", "candidate")
+        self.ledger.finish_mutation(A, pair, "identity-service", "baseline")
+        self.assertEqual(self.new().pending()["pending_mutations"], {"discovery-service": "baseline"})
+        # Full matched baseline verification can settle a lost unit response,
+        # but leaves the separate exact terminal disposition outstanding.
+        self.ledger.baseline_restored(A, pair["baseline"], successful=False)
+        self.assertEqual(self.new().pending()["pending_mutations"], {})
+        with self.assertRaises(store.Held):
+            self.ledger.require_settled()
+        self.ledger.dispose(A, pair, "unsuccessful", C)
+        self.ledger.reconcile_disposition(A, pair, "unsuccessful", C)
+        self.ledger.require_settled()
+
+    def test_mutation_fixture_requires_same_enabled_profile_and_discovery_scope(self):
+        pair = deepcopy(PAIR)
+        pair["baseline"]["fixture"] = pair["candidate"]["fixture"] = True
+        self.consume(pair=pair)
+        self.ledger.begin_mutation(A, pair, "provider-fixture", "candidate")
+        self.ledger.finish_mutation(A, pair, "provider-fixture", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {})
+
+    def test_mutation_marker_before_after_commit_failures_are_durable(self):
+        self.consume()
+        real_commit = store._commit
+        def fail_before(_db):
+            raise OSError("synthetic before commit")
+        def fail_after(db):
+            real_commit(db)
+            raise OSError("synthetic after commit")
+        with patch.object(store, "_commit", side_effect=fail_before), self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, PAIR, "identity-service", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {})
+        with patch.object(store, "_commit", side_effect=fail_after), self.assertRaises(store.Held):
+            self.ledger.begin_mutation(A, PAIR, "identity-service", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {"identity-service": "candidate"})
+        with patch.object(store, "_commit", side_effect=fail_before), self.assertRaises(store.Held):
+            self.ledger.finish_mutation(A, PAIR, "identity-service", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {"identity-service": "candidate"})
+        with patch.object(store, "_commit", side_effect=fail_after), self.assertRaises(store.Held):
+            self.ledger.finish_mutation(A, PAIR, "identity-service", "candidate")
+        self.assertEqual(self.new().pending()["pending_mutations"], {})
+        with self.assertRaises(store.Held):
+            self.ledger.require_settled()
+
+    def test_legacy_record_without_mutation_marker_is_readable_not_an_ownership_claim(self):
+        self.consume()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            records = json.loads(db.execute("SELECT records FROM rehearsal").fetchone()[0])
+            records[0].pop("pending_mutations")
+            db.execute("UPDATE rehearsal SET records = ?", (json.dumps(records),))
+        self.assertNotIn("pending_mutations", self.new().pending())
+        with self.assertRaises(store.Held):
+            self.ledger.finish_mutation(A, PAIR, "identity-service", "candidate")
+        with self.assertRaises(store.Held):
+            self.ledger.require_settled()
+        self.ledger.note_failure(A)
+        self.assertEqual(self.new().pending()["stage"], "failed")
+        self.ledger.begin_mutation(A, PAIR, "identity-service", "baseline")
+        self.assertEqual(self.new().pending()["pending_mutations"], {"identity-service": "baseline"})
+
+    def test_invalid_mutation_marker_in_stored_record_never_authorizes(self):
+        self.consume()
+        good = self.new().pending()
+        for bad in ({"postgres": "candidate"}, {"provider-fixture": "candidate"},
+                    {"identity-service": "baseline"}, {"identity-service": "unknown"}):
+            record = deepcopy(good)
+            record["pending_mutations"] = bad
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("UPDATE rehearsal SET records = ?", (json.dumps([record]),))
+            with self.assertRaisesRegex(store.Held, "invalid rehearsal per-unit mutation"):
+                self.new().pending()
+
     def test_initialized_empty_is_settled_but_missing_is_not(self):
         self.ledger.require_settled()
         with self.assertRaises(FileExistsError):
