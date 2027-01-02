@@ -37,7 +37,10 @@ function readStays(data: PmsOrder[]): Stays {
     }
   });
   // Multiple records for one ID represent one stay in the status message.
-  const repeated = [...occurrences.values()].reduce((total, count) => total + count - 1, 0);
+  const repeated = [...occurrences.values()].reduce(
+    (total, count) => total + count - 1,
+    0,
+  );
   return { orders, unreadable: data.length - orders.length - repeated };
 }
 
