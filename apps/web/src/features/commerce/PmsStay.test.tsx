@@ -1239,13 +1239,188 @@ test.each([
 
 test('Partner stays lists each stay, and one unreadable stay doesn’t hide the others', async () => {
   replies['GET '] = () =>
-    json([confirmed, asked, { ...quoted, amountMinor: 'free' }]);
+    json([
+      confirmed,
+      { ...asked, orderId: nextId },
+      {
+        ...quoted,
+        orderId: '019af234-5100-7000-8d00-000000000003',
+        amountMinor: 'free',
+      },
+    ]);
   await mount('/trips?partner=all');
   const rows = Array.from(host.querySelectorAll('.partner-row'));
   expect(rows).toHaveLength(2);
   expect(rows[0]!.textContent).toContain('Booking confirmed');
   expect(rows[1]!.textContent).toContain('Asking the hotel for a price');
+  expect(rows[0]!.getAttribute('href')).not.toBe(rows[1]!.getAttribute('href'));
   expect(text()).toContain('1 stay couldn’t be shown');
+});
+
+test.each([
+  confirmed,
+  asked,
+  { ...quoted, amountMinor: 'free' },
+  { ...asked, orderId: id.toUpperCase() },
+  { ...quoted, orderId: id.replace('af', 'aF'), amountMinor: 'free' },
+])(
+  'Partner stays hides repeated or conflicting entries for the same order',
+  async (duplicate) => {
+    replies['GET '] = () =>
+      json([confirmed, duplicate, { ...asked, orderId: nextId }]);
+    await mount('/trips?partner=all');
+    const rows = Array.from(host.querySelectorAll('.partner-row'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.getAttribute('href')).toContain(nextId);
+    expect(text()).toContain('1 stay couldn’t be shown');
+  },
+);
+
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
+  'Partner stays normalizes a singleton UUID %s and its detail link',
+  async (variant) => {
+    replies['GET '] = () =>
+      json([
+        { ...confirmed, orderId: variant },
+        { ...asked, orderId: nextId },
+      ]);
+    current = confirmed;
+    await mount('/trips?partner=all');
+    const rows = Array.from(host.querySelectorAll('.partner-row'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.getAttribute('href')).toBe(page);
+    expect(rows[1]!.getAttribute('href')).toBe('/trips?partner=' + nextId);
+    expect(text()).not.toContain("couldn't be shown");
+    await act(async () => navigate(rows[0]!.getAttribute('href')!));
+    expect(heading()).toBe('Booking confirmed');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(sent('GET', '/' + variant)).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
+  'cold partner detail accepts UUID spelling %s with a canonical owned reply',
+  async (variant) => {
+    current = confirmed;
+    await mount('/trips?partner=' + variant);
+    expect(heading()).toBe('Booking confirmed');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(sent('GET', '/' + variant)).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
+  'a pasted payment return with UUID spelling %s only reads the stay',
+  async (variant) => {
+    current = opened;
+    replies['POST /' + id + '/payment-return'] = () =>
+      json((current = waiting));
+    await mount('/trips?partner=' + variant + '&payment=returned');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(heading()).toBe('Review your price');
+    await setOnline(false);
+    await setOnline(true);
+    expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+    expect(leavePortal).not.toHaveBeenCalled();
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test('a canonical registered payment return reports once', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = () => json((current = waiting));
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  expect(location.pathname + location.search).toBe(page);
+  expect(heading()).toBe('Checking your payment');
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+});
+
+test('noncanonical cold link does not inherit an unresolved canonical return intent', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = lost;
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  await act(async () =>
+    navigate('/trips?partner=' + id.toUpperCase() + '&payment=returned'),
+  );
+  expect(sent('GET', '/' + id)).toHaveLength(1);
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+});
+
+test('cold partner detail normalizes only the same UUID in the read reply', async () => {
+  current = {
+    ...confirmed,
+    orderId: id.toUpperCase(),
+    pmsBookingId: 'PMS-Owner-Ref',
+  };
+  await mount(page);
+  expect(heading()).toBe('Booking confirmed');
+  expect(text()).toContain('Order · ' + id);
+  expect(text()).toContain('Partner · PMS-Owner-Ref');
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
+
+test('case-variant replacement link preserves a booked order and sends no write', async () => {
+  current = confirmed;
+  await mount(form + '&from=' + id.toUpperCase());
+  expect(location.pathname + location.search).toBe(page);
+  expect(sent('GET', '/' + id).length).toBeGreaterThan(0);
+  expect(sent('GET', '/' + id.toUpperCase())).toHaveLength(0);
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
+
+test('cold partner detail refuses a different UUID with case variation', async () => {
+  current = { ...quoted, orderId: nextId.toUpperCase() };
+  await mount('/trips?partner=' + id.toUpperCase());
+  expect(sent('GET', '/' + id)).toHaveLength(1);
+  expect(alert()).toContain('could not be verified');
+  expect(control('Continue to payment')).toBeUndefined();
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
+
+test('Partner stays counts each ambiguous order once alongside unreadable entries', async () => {
+  replies['GET '] = () =>
+    json([
+      confirmed,
+      asked,
+      { ...asked, orderId: nextId },
+      { ...quoted, orderId: nextId },
+      { ...quoted, orderId: 'invalid' },
+    ]);
+  await mount('/trips?partner=all');
+  expect(host.querySelectorAll('.partner-row')).toHaveLength(0);
+  expect(text()).toContain('3 stays couldn’t be shown');
 });
 
 test('Partner stays explains an empty list and recovers from a failed one', async () => {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
-import { api, isId } from './commerceService';
+import { api } from './commerceService';
 import { PartnerHistory, PartnerOrder, PartnerStay } from './PartnerStay';
 import { PmsHistory } from './PmsHistory';
 import { PmsOrderPage } from './PmsOrderPage';
 import { PmsQuotePage } from './PmsQuoteForm';
-import { partnerPath, returnWarning } from './pmsStay';
+import { canonicalPmsOrderId, partnerPath, returnWarning } from './pmsStay';
 import { useOnline } from './session';
 
 type Mode = 'PMS' | 'SIMULATED';
@@ -72,8 +72,7 @@ function PartnerMode({
 }
 
 export function PartnerQuotePage({ search }: { search: URLSearchParams }) {
-  const from = search.get('from');
-  const earlier = isId(from) ? from : undefined;
+  const earlier = canonicalPmsOrderId(search.get('from'));
   return (
     <PartnerMode>
       {(mode) =>
@@ -94,12 +93,18 @@ export function PartnerOrderPage({
   id: string;
   search: URLSearchParams;
 }) {
-  const hasReturned = search.get('payment') === 'returned';
+  // Trips admits only UUIDs. Canonicalize its PMS read path, not simulated IDs.
+  const pmsId = canonicalPmsOrderId(id);
+  if (!pmsId) return null;
+  // The registered success URL has a canonical UUID. A pasted case variant must
+  // not report a payment return, even when it includes the return query string.
+  const hasReturned = id === pmsId && search.get('payment') === 'returned';
+  // The raw route key prevents a pasted spelling inheriting a pending return.
   return (
     <PartnerMode hasReturned={hasReturned}>
       {(mode) =>
         mode === 'PMS' ? (
-          <PmsOrderPage key={id} id={id} hasReturned={hasReturned} />
+          <PmsOrderPage key={id} id={pmsId} hasReturned={hasReturned} />
         ) : (
           <PartnerOrder key={id} id={id} />
         )
