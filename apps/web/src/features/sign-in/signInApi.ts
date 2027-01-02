@@ -121,7 +121,10 @@ export function createSignInApi(
       case 401:
         return { kind: 'rejected' };
       case 403:
-        return { kind: 'not-activated' };
+        // Only Identity's own answer offers a new activation email. A proxy can also send a 403.
+        return (await readJson(response)).code === 'ACCOUNT_NOT_ACTIVATED'
+          ? { kind: 'not-activated' }
+          : { kind: 'unavailable' };
       case 423:
         return { ...limited(response), kind: 'locked' };
       case 429:

@@ -151,9 +151,14 @@ export function SignInForm({
   const offlineNotice = useId();
   const errors = state.status === 'editing' ? state.errors : {};
   const message = state.status === 'editing' ? state.message : undefined;
-  const inactive = state.status === 'editing' ? state.inactive : undefined;
+  // The answer belongs to the identifier that was sent, also when it changes while the answer is
+  // pending. Then another sign-in decides whether an activation email can be asked for.
+  const [changed, setChanged] = useState(false);
+  const inactive =
+    state.status === 'editing' && !changed ? state.inactive : undefined;
 
   function changeMethod(next: SignInMethod) {
+    setChanged(true);
     previousHeight.current =
       methodFields.current?.getBoundingClientRect().height;
     setMethod(next);
@@ -216,11 +221,17 @@ export function SignInForm({
         aria-busy={submitting}
         onSubmit={(event) => {
           event.preventDefault();
-          if (online && !submitting) onSubmit(event.currentTarget);
+          if (!online || submitting) return;
+          setChanged(false);
+          onSubmit(event.currentTarget);
         }}
       >
         <MethodChoice method={method} onChange={changeMethod} />
-        <div className="auth__method-fields" ref={methodFields}>
+        <div
+          className="auth__method-fields"
+          ref={methodFields}
+          onChange={() => setChanged(true)}
+        >
           <div key={method}>
             {method === 'email' ? (
               <Field

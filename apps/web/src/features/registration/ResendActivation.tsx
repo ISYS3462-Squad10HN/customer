@@ -1,26 +1,27 @@
 import { useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import { EmailRequestForm } from './EmailRequestForm';
 import type { RegistrationApi } from './registrationApi';
 import { createResendFlow } from './registrationFlow';
 import type { ResendFlow } from './registrationFlow';
 import { useResendWait } from './resendWait';
 
-/**
- * Requests another activation link (CP-REG-S03). The answer is the same for every valid email, so
- * the page never says whether an account exists.
- */
+/** The answer is the same for every valid email, so this never says whether an account exists. */
+const confirmation = (email: ReactNode) => (
+  <>
+    If {email} has an account that needs activation, we’ll send a new link.
+    Older links may stop working, so use the newest email.
+  </>
+);
+
+/** Requests another activation link (CP-REG-S03). */
 export function ResendActivation({ flow }: { flow: ResendFlow }) {
   return (
     <EmailRequestForm
       flow={flow}
       button="Send new link"
       spaced
-      confirmation={(email) => (
-        <>
-          If {email} has an account that needs activation, we’ll send a new
-          link. Older links may stop working, so use the newest email.
-        </>
-      )}
+      confirmation={confirmation}
     >
       <h2 className="registration__subheading">Get a new link</h2>
     </EmailRequestForm>
@@ -35,7 +36,7 @@ function ResendButton({ flow, email }: { flow: ResendFlow; email: string }) {
     flow.getState,
   );
   const sending = state.status === 'sending';
-  const wait = useResendWait(email);
+  const { seconds: wait, mayResend } = useResendWait(email);
   const problem =
     state.status === 'editing' ? (state.error ?? state.message) : undefined;
   return (
@@ -46,7 +47,7 @@ function ResendButton({ flow, email }: { flow: ResendFlow; email: string }) {
         type="button"
         aria-disabled={sending || wait > 0}
         onClick={() => {
-          if (wait === 0) void flow.resend(email);
+          if (mayResend()) void flow.resend(email);
         }}
       >
         {sending
@@ -63,9 +64,8 @@ function ResendButton({ flow, email }: { flow: ResendFlow; email: string }) {
       <div role="status">
         {state.status === 'accepted' && (
           <p className="rs-status">
-            We’ll send a new link to <strong>{state.email}</strong>. Older links
-            may stop working, so use the newest email. If it does not arrive,
-            check your spam folder.
+            {confirmation(<strong>{state.email}</strong>)} If it does not
+            arrive, check your spam folder.
           </p>
         )}
       </div>

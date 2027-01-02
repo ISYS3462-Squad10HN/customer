@@ -57,20 +57,6 @@ export function stepWithError(errors: FieldErrors) {
   return registrationSteps.findIndex((_, step) => problemIn(step, errors));
 }
 
-/** Checks one step again and keeps what the server said about the others. */
-export function recheckStep(
-  step: number,
-  input: LocalRegistration,
-  previous: FieldErrors,
-): FieldErrors {
-  const errors = { ...previous };
-  const found = validateRegistration(input);
-  for (const field of registrationSteps[step]!.fields) {
-    errors[field] = found[field];
-  }
-  return errors;
-}
-
 export function isRegistrationField(
   value: unknown,
 ): value is RegistrationField {

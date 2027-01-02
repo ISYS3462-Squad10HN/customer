@@ -34,7 +34,7 @@ export function EmailRequestForm({
   const input = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState('');
   const sending = state.status === 'sending';
-  const wait = useResendWait(spaced ? email : '');
+  const { seconds: wait, mayResend } = useResendWait(spaced ? email : '');
   const error = state.status === 'editing' ? state.error : undefined;
   const message = state.status === 'editing' ? state.message : undefined;
 
@@ -50,7 +50,7 @@ export function EmailRequestForm({
       aria-busy={sending}
       onSubmit={(event) => {
         event.preventDefault();
-        if (wait === 0) void flow.resend(email);
+        if (mayResend()) void flow.resend(email);
       }}
     >
       {children}

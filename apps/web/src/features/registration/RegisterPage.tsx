@@ -22,7 +22,7 @@ import {
   localToday,
   readRegistration,
   problemIn,
-  recheckStep,
+  validateRegistration,
   registrationFields,
   registrationSteps,
   stepWithError,
@@ -317,6 +317,8 @@ export function RegistrationForm({
       }
     }
   }
+  // What Identity answered about, to tell a refused entry from a corrected one.
+  const sent = useRef<FormData>(undefined);
   const submitting = state.status === 'submitting';
   const last = step === registrationSteps.length - 1;
 
@@ -334,13 +336,25 @@ export function RegistrationForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
-    const input = readRegistration(new FormData(event.currentTarget));
-    const checked = recheckStep(step, input, errors);
+    const data = new FormData(event.currentTarget);
+    const found = validateRegistration(readRegistration(data));
+    const checked = { ...errors };
+    for (const field of registrationSteps[step]!.fields) {
+      // A refused entry keeps its message until it changes. Continuing with it is a new attempt.
+      const refused =
+        state.status === 'editing' &&
+        data.get(field) === sent.current?.get(field)
+          ? state.errors[field]
+          : undefined;
+      checked[field] = found[field] ?? refused;
+    }
     setErrors(checked);
-    const problem = problemIn(step, checked);
+    const problem = problemIn(step, found);
     if (problem) setFocus({ field: problem });
-    else if (last) onSubmit(event);
-    else go(step + 1);
+    else if (last) {
+      sent.current = data;
+      onSubmit(event);
+    } else go(step + 1);
   }
 
   return (

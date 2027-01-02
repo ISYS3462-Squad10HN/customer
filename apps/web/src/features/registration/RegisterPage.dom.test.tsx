@@ -168,11 +168,20 @@ test('a server answer about two steps shows the second problem when its step is 
   });
   await complete('two@example.com');
   expect(shown()).toEqual(['Step 1 of 3 Email and password']);
+  // Continuing with the same email is a new attempt, and Back still shows why it was refused.
   await press('Continue');
+  expect(shown()).toEqual(['Step 2 of 3 Phone and country']);
+  await press('Back');
+  expect(field('email').getAttribute('aria-invalid')).toBe('true');
+  expect(host.textContent).toContain('Bad email');
+
+  fill({ email: 'corrected@example.com' });
+  await press('Continue');
+  expect(field('email').getAttribute('aria-invalid')).toBeNull();
+  expect(host.textContent).not.toContain('Bad email');
   await press('Continue');
   expect(shown()).toEqual(['Step 3 of 3 About you']);
   expect(host.textContent).toContain('Bad date');
-  expect(host.textContent).not.toContain('Bad email');
 });
 
 test.each([true, false])(
@@ -198,16 +207,23 @@ test.each([true, false])(
     expect(resend().getAttribute('aria-disabled')).toBe('false');
     await act(async () => resend().click());
     expect(resendActivation).toHaveBeenCalledExactlyOnceWith(email);
-    expect(host.textContent).toContain(`We’ll send a new link to ${email}.`);
+    expect(host.textContent).toContain(
+      `If ${email} has an account that needs activation, we’ll send a new link.`,
+    );
     expect(resend().textContent).toBe('Resend email in 20s');
   },
 );
 
-test('the wait belongs to one address and survives a clock that is set back', () => {
-  activationRequested('Clock@example.com', 100_000);
-  expect(secondsUntilResend('clock@example.com ', 100_000)).toBe(20);
-  expect(secondsUntilResend('clock@example.com', 119_001)).toBe(1);
-  expect(secondsUntilResend('clock@example.com', 120_000)).toBe(0);
-  expect(secondsUntilResend('clock@example.com', 1_000)).toBe(20);
-  expect(secondsUntilResend('other@example.com', 100_000)).toBe(0);
+test('the wait belongs to one address and ignores changes of the clock', () => {
+  vi.useFakeTimers();
+  activationRequested('Clock@example.com');
+  expect(secondsUntilResend('clock@example.com ')).toBe(20);
+  expect(secondsUntilResend('other@example.com')).toBe(0);
+  vi.setSystemTime(Date.now() - 3_600_000);
+  vi.advanceTimersByTime(19_001);
+  expect(secondsUntilResend('clock@example.com')).toBe(1);
+  vi.setSystemTime(Date.now() + 3_600_000);
+  expect(secondsUntilResend('clock@example.com')).toBe(1);
+  vi.advanceTimersByTime(999);
+  expect(secondsUntilResend('clock@example.com')).toBe(0);
 });
