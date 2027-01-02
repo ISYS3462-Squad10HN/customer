@@ -12,7 +12,9 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** PMS Part 1, proposed 0.2. Each controller lookup uses one instance and one deadline. */
 final class PmsGateway implements Gateway {
@@ -20,6 +22,13 @@ final class PmsGateway implements Gateway {
     byte[] call(String topic, String response, String id, String key, byte[] data, long deadline)
         throws TimeoutException;
   }
+
+  // Preserve the exact lexical numeric precision through contract validation.
+  static final JsonMapper REPLY_JSON =
+      ProviderCatalogue.JSON
+          .rebuild()
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .build();
 
   private final Wire wire;
   private final CityListCodec cities = new CityListCodec();
@@ -163,7 +172,7 @@ final class PmsGateway implements Gateway {
             rooms ? provider : city,
             ProviderCatalogue.JSON.writeValueAsBytes(envelope),
             deadline);
-    var reply = ProviderCatalogue.JSON.readTree(raw);
+    var reply = REPLY_JSON.readTree(raw);
     ProviderRooms.uuid(text(reply, "messageId"));
     Instant.parse(text(reply, "sentAt"));
     require(
@@ -239,7 +248,8 @@ final class PmsGateway implements Gateway {
                     amenities(item),
                     StockBasis.CATALOGUE,
                     quantity(item),
-                    price(item.path("lowestPricePerNight")))));
+                    price(item.path("lowestPricePerNight")),
+                    PmsProviderRating.read(item.path("rating")))));
       }
       return new Batch<>(rows, next(data));
     } catch (InvalidSelection ex) {
@@ -269,7 +279,8 @@ final class PmsGateway implements Gateway {
                     city,
                     text(row, "name"),
                     Category.valueOf(text(row, "category")),
-                    branches(row, city));
+                    branches(row, city),
+                    PmsProviderRating.read(row.path("rating")));
               });
     } catch (InvalidSelection ex) {
       throw ex;

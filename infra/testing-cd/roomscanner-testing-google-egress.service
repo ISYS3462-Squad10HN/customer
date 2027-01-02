@@ -1,0 +1,18 @@
+[Unit]
+Description=RoomScanner Testing Google-only TLS egress
+Requires=roomscanner-testing-google-egress.socket
+After=roomscanner-testing-google-egress.socket
+
+[Service]
+User=rs-testing-google
+EnvironmentFile=/etc/roomscanner-testing/google-oauth-egress.env
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/roomscanner-testing-google-relay.py egress --link-interface ${GOOGLE_LINK_INTERFACE} --link-local ${GOOGLE_LINK_LOCAL} --link-peer ${GOOGLE_LINK_PEER} --link-port ${GOOGLE_LINK_PORT}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=16

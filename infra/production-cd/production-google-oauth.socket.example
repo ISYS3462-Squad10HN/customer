@@ -1,0 +1,10 @@
+# A placeholder only; no listener, device or automatic start is configured.
+# Each approved backend and its separate egress receiver need a distinct managed role/socket.
+[Unit]
+Description=RoomScanner Production private Google TLS listener (review required)
+
+[Socket]
+# ListenStream=<exact reviewed local address, scope when required, and port>
+# BindToDevice=<exact reviewed private interface>
+Accept=no
+Backlog=8

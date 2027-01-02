@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.roomscanner.customer.discovery.application.ProviderRating;
 import io.roomscanner.customer.discovery.application.RoomLookup.Basis;
 import io.roomscanner.customer.discovery.application.RoomLookup.Catalogue;
 import io.roomscanner.customer.discovery.application.RoomLookup.Detail;
@@ -157,7 +158,8 @@ class RoomLookupHttpTest {
             cityCode,
             "Fixture",
             Category.HOTEL,
-            List.of(new Branch(branch, cityCode)));
+            List.of(new Branch(branch, cityCode)),
+            new ProviderRating(new BigDecimal("4.5"), 40L, "2027-01-01T01:30:00Z", List.of()));
     when(gateway.provider("SQUAD-10", cityCode, PROVIDER)).thenReturn(Optional.of(provider));
     var room =
         new Room(
@@ -188,6 +190,8 @@ class RoomLookupHttpTest {
         .thenReturn(response);
     var listing = get(LIST + "?cityCode=" + cityCode, 200);
     assertThat(listing.path("rooms").get(0).path("roomId").asText()).isEqualTo(ROOM.toString());
+    assertThat(listing.has("rating")).isFalse();
+    assertThat(cold.has("rating")).isFalse();
     verifyNoInteractions(catalogue);
   }
 
@@ -219,7 +223,8 @@ class RoomLookupHttpTest {
             Set.of(),
             StockBasis.CATALOGUE,
             3,
-            BigDecimal.TEN);
+            BigDecimal.TEN,
+            new ProviderRating(new BigDecimal("4.5"), 40L, "2027-01-01T01:30:00Z", List.of()));
     var path = "/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN";
     when(gateway.search(eq("SQUAD-10"), eq(Mode.ALL), any()))
         .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-9", row)), null))
@@ -228,6 +233,9 @@ class RoomLookupHttpTest {
     assertThat(item.path("sourceSquadId").asText()).isEqualTo("SQUAD-9");
     assertThat(item.path("listedRoomCount").asInt()).isEqualTo(3);
     assertThat(item.has("totalAvailableRooms")).isFalse();
+    assertThat(item.has("rating")).isFalse();
+    assertThat(item.has("overallRating")).isFalse();
+    assertThat(item.has("reviewCount")).isFalse();
     get(path, 503);
     get("/providers/search?city=Hanoi&country=VN", 400);
     get("/providers/search?city=New%20York&country=US&cityCode=US-NYC", 400);

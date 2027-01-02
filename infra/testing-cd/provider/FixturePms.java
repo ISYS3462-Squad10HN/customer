@@ -7,16 +7,21 @@ import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.Amenity;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.City;
 import io.roomscanner.customer.discovery.fixtures.FixturePmsHotel.Room;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -148,10 +153,6 @@ final class FixturePms implements FixtureResponder {
       return null;
     }
     var payload = envelope.path("payload");
-    if (payload.path("matchMode").asString("").equals(MatchMode.ANY.name())) {
-      LOG.warn("Ignored an ANY search: CP does not send one, so the stand-in has no ranking");
-      return null;
-    }
     var reply =
         FixturePmsMessages.envelope(
             TYPES.get(request.topic()) + "Response", envelope.path("correlationId").asString());
@@ -176,7 +177,7 @@ final class FixturePms implements FixtureResponder {
             envelope, TYPES.get(topic) + "Request", FixturePmsMessages.responseTopic(topic));
   }
 
-  private static Map<String, Object> result(String topic, JsonNode payload) {
+  private Map<String, Object> result(String topic, JsonNode payload) {
     if (!topic.equals(PROVIDERS) && !topic.equals(ROOMS)) {
       var cities =
           Stream.of(City.values())
@@ -222,15 +223,209 @@ final class FixturePms implements FixtureResponder {
     throw new Refusal("INVALID_FILTER");
   }
 
-  private static Map<String, Object> search(City city, Criteria criteria) {
+  // ANY pages retain the initial order for ten minutes and reject a different query.
+  // The Testing catalogue is immutable for the life of this process.
+  private static final Duration SNAPSHOT_LIFETIME = Duration.ofMinutes(10);
+  private static final int MAX_SNAPSHOTS = 512;
+  private static final Pattern WORD =
+      Pattern.compile(
+          "(?iu)(?<![\\p{L}\\p{N}])(?:single\\s+bed|twin\\s+bed|double\\s+bed|bunk\\s+bed|[\\p{L}\\p{N}]+)(?![\\p{L}\\p{N}])");
+  private final Clock clock;
+  private final Map<UUID, Snapshot> snapshots = new LinkedHashMap<>();
+
+  FixturePms() {
+    this(Clock.systemUTC());
+  }
+
+  FixturePms(Clock clock) {
+    this.clock = clock;
+  }
+
+  private record SearchKey(
+      City city,
+      String query,
+      Set<RoomType> types,
+      Set<Category> categories,
+      Set<Amenity> amenities,
+      int limit) {
+    static SearchKey of(City city, Criteria criteria) {
+      return new SearchKey(
+          city,
+          text(criteria.q()),
+          copy(criteria.roomTypes()),
+          copy(criteria.providerCategories()),
+          copy(criteria.amenities()),
+          criteria.size());
+    }
+
+    private static <T> Set<T> copy(Set<T> values) {
+      return values == null ? Set.of() : Set.copyOf(values);
+    }
+  }
+
+  private record Ranked(FixturePmsHotel hotel, List<Room> rooms, int score) {}
+
+  private record Snapshot(SearchKey key, List<Ranked> results, Instant expires) {}
+
+  private static final Comparator<FixturePmsHotel> HOTEL_ORDER =
+      Comparator.comparing(FixturePmsHotel::name, String.CASE_INSENSITIVE_ORDER)
+          .thenComparing(hotel -> hotel.city().owner())
+          .thenComparing(FixturePmsHotel::id);
+
+  private Map<String, Object> search(City city, Criteria criteria) {
     if (text(criteria.q()).equals(UNAVAILABLE_TEXT)) throw new Refusal("SEARCH_UNAVAILABLE");
+    if (criteria.matchMode() == MatchMode.ANY) return rankedSearch(city, criteria);
     var matches =
         FixturePmsHotel.in(city)
             .filter(criteria::accepts)
             .filter(hotel -> hotel.rooms().stream().anyMatch(criteria::accepts))
+            .sorted(HOTEL_ORDER)
             .map(hotel -> summary(hotel, hotel.rooms().stream().filter(criteria::accepts).toList()))
             .toList();
     return slice(matches, city, criteria);
+  }
+
+  private synchronized Map<String, Object> rankedSearch(City city, Criteria criteria) {
+    var key = SearchKey.of(city, criteria);
+    var now = clock.instant();
+    snapshots.values().removeIf(snapshot -> !snapshot.expires().isAfter(now));
+    UUID id;
+    Snapshot snapshot;
+    int start;
+    if (criteria.cursor() == null) {
+      id = UUID.randomUUID();
+      snapshot = new Snapshot(key, rankedHotels(city, criteria), now.plus(SNAPSHOT_LIFETIME));
+      start = 0;
+    } else {
+      var cursor = decodeCursor(criteria.cursor());
+      id = cursor.id();
+      start = cursor.offset();
+      snapshot = snapshots.get(id);
+      if (snapshot == null
+          || !snapshot.key().equals(key)
+          || start <= 0
+          || start >= snapshot.results().size()
+          || start % criteria.size() != 0) throw new Refusal("INVALID_CURSOR");
+    }
+    int end = Math.min(start + criteria.size(), snapshot.results().size());
+    var items =
+        snapshot.results().subList(start, end).stream()
+            .map(
+                ranked -> {
+                  var item = summary(ranked.hotel(), ranked.rooms());
+                  item.put("matchScore", ranked.score());
+                  return item;
+                })
+            .toList();
+    String next = null;
+    if (end < snapshot.results().size()) {
+      if (criteria.cursor() == null) {
+        if (snapshots.size() >= MAX_SNAPSHOTS) throw new Refusal("SEARCH_UNAVAILABLE");
+        snapshots.put(id, snapshot);
+      }
+      next = encodeCursor(id, end);
+    }
+    return page(items, next);
+  }
+
+  private record Cursor(UUID id, int offset) {}
+
+  private static String encodeCursor(UUID id, int offset) {
+    return Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString((id + ":" + offset).getBytes(UTF_8));
+  }
+
+  private static Cursor decodeCursor(String value) {
+    try {
+      if (value.length() > 128) throw new IllegalArgumentException();
+      var parts = new String(Base64.getUrlDecoder().decode(value), UTF_8).split(":", -1);
+      if (parts.length != 2) throw new IllegalArgumentException();
+      var id = UUID.fromString(parts[0]);
+      if (!id.toString().equals(parts[0])) throw new IllegalArgumentException();
+      return new Cursor(id, Integer.parseInt(parts[1]));
+    } catch (IllegalArgumentException invalid) {
+      throw new Refusal("INVALID_CURSOR");
+    }
+  }
+
+  private static List<Ranked> rankedHotels(City city, Criteria criteria) {
+    boolean testPhrase = isTestPhrase(criteria.q());
+    var query = testPhrase ? "" : text(criteria.q());
+    var terms = terms(query);
+    var key = SearchKey.of(city, criteria);
+    var matches = new ArrayList<Ranked>();
+    for (var hotel : FixturePmsHotel.in(city).toList()) {
+      int score = 0;
+      var providerWords = new HashSet<String>();
+      indexWords(providerWords, hotel.name());
+      indexWords(providerWords, hotel.category().name());
+      var words = new HashSet<>(providerWords);
+      var roomWords = new LinkedHashMap<Room, Set<String>>();
+      for (var room : hotel.rooms()) {
+        var indexed = new HashSet<String>();
+        indexWords(indexed, room.name());
+        indexWords(indexed, room.type().name());
+        room.amenities().forEach(amenity -> indexWords(indexed, amenity.name()));
+        roomWords.put(room, indexed);
+        words.addAll(indexed);
+      }
+      for (var term : terms) if (words.contains(term)) score++;
+      if (key.categories().contains(hotel.category())) score++;
+      for (var type : key.types())
+        if (hotel.rooms().stream().anyMatch(room -> room.type() == type)) score++;
+      for (var amenity : key.amenities())
+        if (hotel.rooms().stream().anyMatch(room -> room.amenities().contains(amenity))) score++;
+      boolean unfiltered =
+          query.isEmpty()
+              && key.categories().isEmpty()
+              && key.types().isEmpty()
+              && key.amenities().isEmpty();
+      boolean providerMatches =
+          key.categories().contains(hotel.category())
+              || terms.stream().anyMatch(providerWords::contains);
+      var matchingRooms =
+          hotel.rooms().stream()
+              .filter(
+                  room ->
+                      unfiltered
+                          || providerMatches
+                          || key.types().contains(room.type())
+                          || room.amenities().stream().anyMatch(key.amenities()::contains)
+                          || terms.stream().anyMatch(roomWords.get(room)::contains))
+              .toList();
+      if (!matchingRooms.isEmpty()) matches.add(new Ranked(hotel, matchingRooms, score));
+    }
+    // The synthetic catalogue has the same rating for every hotel.
+    matches.sort(
+        Comparator.comparingInt(Ranked::score)
+            .reversed()
+            .thenComparing(Ranked::hotel, HOTEL_ORDER));
+    return List.copyOf(matches);
+  }
+
+  private static void indexWords(Set<String> index, String value) {
+    var normalized = text(value);
+    index.add(normalized);
+    index.addAll(terms(normalized));
+  }
+
+  private static List<String> terms(String query) {
+    var terms = new ArrayList<String>();
+    var words = WORD.matcher(query);
+    while (words.find()) {
+      var word = words.group().replaceAll("\\s+", " ");
+      terms.add(
+          switch (word) {
+            case "single bed", "twin bed" -> "single_twin_bed";
+            case "double bed" -> "double_bed";
+            case "bunk bed" -> "bunk_bed";
+            case "wifi" -> "free_wifi";
+            case "hostel", "motel" -> "motel_hostel";
+            default -> word;
+          });
+    }
+    return terms.stream().distinct().toList();
   }
 
   private static Map<String, Object> rooms(City city, Criteria criteria) {

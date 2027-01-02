@@ -77,9 +77,10 @@ const offline = () =>
 test('shows a skeleton while reviews load', async () => {
   fixture.service.list = vi.fn(() => new Promise<never>(() => {}));
   await show('/account/reviews');
-  expect(host.querySelector('.rs-skeleton')?.textContent).toContain(
-    'Loading reviews',
-  );
+  // The label is in the status before the busy rows.
+  expect(
+    host.querySelector('.rs-skeleton')?.previousElementSibling?.textContent,
+  ).toContain('Loading reviews');
 });
 
 test('offers the way to write a first review', async () => {

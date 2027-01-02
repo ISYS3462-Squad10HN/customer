@@ -157,8 +157,6 @@ Search Hanoi, then type a phrase as the hotel name or open a hotel:
 | Hotel withdrawn after the search | None | Hanoi Withdrawn Inn | Not found |
 | Room withdrawn after the list | None | Hanoi Changing Inn, Twin Room | Not found |
 
-The stand-in ignores `ANY` searches, because the Customer Portal does not send them.
-
 At startup the Testing picker needs a representative search, read-only room
 list and room detail in Japan, South Korea, Vietnam, Thailand, France and
 Germany. The provider and room IDs must agree across those reads. If any
@@ -170,6 +168,14 @@ sources, recovery/rollback and the operator's acceptance under
 [#497](https://github.com/ISYS3462-Squad10HN/customer/issues/497) and
 [#229](https://github.com/ISYS3462-Squad10HN/customer/issues/229) separately.
 
+
+## PMS search modes
+
+The Testing stand-in accepts `ALL` and `ANY` on `pms.search.providers.request` and answers on the corresponding response topic. It compares the [adopted PMS contract pin](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/01-search-operations.md) with the [proposed PMS search revision](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/01-search-operations.md). The comparison does not establish a shared schema or partner agreement.
+
+`ALL` applies every filter to the same room and orders providers by name. `ANY` scores matching terms and filter values, including the proposed bed, Wi-Fi and hostel synonyms, then orders by score, the fixture's equal ratings and name. Room summaries include matching listings. A provider-name or category match includes all its listings.
+
+An `ANY` cursor refers to the initial ordered snapshot for ten minutes and is bound to its city, filters and page size. A missing, expired or mismatched snapshot returns `INVALID_CURSOR`. The stand-in limits concurrent snapshots and returns a retryable `SEARCH_UNAVAILABLE` when full. Snapshots are in memory and disappear on restart. The current Customer Portal sends `ALL` to PMS. This fixture also accepts the contract's `ANY` requests for Testing probes.
 
 ## Partner bookings through the PMS
 

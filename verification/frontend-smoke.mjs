@@ -47,9 +47,17 @@ export async function inspectBuild(directory) {
     files.some((f) => f.endsWith('.js')) && files.some((f) => f.endsWith('.css')),
     'Missing JS or CSS entry',
   );
+  // A stylesheet outside /assets has no hash in its name, so the server must let it change.
+  const styles = new Set([...html.matchAll(/href="(\/[\w.-]+\.css)"/g)].map((m) => m[1]));
   const assets = new Map();
-  for (const file of files) assets.set(file, await readFile(join(directory, file.slice(1))));
-  return { html, assets, hash: createHash('sha256').update(html).digest('hex') };
+  for (const file of [...files, ...styles])
+    assets.set(
+      file,
+      await readFile(join(directory, file.slice(1))).catch((error) => {
+        throw new Error((error.code === 'ENOENT' ? 'Missing' : 'Unreadable') + ' build file ' + file);
+      }),
+    );
+  return { html, assets, styles, hash: createHash('sha256').update(html).digest('hex') };
 }
 
 export async function checkPortal(build, origin, mode = 'search') {
@@ -90,9 +98,10 @@ export async function checkPortal(build, origin, mode = 'search') {
       path.endsWith('.js') ? /javascript/.test(type) : type.startsWith('text/css'),
       'Incorrect type at ' + path,
     );
+    const cache = response.headers.get('cache-control');
     check(
-      /\bimmutable\b/.test(response.headers.get('cache-control')),
-      'Missing immutable caching at ' + path,
+      build.styles.has(path) ? /\bno-cache\b/.test(cache) : /\bimmutable\b/.test(cache),
+      build.styles.has(path) ? 'Stylesheet may be stale at ' + path : 'Missing immutable caching at ' + path,
     );
     check(Buffer.from(await response.arrayBuffer()).equals(bytes), 'Asset differs from build at ' + path);
   }
