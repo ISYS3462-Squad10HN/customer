@@ -28,7 +28,8 @@ public interface ReviewShardRepository {
       Cursor position,
       ReviewScores scores,
       List<FeedbackOption> feedback,
-      String comment) {
+      String comment,
+      Instant updatedAt) {
     public PublicReviewRow {
       feedback = List.copyOf(feedback);
     }

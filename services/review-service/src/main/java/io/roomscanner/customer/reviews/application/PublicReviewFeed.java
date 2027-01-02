@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.ToIntBiFunction;
 
 /**
  * Public local Provider feed. Routes are supplied by the authenticated transport's grant policy.
@@ -72,11 +74,24 @@ public final class PublicReviewFeed {
 
   public record Result(Status status, List<Item> items, String nextCursor) {}
 
+  record ProjectedResult<T>(Status status, List<T> items, String nextCursor) {}
+
   public Result read(UUID provider, String token, int limit) {
     return read(provider, token, limit, (candidates, moreRows) -> candidates.size());
   }
 
   public Result read(UUID provider, String token, int limit, PageBudget budget) {
+    var page =
+        readProjected(provider, token, limit, PublicReviewFeed::publicItem, budget::prefixLength);
+    return new Result(page.status(), page.items(), page.nextCursor());
+  }
+
+  <T> ProjectedResult<T> readProjected(
+      UUID provider,
+      String token,
+      int limit,
+      Function<PublicReviewRow, T> projection,
+      ToIntBiFunction<List<T>, Boolean> budget) {
     if (limit < 1 || limit > MAX_LIMIT)
       throw new IllegalArgumentException("Invalid public page limit");
     var shards = authorizedRoutes.get(provider);
@@ -89,19 +104,20 @@ public final class PublicReviewFeed {
         if (position.isEmpty()) return refusal(Status.INVALID_CURSOR);
         after = position.get();
       }
-      return page(provider, shards, after, limit, budget);
+      return page(provider, shards, after, limit, projection, budget);
     } catch (RuntimeException unavailable) {
       // A partial page could later hide rows behind its cursor. Retry the original request.
       return refusal(Status.UNAVAILABLE);
     }
   }
 
-  private Result page(
+  private <T> ProjectedResult<T> page(
       UUID provider,
       List<ReviewShardRepository> shards,
       Cursor after,
       int limit,
-      PageBudget budget) {
+      Function<PublicReviewRow, T> projection,
+      ToIntBiFunction<List<T>, Boolean> budget) {
     var rows = new ArrayList<PublicReviewRow>();
     var identities = new HashSet<UUID>();
     for (var shard : shards) {
@@ -120,16 +136,16 @@ public final class PublicReviewFeed {
     }
     requireActive();
     rows.sort(Comparator.comparing(PublicReviewRow::position, POSITION.reversed()));
-    if (rows.isEmpty()) return new Result(Status.OK, List.of(), null);
-    var candidates = rows.stream().limit(limit).map(PublicReviewFeed::publicItem).toList();
-    int count = budget.prefixLength(candidates, rows.size() > candidates.size());
+    if (rows.isEmpty()) return new ProjectedResult<>(Status.OK, List.of(), null);
+    var candidates = rows.stream().limit(limit).map(projection).toList();
+    int count = budget.applyAsInt(candidates, rows.size() > candidates.size());
     if (count <= 0 || count > candidates.size()) return refusal(Status.UNAVAILABLE);
     requireActive();
     String next =
         rows.size() > count
             ? cursors.issue(provider, rows.get(count - 1).position()).toString()
             : null;
-    return new Result(Status.OK, candidates.subList(0, count), next);
+    return new ProjectedResult<>(Status.OK, candidates.subList(0, count), next);
   }
 
   private static void requireActive() {
@@ -137,8 +153,8 @@ public final class PublicReviewFeed {
       throw new ReviewFailure(ReviewFailure.Kind.UNAVAILABLE);
   }
 
-  private static Result refusal(Status status) {
-    return new Result(status, List.of(), null);
+  private static <T> ProjectedResult<T> refusal(Status status) {
+    return new ProjectedResult<>(status, List.of(), null);
   }
 
   private static Item publicItem(PublicReviewRow row) {
