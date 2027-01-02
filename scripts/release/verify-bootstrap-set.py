@@ -2,6 +2,7 @@
 """Read-only evidence for a reviewed bootstrap set or one completed service release."""
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import io
@@ -36,6 +37,8 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 ARCHIVE_LIMIT = 32 * 1024
 PLAINTEXT_LIMIT = 8 * 1024
+PUBLIC_PROVENANCE_TYPE = "https://slsa.dev/provenance/v1"
+PUBLIC_EVIDENCE_LIMIT = 4 * 1024 * 1024
 
 
 class Refused(ValueError):
@@ -175,6 +178,40 @@ def api(path, purpose, binary=False):
     return result if binary else decode(result)
 
 
+def verified_public_provenance(results, image, digest):
+    """Export only the exact bundle(s) authenticated by the release verifier."""
+    require(isinstance(results, list) and results, "verified release provenance is missing")
+    subject = {"name": image, "digest": {"sha256": digest[7:]}}
+    lines = []
+    size = 0
+    for result in results:
+        entry = result.get("attestation") if isinstance(result, dict) else None
+        verification = result.get("verificationResult") if isinstance(result, dict) else None
+        bundle = entry.get("bundle") if isinstance(entry, dict) else None
+        verified = verification.get("statement") if isinstance(verification, dict) else None
+        signature = verification.get("signature") if isinstance(verification, dict) else None
+        certificate = signature.get("certificate") if isinstance(signature, dict) else None
+        envelope = bundle.get("dsseEnvelope") if isinstance(bundle, dict) else None
+        require(isinstance(envelope, dict) and isinstance(verified, dict) and isinstance(certificate, dict)
+                and certificate
+                and envelope.get("payloadType") == "application/vnd.in-toto+json"
+                and isinstance(envelope.get("payload"), str), "malformed or unverified release-provenance bundle")
+        statement = decode(base64.b64decode(envelope["payload"], validate=True))
+        require(isinstance(statement, dict)
+                and statement.get("predicateType") == PUBLIC_PROVENANCE_TYPE
+                and verified.get("predicateType") == PUBLIC_PROVENANCE_TYPE,
+                "public candidate contains a non-provenance attestation")
+        require(statement.get("subject") == [subject] and verified.get("subject") == [subject],
+                "release provenance names a different image or digest")
+        # The trusted CLI provides the bundle and its verified statement from the same
+        # verification. Check the payload as well before publication, not another API result.
+        line = json.dumps(bundle, separators=(",", ":"), allow_nan=False) + "\n"
+        size += len(line)
+        require(size <= PUBLIC_EVIDENCE_LIMIT, "public release provenance is oversized")
+        lines.append(line)
+    return "".join(lines)
+
+
 def verify_main(commit):
     comp = api(f"compare/{commit}...main?per_page=1", "default-branch ancestry check")
     require(comp.get("status") in {"ahead", "identical"}
@@ -203,7 +240,7 @@ def verify_tag(tag, commit):
             "release tag does not resolve to the pinned commit: " + tag)
 
 
-def service_candidate(run_id):
+def service_candidate(run_id, provenance_out=None):
     require(valid_id(run_id), "invalid run ID")
     run = api(f"actions/runs/{run_id}", "service run lookup")
     component, _, version = run.get("head_branch", "").partition("/")
@@ -217,7 +254,7 @@ def service_candidate(run_id):
     require(len(items) == artifacts["total_count"] and len(ids) == 1 and valid_id(ids[0]),
             "missing or ambiguous service artifact")
     return verify_release(component, {"version": version, "run_id": run_id,
-                                      "artifact_id": ids[0]}, commit, candidate=True)
+                                      "artifact_id": ids[0]}, commit, candidate=True, provenance_out=provenance_out)
 
 
 def latest_release_tags(releases):
@@ -297,7 +334,7 @@ def latest_release_runs(*, only_missing=False):
     return selected
 
 
-def verify_release(component, approved, commit, *, candidate=False):
+def verify_release(component, approved, commit, *, candidate=False, provenance_out=None):
     version = approved["version"]
     tag = f"{component}/{version}"
     run_id, artifact_id = approved["run_id"], approved["artifact_id"]
@@ -338,10 +375,16 @@ def verify_release(component, approved, commit, *, candidate=False):
     }
     require(record == expected, "release record does not match its reviewed pin: " + tag)
 
-    gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
-       "--repo", REPO, "--signer-workflow", REPO + "/" + WORKFLOW,
-       "--deny-self-hosted-runners", "--source-digest", commit,
-       "--source-ref", "refs/tags/" + tag, purpose="OCI provenance check for " + tag)
+    output = ("--predicate-type", PUBLIC_PROVENANCE_TYPE, "--format", "json") if provenance_out is not None else ()
+    verified = gh("attestation", "verify", f"oci://{record['image']}@{record['digest']}",
+                  "--repo", REPO, "--signer-workflow", REPO + "/" + WORKFLOW,
+                  "--deny-self-hosted-runners", "--source-digest", commit,
+                  "--source-ref", "refs/tags/" + tag, *output, purpose="OCI provenance check for " + tag)
+    if provenance_out is not None:
+        lines = verified_public_provenance(decode(verified), record["image"], record["digest"])
+        # Do not create any output until every verified bundle passes the public boundary.
+        with provenance_out.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(lines)
     return {
         **record, "tag": tag, "roles": list(ROLES[component]),
         "run_id": run_id, "artifact_id": artifact_id,
@@ -357,8 +400,11 @@ def main():
     source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
     source.add_argument("--scheduled-runs", action="store_true", help="Select latest stable runs missing current evidence")
     source.add_argument("--candidate-artifact-name", type=int, help="Name evidence for this release attempt and verifier policy")
+    parser.add_argument("--public-provenance-out", type=Path, help="Export authenticated bundles from --service-run")
     args = parser.parse_args()
     try:
+        require(args.public_provenance_out is None or args.service_run is not None,
+                "public provenance output requires a verified service run")
         if args.latest_runs or args.scheduled_runs:
             print(json.dumps(latest_release_runs(only_missing=args.scheduled_runs), separators=(",", ":")))
             return 0
@@ -375,7 +421,7 @@ def main():
             print(json.dumps(first_sign_in_plan(args.first_sign_in_plan), separators=(",", ":")))
             return 0
         if args.service_run is not None:
-            record = service_candidate(args.service_run)
+            record = service_candidate(args.service_run, args.public_provenance_out)
             print(json.dumps({"schema": 1, "kind": "service-release-candidate", "repository": REPO,
                               "record": record, "apply_authorized": False}))
             return 0

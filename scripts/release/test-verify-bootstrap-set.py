@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the bootstrap selector entry point against fake GitHub transport."""
 
+import base64
+from contextlib import redirect_stderr, redirect_stdout
 import datetime as dt
 import hashlib
 import io
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 SELECTOR = pathlib.Path(__file__).with_name("verify-bootstrap-set.py")
@@ -388,6 +391,137 @@ class EntryPointTests(unittest.TestCase):
     def test_duplicate_run_pins(self):
         self.policy["components"]["web"]["run_id"] = self.policy["components"]["api-gateway"]["run_id"]
         self.refused("duplicate component run_id")
+
+
+class PublicProvenanceTests(unittest.TestCase):
+    image = f"ghcr.io/{REPO.lower()}-web"
+    manifest = b'{"schemaVersion":2}'
+    digest = "sha256:" + hashlib.sha256(manifest).hexdigest()
+    approval_type = "https://github.com/ISYS3462-Squad10HN/customer/production-approval/v1"
+
+    def entry(self, predicate="https://slsa.dev/provenance/v1", image=None, digest=None):
+        statement = {"_type": "https://in-toto.io/Statement/v1", "predicateType": predicate,
+                     "subject": [{"name": image or self.image,
+                                  "digest": {"sha256": (digest or self.digest)[7:]}}]}
+        bundle = {"verificationMaterial": {"certificate": {"rawBytes": "ZmFrZQ=="}},
+                  "dsseEnvelope": {
+                      "payloadType": "application/vnd.in-toto+json",
+                      "payload": base64.b64encode(json.dumps(statement).encode()).decode("ascii"),
+                      "signatures": [{"sig": "ZmFrZQ=="}]}}
+        # The fake GH verifier stands in for cryptographic verification. Its strict
+        # command expectation checks the real signer, source and tag policies.
+        certificate = {"buildSignerURI": f"https://github.com/{REPO}/.github/workflows/release.yml@refs/tags/web/v0.0.2"}
+        return {"attestation": {"bundle": bundle}, "verificationResult": {
+            "statement": statement, "signature": {"certificate": certificate}}}
+
+    def invoke(self, results, *, verified=True):
+        fixture = EntryPointTests("test_independent_service_runs_on_same_commit")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.api[fixture.key("actions/runs/19/artifacts?per_page=100")] = {
+            "total_count": 1, "artifacts": [{"id": 59, "name": "release-web"}]}
+        fixture.archive(59, "component-release.json", {
+            "component": "web", "version": "v0.0.2", "commit": SHA,
+            "image": self.image, "digest": self.digest})
+        target = fixture.directory / "verified-provenance.jsonl"
+        selector = runpy.run_path(str(SELECTOR))
+        main = selector["main"]
+        calls = []
+
+        def gh(*args, purpose):
+            calls.append(args)
+            if args[0] == "api":
+                self.assertEqual(args[1:5], ("--hostname", "github.com", "--method", "GET"))
+                self.assertIn(args[-1], fixture.api, "unexpected API lookup")
+                response = fixture.api[args[-1]]
+                if "bytes_base64" in response:
+                    return base64.b64decode(response["bytes_base64"])
+                return json.dumps(response).encode()
+            self.assertEqual(args, ("attestation", "verify", f"oci://{self.image}@{self.digest}",
+                                    "--repo", REPO, "--signer-workflow", REPO + "/.github/workflows/release.yml",
+                                    "--deny-self-hosted-runners", "--source-digest", SHA,
+                                    "--source-ref", "refs/tags/web/v0.0.2",
+                                    "--predicate-type", "https://slsa.dev/provenance/v1", "--format", "json"))
+            if not verified:
+                raise selector["Refused"](purpose + " failed")
+            return json.dumps(results).encode()
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict(main.__globals__, {"gh": gh}), patch.object(
+                sys, "argv", [str(SELECTOR), "--service-run", "19", "--public-provenance-out", str(target)]), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main()
+        self.assertEqual(sum(args[0] == "attestation" for args in calls), 1)
+        self.assertFalse(any("/attestations/" in args[-1] for args in calls if args[0] == "api"))
+        return code, stdout.getvalue(), stderr.getvalue(), target
+
+    def refused_export(self, results, reason=None, **kwargs):
+        code, output, error, target = self.invoke(results, **kwargs)
+        self.assertEqual((code, output, target.exists()), (1, "", False))
+        if reason:
+            self.assertIn(reason, error)
+        else:
+            self.assertTrue(error)
+
+    def test_public_candidate_archive_contains_exact_verified_provenance(self):
+        entries = [self.entry(), self.entry()]
+        code, output, error, target = self.invoke(entries)
+        self.assertEqual((code, error), (0, ""))
+        record = json.loads(output)
+        self.assertIs(record["apply_authorized"], False)
+        self.assertEqual(record["record"]["digest"], self.digest)
+        self.assertEqual(record["record"]["image"], self.image)
+        # Build the same publishable artifact paths, not just assert a workflow command.
+        hash_value = self.digest[7:]
+        file = io.BytesIO()
+        with zipfile.ZipFile(file, "w") as archive:
+            archive.writestr("candidate.json", output)
+            archive.writestr(f"evidence/{hash_value}.manifest", self.manifest)
+            archive.writestr(f"evidence/{hash_value}.jsonl", target.read_bytes())
+        with zipfile.ZipFile(io.BytesIO(file.getvalue())) as archive:
+            self.assertEqual(set(archive.namelist()), {"candidate.json", f"evidence/{hash_value}.manifest",
+                                                       f"evidence/{hash_value}.jsonl"})
+            manifest = archive.read(f"evidence/{hash_value}.manifest")
+            self.assertEqual("sha256:" + hashlib.sha256(manifest).hexdigest(), self.digest)
+            lines = archive.read(f"evidence/{hash_value}.jsonl").splitlines()
+            self.assertEqual([json.loads(line) for line in lines],
+                             [entry["attestation"]["bundle"] for entry in entries])
+            self.assertNotIn(self.approval_type.encode(), archive.read(f"evidence/{hash_value}.jsonl"))
+
+    def test_public_export_refuses_approval_bundle_without_partial_output(self):
+        self.refused_export([self.entry(), self.entry(self.approval_type)], "non-provenance attestation")
+
+    def test_public_export_refuses_wrong_image_or_digest(self):
+        for entry in (self.entry(image="ghcr.io/other/customer-web"), self.entry(digest="sha256:" + "2" * 64)):
+            with self.subTest(entry=entry):
+                self.refused_export([self.entry(), entry], "different image or digest")
+
+    def test_public_export_refuses_unverified_or_malformed_bundle(self):
+        self.refused_export([self.entry()], "OCI provenance check for web/v0.0.2 failed", verified=False)
+        entry = self.entry()
+        del entry["verificationResult"]
+        self.refused_export([self.entry(), entry], "unverified")
+        entry = self.entry()
+        del entry["verificationResult"]["signature"]
+        self.refused_export([self.entry(), entry], "unverified")
+        entry = self.entry()
+        entry["verificationResult"]["statement"]["subject"][0]["name"] = "wrong"
+        self.refused_export([entry], "different image or digest")
+        entry = self.entry()
+        entry["attestation"]["bundle"]["dsseEnvelope"]["payload"] = "not-base64"
+        self.refused_export([entry])
+        self.refused_export([], "verified release provenance is missing")
+
+    def test_public_export_refuses_oversized_bundle_without_partial_output(self):
+        entry = self.entry()
+        entry["attestation"]["bundle"]["verificationMaterial"] = {"oversized": "a" * (4 * 1024 * 1024)}
+        self.refused_export([self.entry(), entry], "oversized")
+
+    def test_public_workflow_uses_same_verified_service_run(self):
+        workflow = (SELECTOR.parents[2] / ".github/workflows/production-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn('--service-run "$RELEASE_RUN" --public-provenance-out verified-provenance.jsonl > candidate.json', workflow)
+        self.assertIn('mv verified-provenance.jsonl "evidence/$hash.jsonl"', workflow)
+        self.assertNotIn(".attestations[].bundle", workflow)
 
 
 if __name__ == "__main__":
