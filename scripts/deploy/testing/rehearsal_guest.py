@@ -325,6 +325,11 @@ class GuestRuntime:
                        "rehearsal mutation intent not durably confirmed")
         return update
 
+    @staticmethod
+    def _owns_mutation(record, unit):
+        return (unit in store.mutation_units(record) and
+                record.get("pending_mutations", {}).get(unit) in ("candidate", "baseline"))
+
     def _baseline_stopped(self, record, unit, data):
         state = data["State"]
         if state["Running"] is not False:
@@ -332,8 +337,7 @@ class GuestRuntime:
         # A stopped old/new-baseline image looks identical after an unrelated
         # failure and interrupted replacement. Only this consumed decision's
         # still-pending exact unit operation can establish ownership.
-        store.need(unit in store.mutation_units(record) and
-                   record.get("pending_mutations", {}).get(unit) in ("candidate", "baseline") and
+        store.need(self._owns_mutation(record, unit) and
                    state["Status"] in ("created", "exited") and state["OOMKilled"] is False and
                    data["RestartCount"] == 0,
                    "stopped baseline is not a verified transaction-owned intermediate")
@@ -380,7 +384,10 @@ class GuestRuntime:
         for unit, image in baseline["images"].items():
             data = self.stack.inspect(unit, allow_rehearsal_absent=unit in units)
             if data is None:
-                store.need(unit in units, "missing runtime outside rehearsal scope")
+                # Discovery of absence alone cannot establish that the
+                # selected unit was removed by this exact transaction.
+                store.need(unit in units and self._owns_mutation(record, unit),
+                           "missing runtime is not a verified transaction-owned intermediate")
                 changed.append(unit)
                 continue
             actual = data["Image"]
@@ -401,12 +408,10 @@ class GuestRuntime:
         if baseline["fixture"]:
             fixture = self.stack.inspect(self.api.PROVIDER, allow_rehearsal_absent=True)
             if fixture is None:
-                # The exact candidate overlay or changed clients establish a
-                # transaction-owned replacement window. Otherwise an absent
-                # baseline fixture alone is not enough to infer one.
-                store.need(not current_is_baseline or changed or
-                           record.get("pending_mutations", {}).get(self.api.PROVIDER) in ("candidate", "baseline"),
-                           "baseline fixture absent without an observed rehearsal replacement")
+                # An absent fixture is independently scoped; another client
+                # replacement or the candidate overlay alone does not own it.
+                store.need(self._owns_mutation(record, self.api.PROVIDER),
+                           "missing fixture is not a verified transaction-owned intermediate")
                 fixture_changed = True
             elif fixture["Image"] == baseline["images"][self.api.DISCOVERY]:
                 stopped = self._baseline_stopped(record, self.api.PROVIDER, fixture)

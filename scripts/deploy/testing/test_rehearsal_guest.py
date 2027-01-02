@@ -96,6 +96,11 @@ class RecoveryModel:
                 self.stop_container(unit)
                 self.interrupt = None
                 raise Interrupted()
+            removals = {"forward-client-removed": "identity-service", "forward-fixture-removed": deploy.PROVIDER}
+            if side == "candidate" and removals.get(self.interrupt) == unit:
+                del self.containers[unit]
+                self.interrupt = None
+                raise Interrupted()
             self.set_container(unit, side)
             restore_stops = {"restore-client-created": "identity-service", "restore-last-created": "api-gateway"}
             if side == "baseline" and restore_stops.get(self.interrupt) == unit:
@@ -421,6 +426,8 @@ class EntryTests(unittest.TestCase):
                 "overlay": {}, "fixture": {deploy.PROVIDER: "candidate"},
                 "forward-client-stop": {"identity-service": "candidate"},
                 "forward-fixture-stop": {deploy.PROVIDER: "candidate"},
+                "forward-client-removed": {"identity-service": "candidate"},
+                "forward-fixture-removed": {deploy.PROVIDER: "candidate"},
                 "restore-client-created": {"identity-service": "baseline"},
                 "restore-last-created": {"api-gateway": "baseline"},
                 "before-marker": {}, "after-marker": {deploy.PROVIDER: "candidate"},
@@ -429,7 +436,10 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(ledger.pending()["pending_mutations"], expected_pending)
             if not restore_phase:
                 for unit in deploy.PORTS:
-                    self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
+                    if interruption == "forward-client-removed" and unit == "identity-service":
+                        self.assertNotIn(unit, model.containers)
+                    else:
+                        self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
             if interruption in ("before-marker", "after-marker"):
                 self.assertEqual(model.updates, [])
             with self.assertRaises(store.Held):
@@ -446,6 +456,10 @@ class EntryTests(unittest.TestCase):
                 model.stop_container("identity-service")
             elif drift == "outside-stopped":
                 model.stop_container("service-registry")
+            elif drift == "unapproved-removed":
+                del model.containers["identity-service"]
+            elif drift == "unapproved-fixture-removed":
+                del model.containers[deploy.PROVIDER]
             elif drift == "stopped-oom":
                 model.containers["identity-service"]["State"]["OOMKilled"] = True
             elif drift == "stopped-restart":
@@ -473,10 +487,11 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(ledger.pending()["pending_mutations"], {})
             self.assertEqual(active.read_bytes(), original)
             self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["baseline"])
-            expected_clients = (["identity-service"] if interruption == "forward-client-stop" else
+            expected_clients = (["identity-service"] if interruption in ("forward-client-stop", "forward-client-removed") else
                                 SCOPE if interruption == "restore-client-created" else
                                 ["api-gateway"] if interruption == "restore-last-created" else [])
             expected_fixture = interruption in ("fixture", "forward-client-stop", "forward-fixture-stop",
+                                                "forward-client-removed", "forward-fixture-removed",
                                                 "before-marker-completion", "after-marker-completion")
             self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], expected_clients, True,
                                                      rehearsal_mutation=ANY, reconcile_fixture=expected_fixture)
@@ -510,6 +525,12 @@ class EntryTests(unittest.TestCase):
     def test_entry_recovers_transaction_owned_forward_stopped_baseline_fixture(self):
         self.exercise_interrupted_overlay("forward-fixture-stop")
 
+    def test_entry_recovers_transaction_owned_forward_removed_baseline_client(self):
+        self.exercise_interrupted_overlay("forward-client-removed")
+
+    def test_entry_recovers_transaction_owned_forward_removed_baseline_fixture(self):
+        self.exercise_interrupted_overlay("forward-fixture-removed")
+
     def test_entry_recovers_interrupted_restore_before_first_baseline_client_start(self):
         self.exercise_interrupted_overlay("restore-client-created")
 
@@ -542,6 +563,12 @@ class EntryTests(unittest.TestCase):
 
     def test_entry_recovery_refuses_outside_scope_stopped(self):
         self.exercise_interrupted_overlay("forward-client-stop", drift="outside-stopped")
+
+    def test_entry_recovery_refuses_in_scope_removed_without_durable_mutation(self):
+        self.exercise_interrupted_overlay("overlay", drift="unapproved-removed")
+
+    def test_entry_recovery_refuses_removed_fixture_without_its_own_durable_mutation(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="unapproved-fixture-removed")
 
     def test_entry_recovery_refuses_oom_killed_stopped_baseline(self):
         self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-oom")
@@ -700,6 +727,10 @@ class RuntimeTests(unittest.TestCase):
     def test_only_demonstrably_missing_authorized_unit_can_be_restored(self):
         model = self.restoration_model(current="candidate")
         del model.containers["discovery-service"]
+        with self.assertRaisesRegex(store.Held, "missing runtime is not a verified transaction-owned"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        self.enrollment.ledger.pending.return_value["pending_mutations"] = {"discovery-service": "candidate"}
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True,
                                                       rehearsal_mutation=ANY, reconcile_fixture=False)
