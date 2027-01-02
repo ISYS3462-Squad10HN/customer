@@ -28,6 +28,7 @@ class ProviderSearchControllerTest {
             beans.getBeanProvider(SearchProviders.FullText.class),
             executor,
             mock(AsyncTaskExecutor.class),
+            false,
             false);
 
     var response = (ResponseEntity<?>) controller.search(new LinkedMultiValueMap<>()).getResult();
