@@ -31,7 +31,38 @@ public final class RoomLookup {
   }
 
   public record Selection(
-      String cityCode, UUID providerId, LocalDate arrival, LocalDate departure, int quantity) {}
+      String cityCode,
+      UUID providerId,
+      LocalDate arrival,
+      LocalDate departure,
+      int quantity,
+      boolean explicitQuantity,
+      Integer adults,
+      Integer children,
+      UUID branchId) {
+    public Selection(
+        String cityCode, UUID providerId, LocalDate arrival, LocalDate departure, int quantity) {
+      this(cityCode, providerId, arrival, departure, quantity, false, null, null, null);
+    }
+
+    public boolean hasDemand() {
+      return adults != null || explicitQuantity;
+    }
+  }
+
+  public static final class UnavailableStay extends RuntimeException {}
+
+  public enum RoomRequestShape {
+    PARTY_OR_SCOPED_QUANTITY,
+    BRANCH_ONLY,
+    BRANCHLESS_QUANTITY
+  }
+
+  /** A new revision on every route change, or null unless the route is verified for the shape. */
+  @FunctionalInterface
+  public interface CompatibleRoute {
+    String verifiedRevision(RoomRequestShape shape);
+  }
 
   public record Listing(
       String cityCode,

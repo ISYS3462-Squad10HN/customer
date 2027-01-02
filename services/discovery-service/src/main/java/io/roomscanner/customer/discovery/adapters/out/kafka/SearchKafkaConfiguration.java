@@ -1,5 +1,6 @@
 package io.roomscanner.customer.discovery.adapters.out.kafka;
 
+import io.roomscanner.customer.discovery.application.RoomLookup.CompatibleRoute;
 import io.roomscanner.customer.discovery.application.SearchProviders;
 import java.util.ArrayList;
 import java.util.Map;
@@ -9,6 +10,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -102,8 +104,15 @@ class SearchKafkaConfiguration {
   @ConditionalOnProperty(name = "discovery.catalogue.rooms", havingValue = "true")
   ProviderRooms providerRooms(
       SearchExchange exchange,
+      ObjectProvider<CompatibleRoute> route,
       @Value("${discovery.catalogue.testing-markets:false}") boolean testingMarkets) {
-    return new ProviderRooms(exchange::rooms, testingMarkets);
+    return new ProviderRooms(
+        exchange::rooms,
+        testingMarkets,
+        shape -> {
+          var verified = route.getIfAvailable();
+          return verified == null ? null : verified.verifiedRevision(shape);
+        });
   }
 
   @Bean

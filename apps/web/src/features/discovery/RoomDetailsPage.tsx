@@ -75,11 +75,14 @@ export function RoomDetailFeedback({
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading room details…</p>;
+    case 'stayUnavailable':
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">
-          {invalidStayMessage(state.stayIssue) ??
-            'Check the room link and stay dates.'}
+          {state.kind === 'stayUnavailable'
+            ? 'This room cannot accommodate your selected stay.'
+            : (invalidStayMessage(state.stayIssue) ??
+              'Check the room link and stay dates.')}
           {recoveryHint(state)}{' '}
           <a href={searchHref(selection.criteria)}>Edit stay in Search</a>
         </p>

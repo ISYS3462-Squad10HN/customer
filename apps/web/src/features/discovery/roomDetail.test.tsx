@@ -6,6 +6,7 @@ import {
   checkoutSelection,
   matchesPreferences,
   fetchRoomDetail,
+  fetchRoomList,
   parseRoomDetailHref,
   roomDetailApiUrl,
   roomDetailHref,
@@ -88,6 +89,79 @@ test('a detail link can be opened with the market and neither stay date', () => 
     `/api${path}?cityCode=JP-TYO`,
   );
 });
+
+test('party-ready detail forwards the selected room, quantity and branch only to local markets', () => {
+  vi.stubEnv('VITE_PP_ROOM_PARTY', 'true');
+  expect(roomDetailApiUrl(providerId, roomId, stay, providerId)).toBe(
+    api + '&roomQuantity=3&adults=4&children=1&branchId=' + providerId,
+  );
+  expect(
+    roomDetailApiUrl(
+      providerId,
+      roomId,
+      { ...stay, cityCode: 'VN-HAN' },
+      providerId,
+    ),
+  ).toBe('/api' + path + '?cityCode=VN-HAN');
+});
+
+test('an out-of-scope room refusal remains retryable', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({ code: 'ROOM_UNAVAILABLE' }, { status: 422 }),
+    ),
+  );
+  const signal = new AbortController().signal;
+  const list = `/api/providers/${providerId}/rooms?cityCode=JP-TYO&adults=4`;
+  const pms = `/api${path}?cityCode=VN-HAN&roomQuantity=3`;
+  const branchOnly = api + '&branchId=' + providerId;
+  expect((await fetchRoomList(list, providerId, signal)).kind).toBe(
+    'unavailable',
+  );
+  for (const url of [api, pms, branchOnly]) {
+    expect((await fetchRoomDetail(url, roomId, signal)).kind).toBe(
+      'unavailable',
+    );
+  }
+});
+
+test.each([
+  ['ROOM_UNAVAILABLE', 'stayUnavailable'],
+  ['UNRELATED', 'unavailable'],
+] as const)(
+  'only a typed 422 %s becomes an edit-stay outcome',
+  async (code, kind) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ code }, { status: 422 })),
+    );
+    const result = await fetchRoomDetail(
+      api + '&adults=4&children=1&roomQuantity=3',
+      roomId,
+      new AbortController().signal,
+    );
+    expect(result.kind).toBe(kind);
+    if (result.kind === 'stayUnavailable') {
+      const selection = parseRoomDetailHref(
+        roomDetailHref(providerId, roomId, stay)!,
+      )!;
+      const html = renderToStaticMarkup(
+        <RoomDetailFeedback
+          selection={selection}
+          state={result}
+          retry={vi.fn()}
+        />,
+      );
+      expect(html).toContain(
+        'This room cannot accommodate your selected stay.',
+      );
+      expect(html).toContain('Edit stay in Search');
+      expect(html).toContain('adults=4');
+      expect(html).not.toContain('Continue to checkout');
+    }
+  },
+);
 
 test.each([
   path,
