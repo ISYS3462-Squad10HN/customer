@@ -10,7 +10,7 @@
 
 Use separate test profiles for an admin, a Standard customer who will buy Premium, an expired member and a second active member with no favourite. Keep profile names and payment details out of the recording. Use the approved sandbox and fixture controls. Never edit production data or a shared clock.
 
-The admin example lets you create and edit events in six sample cities: Seoul and Tokyo, plus Hanoi, Bangkok, Paris and Berlin. These examples do not register a market or prove shared PMS suggestion routing. The actual portal limits writes to Tokyo and Seoul. Registering a shared city for Discovery does not provide a dated suggestion path. Verify shared POST and PATCH return 400 and no local PP attempt is made until the [owner route](https://github.com/ISYS3462-Squad10HN/api-contract/issues/25#issuecomment-8306260478) is agreed and tested.
+The preview and portal use the registered JP/KR directory. Create an Osaka event (JP-OSA), edit it to Busan (KR-PUS) and verify the city, country, zone and Search link. Check that a dated request with no eligible stays completes once with NO_AVAILABLE_PROVIDERS and an outage stays retryable. Verify Hanoi, Bangkok, Paris and Berlin each return 400 for admin POST and PATCH with no local Provider request. Shared event recommendations remain outside M2 under [#595](https://github.com/ISYS3462-Squad10HN/customer/issues/595).
 
 The local examples share **Seoul Spring Festival**, 12–18 April 2027 in Asia/Seoul, market `KR-SEL`. The example event ID is `d2f438bd-b0ed-4a8f-bec0-2ac6e27d0003`. For the deployed immediate case, use a test event already running or inside the notification window. Record the actual generated event ID. Keep a separate later event for the timing demonstration.
 
