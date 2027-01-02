@@ -81,15 +81,15 @@ jobs:
           trap 'docker logout ghcr.io >/dev/null' EXIT
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           name=$(python3 -B scripts/release/verify-bootstrap-set.py --candidate-artifact-name "$RELEASE_RUN")
-          python3 -B scripts/release/verify-bootstrap-set.py --service-run "$RELEASE_RUN" > candidate.json
+          python3 -B scripts/release/verify-bootstrap-set.py --service-run "$RELEASE_RUN" --public-provenance-out verified-provenance.jsonl > candidate.json
           image=$(jq -er '.record.image' candidate.json)
           digest=$(jq -er '.record.digest' candidate.json)
           hash=${digest#sha256:}
           mkdir evidence
           docker buildx imagetools inspect --raw "$image@$digest" > "evidence/$hash.manifest"
           printf '%s  %s\n' "$hash" "evidence/$hash.manifest" | sha256sum --check
-          # Public candidate evidence includes release provenance only, never the signed Production approval.
-          python3 -B scripts/release/verify-bootstrap-set.py --public-provenance "$digest" > "evidence/$hash.jsonl"
+          # Publish the exact bundles from the release verification above, never a second lookup.
+          mv verified-provenance.jsonl "evidence/$hash.jsonl"
           # Do not publish evidence the isolated guest would reject as oversized.
           for file in "evidence/$hash.manifest" "evidence/$hash.jsonl"; do
             test -s "$file"

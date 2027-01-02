@@ -13,7 +13,8 @@ Each tag gets its own run even when several tags share a commit. The workflow
 reads the exact run, tag and archive, checks the hosted image attestation and
 retains a candidate record for 14 days. Public candidate attestation evidence contains only
 release provenance, never a signed Production approval bundle or image layers.
-The export requests provenance explicitly and refuses other predicates before publication.
+The export uses only the authenticated release-verification bundles, refusing
+a different image, digest or predicate before publication.
 It has no guest credentials.
 The candidate is evidence only. Never use it as a reviewed policy or a command
 to apply an image. Recheck the current tag and target baseline before promotion.
