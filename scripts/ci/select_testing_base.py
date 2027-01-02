@@ -39,10 +39,12 @@ def documentation_only(before, current):
     if changed.returncode or not changed.stdout.endswith(b"\0"):
         return False
     names = changed.stdout[:-1].split(b"\0")
-    # Only Markdown in these known documentation trees is safe to suppress.
-    # Unknown types, executable files, moves into runtime, and mixed changes build normally.
-    return all(p.startswith((b"docs/", b"architecture/", b"verification/"))
-               and p.endswith(b".md") for p in names)
+    # The generated root changelog and Markdown in these known documentation
+    # trees are safe to suppress. Unknown paths, moves involving runtime, and
+    # mixed runtime changes still build normally.
+    return all(p == b"CHANGELOG.md" or
+               (p.startswith((b"docs/", b"architecture/", b"verification/"))
+                and p.endswith(b".md")) for p in names)
 
 
 def choose_base(env, current, open_api=Github):

@@ -5,10 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/brand/mark-light.svg" />
     <link rel="icon" type="image/svg+xml" href="/brand/mark-dark.svg" media="(prefers-color-scheme: dark)" />
+    <link rel="stylesheet" href="/startup.css" />
     <title>RoomScanner | Customer Portal</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown after a short delay while the portal loads and replaced when the app
+         renders, so a slow start does not stay blank. -->
+    <div id="root">
+      <div class="startup">
+        <img src="/brand/wordmark-light.svg" width="214" height="40" alt="RoomScanner" />
+        <p>Opening the customer portal…</p>
+      </div>
+    </div>
+    <!-- Without scripts the portal never opens, so the same frame gives the reason. -->
+    <noscript>
+      <div class="startup">
+        <img src="/brand/wordmark-light.svg" width="214" height="40" alt="RoomScanner" />
+        <p>The customer portal needs JavaScript. Turn it on and reload this page.</p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

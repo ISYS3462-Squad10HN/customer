@@ -4,15 +4,19 @@ import { TripCard } from './TripCard';
 export function TripList({
   bookings,
   onOpen,
+  busy = false,
 }: {
   bookings: readonly Booking[];
   onOpen: (id: string) => void;
+  /** A read is replacing these rows. */
+  busy?: boolean;
 }) {
   return (
     <table
       className="trips-list"
       role="table"
       aria-label="Bookings and order status"
+      aria-busy={busy || undefined}
     >
       <thead role="rowgroup">
         <tr role="row">

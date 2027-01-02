@@ -28,7 +28,7 @@ test('Home renders the submitted values from its history entry', () => {
   );
   expect(markup.replace(/<[^>]+>/g, '')).toContain('Find your next stay.');
   expect(markup).toContain('Search stays');
-  expect(markup).toContain('Explore by city</h2>');
+  expect(markup).toContain('Explore destinations</h2>');
   expect(markup).toContain('name="cityCode" value="JP-TYO"');
   expect(markup).toContain('name="checkInDate" value="2027-01-12"');
   expect(markup).toContain('12/01/2027');
@@ -37,7 +37,19 @@ test('Home renders the submitted values from its history entry', () => {
 });
 
 test.each([
-  ['[]', 'Browse stays now and choose your dates later.'],
+  ['[]', ['Tokyo Japan', 'Seoul South Korea']],
+  [
+    JSON.stringify([
+      {
+        cityCode: 'FR-LYS',
+        countryCode: 'FR',
+        name: 'Lyon',
+        squadCode: 'SQUAD-4',
+        timeZone: 'Europe/Paris',
+      },
+    ]),
+    ['Tokyo Japan', 'Seoul South Korea', 'Lyon France'],
+  ],
   [
     JSON.stringify([
       {
@@ -54,22 +66,51 @@ test.each([
         squadCode: 'SQUAD-9',
         timeZone: 'Asia/Bangkok',
       },
+      {
+        cityCode: 'VN-HAN',
+        countryCode: 'VN',
+        name: 'Hanoi',
+        squadCode: 'SQUAD-9',
+        timeZone: 'Asia/Ho_Chi_Minh',
+      },
+      {
+        cityCode: 'DE-BER',
+        countryCode: 'DE',
+        name: 'Berlin',
+        squadCode: 'SQUAD-4',
+        timeZone: 'Europe/Berlin',
+      },
     ]),
-    'partner listings in France and Thailand',
+    [
+      'Tokyo Japan',
+      'Seoul South Korea',
+      'Hanoi Vietnam',
+      'Bangkok Thailand',
+      'Paris France',
+      'Berlin Germany',
+    ],
   ],
 ])(
-  'Home describes the registered destination mix instead of promising booking availability',
-  async (markets, copy) => {
+  'Home shows one featured shortcut per enabled country',
+  async (markets, expected) => {
     vi.stubEnv('VITE_PMS_MARKETS', markets);
     vi.resetModules();
     try {
       const { DiscoveryHome: Home } = await import('./SearchPages');
-      const text = renderToStaticMarkup(
-        <Home href="/" navigate={vi.fn()} />,
-      ).replace(/<[^>]+>/g, '');
+      const markup = renderToStaticMarkup(<Home href="/" navigate={vi.fn()} />);
+      const text = markup.replace(/<[^>]+>/g, '');
       expect(text).toContain('Find your next stay.');
-      expect(text).toContain(copy);
-      expect(text).not.toContain('Vietnam');
+      expect(text).toContain(
+        expected.length === 6
+          ? 'Six countries to explore. Pick a city and choose your dates later.'
+          : 'Browse stays now and choose your dates later.',
+      );
+      expect(
+        Array.from(
+          markup.matchAll(/aria-label="Browse stays in ([^"]+)"/g),
+          (match) => match[1],
+        ),
+      ).toEqual(expected);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -179,7 +220,28 @@ test('the result view keeps invalid, empty and unavailable outcomes distinct', (
     />,
   );
   expect(pending).toContain('aria-disabled="true"');
-  expect(pending).toContain('Loading more providers');
+  // The message comes from a status that stays on the page, not a line above the button.
+  expect(pending).toContain(
+    '<span class="rs-visually-hidden" role="status">Loading more providers…</span>',
+  );
+  expect(pending).not.toContain('<p role="status">Loading more');
+  expect(pending).toContain('class="rs-pending-label" data-pending="true"');
+  // The longest label holds the width, so idle, pending and a retry share one size.
+  expect(pending).toContain('class="rs-button rs-morph-hold"');
+  expect(pending).toContain('data-morph-alt="Retry loading more"');
+  // Idle, the same button keeps its size and its status is empty.
+  const idle = renderToStaticMarkup(
+    <ProviderSearchFeedback
+      state={{ ...completed, providers: [provider], nextCursor: 'next' }}
+      {...actions}
+    />,
+  );
+  expect(idle).toContain('class="rs-pending-label"');
+  expect(idle).not.toContain('data-pending');
+  expect(idle).toContain('data-morph-alt="Retry loading more"');
+  expect(idle).toContain(
+    '<span class="rs-visually-hidden" role="status"></span>',
+  );
   const expired = renderToStaticMarkup(
     <ProviderSearchFeedback
       state={{
@@ -212,10 +274,37 @@ test('searching shows result-shaped skeleton cards with a shimmer', () => {
     <DiscoverySearch href={`/search?${stay}`} navigate={vi.fn()} />,
   );
   expect(markup).toContain('Searching for rooms');
-  expect(markup.match(/search-skeleton-card/g)?.length).toBeGreaterThanOrEqual(
-    2,
+  // Each placeholder is a result card with invisible text, so the result's own type
+  // and container queries place every bar.
+  const count = (part: string) => markup.split(part).length - 1;
+  expect(
+    count('<p class="property-place"><span class="rs-skeleton__line">'),
+  ).toBe(3);
+  for (const part of [
+    '<h2><span class="rs-skeleton__line">',
+    'class="property-types"',
+    'class="stay-amenities"',
+    'class="discovery-provider__summary"',
+    // A dated result adds a room count and has no date picker.
+    'rooms available',
+    'View rooms',
+  ])
+    expect(count(part)).toBe(3);
+  expect(count('Choose dates')).toBe(0);
+  // The status is outside the busy list, so it is read at once.
+  expect(markup).toContain(
+    '<p role="status" tabindex="-1">Searching for rooms…</p>' +
+      '<ul class="discovery-provider-list" aria-busy="true" aria-hidden="true">',
   );
-  expect(markup).toContain('rs-skeleton__line');
+  // Without dates, each result also offers its date picker.
+  const undated = renderToStaticMarkup(
+    <DiscoverySearch
+      href="/search?city=Tokyo&country=JP&cityCode=JP-TYO"
+      navigate={vi.fn()}
+    />,
+  );
+  expect(undated.split('Choose dates').length - 1).toBe(3);
+  expect(undated).not.toContain('rooms available');
 });
 
 test('no results explains why and offers a fresh search as the one next step', () => {
