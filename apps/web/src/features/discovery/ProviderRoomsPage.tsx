@@ -3,6 +3,12 @@ import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
 import { ExpiredStay, StayDates } from './StayDates';
 import { Amenities } from './Amenities';
+import { HotelRating } from './HotelRating';
+import {
+  HotelPublicReviews,
+  type HotelReviewClient,
+} from './HotelPublicReviews';
+import { sharedMarketOwner } from './destinations';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
 import { followPortalLink } from '../../app/navigation';
@@ -68,18 +74,22 @@ export function RoomListFeedback({
         return (
           <>
             <p role="status">
-              {criteria.checkInDate
-                ? 'No rooms available for this stay.'
-                : 'No rooms match your request.'}
+              {sharedMarketOwner(criteria.cityCode)
+                ? 'This provider has no shared room listings.'
+                : criteria.checkInDate
+                  ? 'No rooms available for this stay.'
+                  : 'No rooms match your request.'}
             </p>
-            {criteria.checkInDate && flexible && (
-              <a
-                href={flexible}
-                onClick={(event) => followPortalLink(event, flexible)}
-              >
-                Browse rooms without dates
-              </a>
-            )}
+            {!sharedMarketOwner(criteria.cityCode) &&
+              criteria.checkInDate &&
+              flexible && (
+                <a
+                  href={flexible}
+                  onClick={(event) => followPortalLink(event, flexible)}
+                >
+                  Browse rooms without dates
+                </a>
+              )}
           </>
         );
       }
@@ -206,10 +216,13 @@ export function RoomListFeedback({
 function RoomList({
   providerId,
   criteria,
+  reviewsClient,
 }: {
   providerId: string;
   criteria: SearchCriteria;
+  reviewsClient?: HotelReviewClient;
 }) {
+  const shared = Boolean(sharedMarketOwner(criteria.cityCode));
   const [state, setState] = useState<RoomListOutcome | { kind: 'loading' }>({
     kind: 'loading',
   });
@@ -245,9 +258,9 @@ function RoomList({
           <h1 ref={headingRef} tabIndex={-1}>
             {state.kind === 'results' ? state.providerName : 'Rooms'}
           </h1>
-          <StaySummary stay={criteria} />
+          <StaySummary stay={criteria} catalogueOnly={shared} />
         </div>
-        {state.kind === 'results' && (
+        {state.kind === 'results' && !shared && (
           <StayDates
             stay={criteria}
             providerId={providerId}
@@ -255,11 +268,16 @@ function RoomList({
           />
         )}
       </header>
+      {state.kind === 'results' && state.rating && (
+        <HotelRating rating={state.rating} />
+      )}
       {state.kind === 'results' && state.rooms.length > 0 && (
         <p>
-          {criteria.checkInDate
-            ? 'Final price and availability are confirmed at checkout.'
-            : 'Prices are per night. Choose dates to check availability.'}
+          {shared
+            ? 'Shared room listings show indicative prices and listed stock. Booking for shared listings is not available here yet.'
+            : criteria.checkInDate
+              ? 'Final price and availability are confirmed at checkout.'
+              : 'Prices are per night. Choose dates to check availability.'}
         </p>
       )}
       <RoomListFeedback
@@ -272,18 +290,31 @@ function RoomList({
           setAttempt((current) => current + 1);
         }}
       />
+      {state.kind === 'results' && reviewsClient && (
+        <HotelPublicReviews
+          client={reviewsClient}
+          providerId={providerId}
+          cityCode={criteria.cityCode}
+        />
+      )}
     </section>
   );
 }
 
-export function ProviderRoomsPage({ href }: PortalPageProps) {
+// The normal route has no public review client until the browser contract is adopted.
+export function ProviderRoomsPage({
+  href,
+  reviewsClient,
+}: PortalPageProps & { reviewsClient?: HotelReviewClient }) {
   const selection = parseRoomListHref(href);
   if (
     selection?.criteria.checkInDate &&
+    !sharedMarketOwner(selection.criteria.cityCode) &&
     selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
     return <ExpiredStay {...selection} />;
-  if (selection) return <RoomList key={href} {...selection} />;
+  if (selection)
+    return <RoomList key={href} {...selection} reviewsClient={reviewsClient} />;
   return (
     <section className="portal-page">
       <h1>Invalid room list link</h1>
