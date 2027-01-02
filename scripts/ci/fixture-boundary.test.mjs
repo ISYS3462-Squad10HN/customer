@@ -91,16 +91,32 @@ test('the PR tests a separately labelled packaged Testing web image while preser
   assert.doesNotMatch(step, /docker save|upload-artifact/);
 });
 
-test('only a Testing web build with its own switch shows the Google button (#20)', () => {
+test('Google display has separate default-off Testing and validated Production Web release inputs (#20)', () => {
   const ci = read('.github/workflows/ci.yml');
   const step = name => ci.split(`      - name: ${name}`)[1].split('      - name:')[0];
-  assert.match(
-    step('Type-check and bundle'),
-    /VITE_SSO_GOOGLE: \$\{\{ inputs\.testing_discovery_fixture == true && vars\.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN == 'true' && 'true' \|\| 'false' \}\}/,
-  );
+  const selector = step('Select Google sign-in display input');
+  assert.match(ci, /production_google_sign_in:\r?\n\s+description: [^\r\n]+\r?\n\s+type: boolean\r?\n\s+default: false/);
+  for (const [name, context] of [
+    ['GOOGLE_EVENT', 'github.event_name'], ['GOOGLE_ACTION', 'github.event.action'],
+    ['GOOGLE_REF', 'github.ref'], ['GOOGLE_REF_PROTECTED', 'github.ref_protected'],
+    ['GOOGLE_PRERELEASE', 'github.event.release.prerelease'], ['GOOGLE_COMPONENT', 'inputs.component'],
+    ['GOOGLE_TESTING_INPUT', 'inputs.testing_discovery_fixture'],
+    ['GOOGLE_PRODUCTION_INPUT', 'inputs.production_google_sign_in'],
+  ]) assert.ok(selector.includes(name + ': ${{ ' + context + ' }}'));
+  assert.ok(selector.includes("GOOGLE_TESTING_SIGN_IN: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN || '' }}"));
+  assert.match(selector, /if: needs\.plan\.outputs\.web == 'true'/);
+  assert.match(selector, /run: node scripts\/ci\/web-google-inputs\.mjs/);
+  assert.match(step('Type-check and bundle'), /VITE_SSO_GOOGLE: \$\{\{ steps\.web_google\.outputs\.enabled \}\}/);
   assert.equal(ci.match(/VITE_SSO_GOOGLE/g).length, 1);
-  assert.match(read('.github/workflows/main-validation.yml'), /testing_discovery_fixture: true/);
-  assert.doesNotMatch(read('.github/workflows/release.yml'), /testing_discovery_fixture|VITE_SSO_GOOGLE|ROOMSCANNER_TESTING_GOOGLE_SIGN_IN/);
+  assert.doesNotMatch(ci, /ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN/);
+  const main = read('.github/workflows/main-validation.yml');
+  assert.match(main, /testing_discovery_fixture: true/);
+  assert.doesNotMatch(main, /production_google_sign_in|ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN/);
+  const release = read('.github/workflows/release.yml');
+  assert.match(release, /if: github\.event\.release\.prerelease == false/);
+  assert.match(release, /needs: identify\r?\n\s+uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.match(release, /production_google_sign_in: \$\{\{ needs\.identify\.outputs\.component == 'web' && vars\.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN == 'true' \}\}/);
+  assert.doesNotMatch(release, /testing_discovery_fixture|VITE_SSO_GOOGLE|ROOMSCANNER_TESTING_GOOGLE_SIGN_IN/);
 });
 
 test('Testing web image check requires its label, exact revision, and both baked catalogue markers', () => {
