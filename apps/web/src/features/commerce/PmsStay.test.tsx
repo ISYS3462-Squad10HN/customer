@@ -1262,6 +1262,7 @@ test.each([
   asked,
   { ...quoted, amountMinor: 'free' },
   { ...asked, orderId: id.toUpperCase() },
+  { ...quoted, orderId: id.replace('af', 'AF'), amountMinor: 'free' },
 ])(
   'Partner stays hides repeated or conflicting entries for the same order',
   async (duplicate) => {
@@ -1274,6 +1275,92 @@ test.each([
     expect(text()).toContain('1 stay couldn’t be shown');
   },
 );
+
+test.each([id.toUpperCase(), id.replace('af', 'AF')])(
+  'Partner stays normalizes a singleton UUID %s and its detail link',
+  async (variant) => {
+    replies['GET '] = () =>
+      json([
+        { ...confirmed, orderId: variant },
+        { ...asked, orderId: nextId },
+      ]);
+    current = confirmed;
+    await mount('/trips?partner=all');
+    const rows = Array.from(host.querySelectorAll('.partner-row'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.getAttribute('href')).toBe(page);
+    expect(rows[1]!.getAttribute('href')).toBe('/trips?partner=' + nextId);
+    expect(text()).not.toContain("couldn't be shown");
+    await act(async () => navigate(rows[0]!.getAttribute('href')!));
+    expect(heading()).toBe('Booking confirmed');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(sent('GET', '/' + variant)).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test.each([id.toUpperCase(), id.replace('af', 'AF')])(
+  'cold partner detail accepts UUID spelling %s with a canonical owned reply',
+  async (variant) => {
+    current = confirmed;
+    await mount('/trips?partner=' + variant);
+    expect(heading()).toBe('Booking confirmed');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(sent('GET', '/' + variant)).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test('cold partner detail normalizes only the same UUID in the read reply', async () => {
+  current = {
+    ...confirmed,
+    orderId: id.toUpperCase(),
+    pmsBookingId: 'PMS-Owner-Ref',
+  };
+  await mount(page);
+  expect(heading()).toBe('Booking confirmed');
+  expect(text()).toContain('Order · ' + id);
+  expect(text()).toContain('Partner · PMS-Owner-Ref');
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
+
+test('case-variant replacement link preserves a booked order and sends no write', async () => {
+  current = confirmed;
+  await mount(form + '&from=' + id.toUpperCase());
+  expect(location.pathname + location.search).toBe(page);
+  expect(sent('GET', '/' + id).length).toBeGreaterThan(0);
+  expect(sent('GET', '/' + id.toUpperCase())).toHaveLength(0);
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
+
+test('cold partner detail refuses a different UUID with case variation', async () => {
+  current = { ...quoted, orderId: nextId.toUpperCase() };
+  await mount('/trips?partner=' + id.toUpperCase());
+  expect(sent('GET', '/' + id)).toHaveLength(1);
+  expect(alert()).toContain('could not be verified');
+  expect(control('Continue to payment')).toBeUndefined();
+  expect(
+    request.mock.calls.every(
+      ([, init]) => !init.method || init.method === 'GET',
+    ),
+  ).toBe(true);
+});
 
 test('Partner stays counts each ambiguous order once alongside unreadable entries', async () => {
   replies['GET '] = () =>

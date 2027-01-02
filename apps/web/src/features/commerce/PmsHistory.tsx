@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
-import { api, isId } from './commerceService';
+import { api } from './commerceService';
 import {
   cancellationText,
+  canonicalPmsOrderId,
   partnerLink,
   partnerPath,
   paymentText,
@@ -20,17 +21,14 @@ type Stays = { orders: PmsOrder[]; unreadable: number };
 function readStays(data: PmsOrder[]): Stays {
   const occurrences = new Map<string, number>();
   for (const order of data) {
-    const id = order?.orderId;
-    if (isId(id)) {
-      const key = id.toLowerCase();
-      occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
-    }
+    const id = canonicalPmsOrderId(order?.orderId);
+    if (id) occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
   }
   const orders = data.flatMap((order) => {
     try {
       // Conflicting or repeated records cannot establish a current payment state.
-      const id = order?.orderId;
-      if (!isId(id) || occurrences.get(id.toLowerCase()) !== 1) return [];
+      const id = canonicalPmsOrderId(order?.orderId);
+      if (!id || occurrences.get(id) !== 1) return [];
       return [readOrder(order, id)];
     } catch {
       return [];
