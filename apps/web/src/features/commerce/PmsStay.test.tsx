@@ -1319,6 +1319,53 @@ test.each([id.toUpperCase(), id.replace('af', 'AF')])(
   },
 );
 
+test.each([id.toUpperCase(), id.replace('af', 'AF')])(
+  'pasted noncanonical payment-return link %s reads the opened stay only',
+  async (variant) => {
+    current = opened;
+    replies['POST /' + id + '/payment-return'] = () =>
+      json((current = waiting));
+    await mount('/trips?partner=' + variant + '&payment=returned');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(heading()).toBe('Review your price');
+    await setOnline(false);
+    await setOnline(true);
+    expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+    expect(leavePortal).not.toHaveBeenCalled();
+  },
+);
+
+test('canonical registered payment-return still reports the same opened stay once', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = () => json((current = waiting));
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  expect(heading()).toBe('Checking your payment');
+  expect(location.pathname + location.search).toBe(page);
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+});
+
+test('noncanonical cold link does not inherit an unresolved canonical return intent', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = lost;
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  await act(async () =>
+    navigate('/trips?partner=' + id.toUpperCase() + '&payment=returned'),
+  );
+  expect(sent('GET', '/' + id)).toHaveLength(1);
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+});
+
 test('cold partner detail normalizes only the same UUID in the read reply', async () => {
   current = {
     ...confirmed,
