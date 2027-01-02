@@ -5,15 +5,10 @@ import {
   destinationLabel,
   marketFor,
 } from '../discovery/destinations';
+import { DateRange } from '../discovery/DateRange';
+import { GuestEditor, type StayEdits } from './CheckoutGuestEditor';
 import { roomCover } from '../discovery/RoomGallery';
-import {
-  roomDetailHref,
-  watchRoomSelection,
-  type Room,
-  type RoomDetailOutcome,
-  type RoomSelection,
-} from '../discovery/roomList';
-import { searchHref } from '../discovery/searchCriteria';
+import { type Room, type RoomSelection } from '../discovery/roomList';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import type { Quote } from './commerceService';
 
@@ -86,7 +81,7 @@ export function CheckoutProgress({
               type="button"
               aria-current={current === step ? 'step' : undefined}
               aria-controls={id}
-              disabled={locked || step > reached}
+              disabled={(locked && step !== 2) || step > reached}
               onClick={() => onStep(step)}
             >
               <span aria-hidden="true">{step + 1}</span>
@@ -99,119 +94,153 @@ export function CheckoutProgress({
   );
 }
 
-export function StayOverview({
-  selection,
-  onRoomCheck,
-}: {
+type RoomPreview = {
   selection: RoomSelection;
-  onRoomCheck: (outcome: RoomDetailOutcome['kind']) => void;
-}) {
-  const [room, setRoom] = useState<Room>();
-  const [name, setName] = useState<string>();
-  const [photoFailed, setPhotoFailed] = useState(false);
-  useEffect(
-    () =>
-      watchRoomSelection(
-        selection,
-        (state) => {
-          if (state.kind === 'detail') setRoom(state.room);
-          onRoomCheck(state.kind);
-        },
-        setName,
-      ),
-    [selection, onRoomCheck],
-  );
-  const { criteria, roomId, providerId, branchId } = selection;
+  room?: Room;
+  providerName?: string;
+};
+
+function Property({ selection, room, providerName }: RoomPreview) {
+  const { criteria } = selection;
   const market = marketFor(criteria.cityCode);
   const city = market ? destinationLabel(market) : criteria.city;
   const photo = room && roomCover(room, criteria.cityCode);
-  // Checkout only accepts a selection with both calendar dates. UTC keeps DST out of the count.
-  const start = criteria.checkInDate!;
-  const end = criteria.checkOutDate!;
-  const nights = (Date.parse(end) - Date.parse(start)) / 86_400_000;
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="checkout-property">
+      {photo && !failed ? (
+        <img
+          src={photo}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span>
+          <TravelIcon name="stay" />
+        </span>
+      )}
+      <div>
+        <h3>{providerName || city}</h3>
+        <p>
+          {providerName && city + ', '}
+          {countryName(criteria.country)}
+        </p>
+        <strong>{room?.roomName || 'Selected room'}</strong>
+      </div>
+    </div>
+  );
+}
+
+function StayDatesSummary({ selection }: { selection: RoomSelection }) {
+  const { checkInDate: start, checkOutDate: end } = selection.criteria;
+  return (
+    <dl className="checkout-dates">
+      {(
+        [
+          ['Check-in', start!],
+          ['Check-out', end!],
+        ] as const
+      ).map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>
+            <time dateTime={value}>{date.format(Date.parse(value))}</time>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function stayLength({ criteria }: RoomSelection) {
+  const nights =
+    (Date.parse(criteria.checkOutDate!) - Date.parse(criteria.checkInDate!)) /
+    86_400_000;
+  return `${nights} ${nights === 1 ? 'night' : 'nights'} · ${criteria.roomQuantity} ${criteria.roomQuantity === 1 ? 'room' : 'rooms'}`;
+}
+
+export function StayOverview({
+  onEdit,
+  ...preview
+}: RoomPreview & { onEdit?: (edits: StayEdits) => void }) {
+  const { selection } = preview;
   return (
     <section className="checkout-stay" aria-label="Your selection">
       <h2 className="checkout-section-title" tabIndex={-1}>
         Review your stay
       </h2>
-      <div className="checkout-property">
-        {photo && !photoFailed ? (
-          <img
-            src={photo}
-            alt=""
-            referrerPolicy="no-referrer"
-            onError={() => setPhotoFailed(true)}
-          />
-        ) : (
-          <span>
-            <TravelIcon name="stay" />
-          </span>
-        )}
-        <div>
-          <h3>{name || city}</h3>
-          <p>
-            {name && `${city}, `}
-            {countryName(criteria.country)}
-          </p>
-          <strong>{room?.roomName || 'Selected room'}</strong>
-        </div>
-      </div>
-      <dl className="checkout-dates">
-        <div>
-          <dt>Check-in</dt>
-          <dd>
-            <time dateTime={start}>{date.format(Date.parse(start))}</time>
-          </dd>
-        </div>
-        <div>
-          <dt>Check-out</dt>
-          <dd>
-            <time dateTime={end}>{date.format(Date.parse(end))}</time>
-          </dd>
-        </div>
-      </dl>
+      <Property {...preview} />
+      <StayDatesSummary selection={selection} />
       <div className="checkout-length">
-        <strong>
-          {nights} {nights === 1 ? 'night' : 'nights'} · {criteria.roomQuantity}{' '}
-          {criteria.roomQuantity === 1 ? 'room' : 'rooms'}
-        </strong>
-        <a
-          className="rs-button checkout-secondary"
-          href={roomDetailHref(providerId, roomId, criteria, branchId)}
-        >
-          Edit stay
-        </a>
+        <strong>{stayLength(selection)}</strong>
+        {onEdit && (
+          <DateRange
+            stay={selection.criteria}
+            name={preview.room?.roomName || 'your selected room'}
+            action="Save dates"
+            onApply={({ arrival, departure }) =>
+              onEdit({ checkInDate: arrival, checkOutDate: departure })
+            }
+          />
+        )}
       </div>
     </section>
   );
 }
 
-export function GuestDetails({ selection }: { selection: RoomSelection }) {
-  const { criteria } = selection;
-  const { adults, children, roomQuantity } = criteria;
+/** Keep the room visible while the customer reviews their party or pays. */
+export function StayReceipt(preview: RoomPreview) {
+  const { selection } = preview;
+  const guests = selection.criteria.adults! + selection.criteria.children!;
+  return (
+    <aside className="checkout-receipt" aria-label="Selected stay summary">
+      <p className="checkout-eyebrow">Your stay</p>
+      <Property {...preview} />
+      <StayDatesSummary selection={selection} />
+      <p className="checkout-receipt-party">
+        {stayLength(selection)} · {guests} {guests === 1 ? 'guest' : 'guests'}
+      </p>
+    </aside>
+  );
+}
+
+export function GuestDetails({
+  selection,
+  roomName,
+  onEdit,
+}: {
+  selection: RoomSelection;
+  roomName?: string;
+  onEdit?: (edits: StayEdits) => void;
+}) {
+  const { adults, children, roomQuantity } = selection.criteria;
   return (
     <section className="checkout-guests" aria-label="Guest details">
       <h2 className="checkout-section-title" tabIndex={-1}>
         Confirm your guests
       </h2>
       <dl className="checkout-guest-list">
-        <div>
-          <dt>Adults</dt>
-          <dd>{adults}</dd>
-        </div>
-        <div>
-          <dt>Children</dt>
-          <dd>{children}</dd>
-        </div>
-        <div>
-          <dt>Rooms</dt>
-          <dd>{roomQuantity}</dd>
-        </div>
+        {(
+          [
+            ['Adults', adults],
+            ['Children', children],
+            ['Rooms', roomQuantity],
+          ] as const
+        ).map(([label, count]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{count}</dd>
+          </div>
+        ))}
       </dl>
-      <p>Check that these counts match everyone travelling.</p>
-      <a className="rs-button checkout-secondary" href={searchHref(criteria)}>
-        Edit guests and rooms
-      </a>
+      {onEdit && (
+        <GuestEditor
+          selection={selection}
+          roomName={roomName}
+          onSave={onEdit}
+        />
+      )}
     </section>
   );
 }

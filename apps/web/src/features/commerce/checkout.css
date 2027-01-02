@@ -362,3 +362,134 @@
 .checkout-countdown__note {
   display: block;
 }
+
+/* Keep the booking context visible through Guests and Payment without another lookup. */
+.stay-checkout:has(.checkout-receipt) {
+  width: min(100%, 66rem);
+}
+
+.checkout-flow[data-with-receipt] {
+  display: grid;
+  align-items: start;
+  gap: var(--rs-space-4);
+}
+
+.checkout-receipt {
+  display: grid;
+  gap: var(--rs-space-3);
+  min-width: 0;
+  padding: var(--checkout-gutter);
+  color: var(--rs-color-ink);
+  background: var(--rs-color-selected);
+  border: 1px solid var(--rs-line);
+  border-radius: var(--rs-radius-card);
+  overflow-wrap: anywhere;
+}
+
+.checkout-receipt .checkout-property {
+  grid-template-columns: 3.75rem minmax(0, 1fr);
+}
+.checkout-receipt .checkout-property :is(img, span) {
+  aspect-ratio: 1;
+}
+
+.stay-checkout .checkout-eyebrow {
+  color: var(--rs-color-brand);
+  font: 700 0.75rem/1.4 var(--rs-font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.checkout-receipt-party {
+  font-size: var(--rs-text-small);
+  font-weight: 600;
+}
+
+.checkout-guests > button,
+.checkout-length .date-action {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.checkout-party-dialog h2 {
+  margin-block: 0 var(--rs-space-1);
+}
+
+.checkout-party-dialog form {
+  display: grid;
+  gap: var(--rs-space-3);
+}
+
+.checkout-count-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--rs-space-2);
+  margin-block: var(--rs-space-2);
+}
+.checkout-count-fields label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-weight: 650;
+}
+.checkout-count-fields input {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 48px;
+  font-size: 1rem;
+}
+
+.checkout-party-dialog [role='alert'] {
+  color: var(--rs-color-error);
+}
+
+.checkout-party-dialog .checkout-stage-actions {
+  border-block-start: 1px solid var(--rs-line);
+  padding-block-start: var(--rs-space-3);
+}
+
+@media (min-width: 55rem) {
+  .checkout-flow[data-with-receipt] {
+    grid-template-columns: minmax(0, 1.8fr) minmax(16rem, 1fr);
+    grid-template-areas: 'stage receipt';
+  }
+  .checkout-flow[data-with-receipt] > .checkout-stage {
+    grid-area: stage;
+  }
+  .checkout-receipt {
+    grid-area: receipt;
+    position: sticky;
+    top: var(--rs-space-4);
+  }
+  .checkout-receipt .checkout-property {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .checkout-receipt .checkout-property :is(img, span) {
+    aspect-ratio: 2.35;
+  }
+}
+
+@media (max-width: 54.99rem) {
+  .checkout-receipt {
+    padding: var(--rs-space-3) var(--checkout-gutter);
+    gap: var(--rs-space-2);
+    grid-template-columns: 1fr auto;
+  }
+  .checkout-receipt .checkout-property,
+  .checkout-receipt .checkout-dates {
+    grid-column: 1 / -1;
+  }
+  .checkout-receipt-party {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: end;
+  }
+}
+
+@media (max-width: 23rem) {
+  .range-dialog.checkout-party-dialog {
+    width: min(94vw, 27rem);
+    padding: 1rem;
+  }
+}

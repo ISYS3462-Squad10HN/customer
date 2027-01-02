@@ -10,6 +10,10 @@ import { navigate } from '../../app/navigation';
 import { useAsyncAction } from '../../shared/headless/useAsyncAction';
 import {
   checkoutSelection,
+  providerRoomsHref,
+  roomCheckoutHref,
+  watchRoomSelection,
+  type Room,
   type RoomDetailOutcome,
   type RoomSelection,
 } from '../discovery/roomList';
@@ -19,8 +23,10 @@ import {
   PriceSummary,
   QuoteCountdown,
   StayOverview,
+  StayReceipt,
   type CheckoutStep,
 } from './CheckoutSummary';
+import type { StayEdits } from './CheckoutGuestEditor';
 import './checkout.css';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import type { Booking } from '../trips/model/booking.types';
@@ -242,27 +248,66 @@ export function CheckoutPage({
   // Discovery answers once per watch; a new key starts a fresh check.
   const [checkAttempt, setCheckAttempt] = useState(0);
   const branchTarget = useRef<HTMLElement>(null);
+  const [room, setRoom] = useState<Room>();
+  const [providerName, setProviderName] = useState<string>();
+  useEffect(() => {
+    if (!selection) return;
+    return watchRoomSelection(
+      selection,
+      (result) => {
+        if (result.kind === 'detail') setRoom(result.room);
+        setRoomCheck(result.kind);
+      },
+      setProviderName,
+    );
+  }, [selection, checkAttempt]);
+
+  // Select and lock Payment synchronously, even if recovery cannot start offline.
+  const [paymentLocked, setPaymentLocked] = useState(() =>
+    Boolean(
+      selection && sessionStorage.getItem(checkoutStorage(customer, selection)),
+    ),
+  );
+  const editReturn = new URL(href, location.origin).hash;
   const [step, setStep] = useState<CheckoutStep>(() =>
-    selection && sessionStorage.getItem(checkoutStorage(customer, selection))
-      ? 2
-      : 0,
+    paymentLocked ? 2 : editReturn === '#checkout-guests' ? 1 : 0,
   );
   const [reached, setReached] = useState<CheckoutStep>(step);
-  const [paymentLocked, setPaymentLocked] = useState(false);
   const [direction, setDirection] = useState<'forward' | 'back'>('forward');
   const activePanel = useRef<HTMLDivElement>(null);
-  const focusNext = useRef(false);
+  const focusNext = useRef(
+    editReturn === '#checkout-stay' || editReturn === '#checkout-guests',
+  );
+  const lockPayment = useCallback((locked: boolean) => {
+    setPaymentLocked(locked);
+    if (locked) {
+      setReached(2);
+      setStep(2);
+    }
+  }, []);
+
+  function editSelection(edits: StayEdits, returnTo: 'stay' | 'guests') {
+    if (!selection || paymentLocked) return;
+    const criteria = { ...selection.criteria, ...edits };
+    const updated = roomCheckoutHref({ ...selection, criteria });
+    if (!updated || roomCheckoutHref(selection) === updated) return;
+    // Replace this checkout entry, not the previous Discovery page. A changed request
+    // remounts QuoteReview: no stale total, consent, card or pending request carries over.
+    navigate(updated + '#checkout-' + returnTo, true);
+  }
 
   function showStep(next: CheckoutStep) {
-    if (next === step || paymentLocked) return;
+    if (next === step || (paymentLocked && next !== 2)) return;
     focusNext.current = true;
     setDirection(next < step ? 'back' : 'forward');
     setStep(next);
     if (next > reached) setReached(next);
   }
 
+  const lastStep = useRef(step);
   useLayoutEffect(() => {
-    if (!focusNext.current) return;
+    if (!focusNext.current && lastStep.current === step) return;
+    lastStep.current = step;
     focusNext.current = false;
     const panel = activePanel.current;
     const heading = panel?.querySelector<HTMLElement>('h2[tabindex]');
@@ -283,7 +328,17 @@ export function CheckoutPage({
         )}
       </header>
       {selection ? (
-        <div className="checkout-flow">
+        <div
+          className="checkout-flow"
+          data-with-receipt={step !== 0 || undefined}
+        >
+          {step !== 0 && (
+            <StayReceipt
+              selection={selection}
+              room={room}
+              providerName={providerName}
+            />
+          )}
           <div
             id="checkout-stay"
             className="checkout-stage"
@@ -292,9 +347,14 @@ export function CheckoutPage({
             data-direction={direction}
           >
             <StayOverview
-              key={checkAttempt}
               selection={selection}
-              onRoomCheck={setRoomCheck}
+              room={room}
+              providerName={providerName}
+              onEdit={
+                !paymentLocked
+                  ? (edits) => editSelection(edits, 'stay')
+                  : undefined
+              }
             />
             <div className="checkout-stage-actions">
               <button
@@ -313,7 +373,15 @@ export function CheckoutPage({
             ref={step === 1 ? activePanel : undefined}
             data-direction={direction}
           >
-            <GuestDetails selection={selection} />
+            <GuestDetails
+              selection={selection}
+              roomName={room?.roomName}
+              onEdit={
+                !paymentLocked
+                  ? (edits) => editSelection(edits, 'guests')
+                  : undefined
+              }
+            />
             <div className="checkout-stage-actions">
               <button
                 className="rs-button checkout-secondary"
@@ -347,11 +415,15 @@ export function CheckoutPage({
                 demo={demo}
                 retried={checkAttempt > 0}
                 branchTarget={branchTarget}
-                onPaymentLock={setPaymentLocked}
+                onPaymentLock={lockPayment}
                 branchCheck={
                   selection.branchId && roomCheck !== 'detail' ? (
                     <BranchCheck
                       outcome={roomCheck}
+                      alternateRooms={providerRoomsHref(
+                        selection.providerId,
+                        selection.criteria,
+                      )!}
                       retried={checkAttempt > 0}
                       focusTargetRef={branchTarget}
                       onRetry={() => {
@@ -384,11 +456,13 @@ export function CheckoutPage({
 /** A branch-scoped stay can only be priced once Discovery confirms the room is still there. */
 function BranchCheck({
   outcome,
+  alternateRooms,
   retried,
   focusTargetRef,
   onRetry,
 }: {
   outcome: RoomCheck;
+  alternateRooms: string;
   retried: boolean;
   focusTargetRef: React.RefObject<HTMLElement | null>;
   onRetry: () => void;
@@ -439,7 +513,7 @@ function BranchCheck({
       </p>
       <a
         className="rs-button rs-button--primary"
-        href="/search"
+        href={alternateRooms}
         ref={(node) => {
           focusTargetRef.current = node;
         }}
@@ -509,14 +583,16 @@ function QuoteReview({
   const paymentConfig = usePaymentConfig(demo);
   const publishableKey = paymentConfig.key;
   const [card, setCard] = useState<Card>();
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(() =>
+    Boolean(sessionStorage.getItem(storage)),
+  );
   const [booking, setBooking] = useState<
     Pick<Result, 'bookingId' | 'paymentStatus'> & { status?: string }
   >();
   const [paying, setPaying] = useState(false);
-  useEffect(() => {
-    onPaymentLock(paying || (pending && !booking));
-  }, [onPaymentLock, paying, pending, booking]);
+  useLayoutEffect(() => {
+    onPaymentLock(paying || pending);
+  }, [onPaymentLock, paying, pending]);
   const [message, setMessage] = useState('');
   const [needsAcceptance, setNeedsAcceptance] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -918,8 +994,9 @@ function QuoteReview({
         ) : pending && !paying ? (
           <>
             <p role="status">
-              Payment may still be processing. Check this order before taking
-              another action.
+              {online
+                ? 'Payment may still be processing. Check this order before taking another action.'
+                : 'Reconnect to check your original order. We won’t send another payment.'}
             </p>
             <button
               type="button"

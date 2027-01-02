@@ -1170,3 +1170,61 @@ test('opening an already declined Premium payment does not move focus', async ()
   expect(host.textContent).toContain('The payment was declined.');
   expect(document.activeElement).not.toBe(button('Buy Premium'));
 });
+
+test('offline remount keeps the original order on Payment through reconnection and explicit recovery', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () => {
+    throw new Error('lost');
+  };
+  await click('Pay');
+  const connection = vi
+    .spyOn(navigator, 'onLine', 'get')
+    .mockReturnValue(false);
+  try {
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await mount(checkout, true);
+    const progress = (id: string) =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-controls="checkout-${id}"]`,
+      )!;
+    expect(progress('stay').disabled).toBe(true);
+    expect(progress('guests').disabled).toBe(true);
+    expect(progress('payment').disabled).toBe(false);
+    await act(async () => {
+      progress('guests').click();
+      progress('stay').click();
+    });
+    expect(host.querySelector<HTMLElement>('#checkout-payment')?.hidden).toBe(
+      false,
+    );
+    expect(host.textContent).toContain(
+      'Reconnect to check your original order.',
+    );
+    expect(button('Recover original order').getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(0);
+    routes[recovery] = () => json({ code: 'UNAVAILABLE' }, 503);
+    connection.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(progress('payment').getAttribute('aria-current')).toBe('step');
+    expect(button('Recover original order').closest('[hidden]')).toBeNull();
+    expect(button('Recover original order').getAttribute('aria-disabled')).toBe(
+      'false',
+    );
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(1);
+    routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+    await click('Recover original order');
+    expect(
+      host.querySelector('a[href="' + order + '"]')?.closest('[hidden]'),
+    ).toBeNull();
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(2);
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+  } finally {
+    connection.mockRestore();
+  }
+});
