@@ -105,6 +105,20 @@ public final class SearchProviders {
       roomTypes = Set.copyOf(roomTypes);
       amenities = Set.copyOf(amenities);
     }
+
+    public Query withMarket(String displayName, String code) {
+      return new Query(
+          displayName,
+          country,
+          code,
+          providerName,
+          categories,
+          roomTypes,
+          amenities,
+          limit,
+          stay,
+          cursor);
+    }
   }
 
   public record Stay(

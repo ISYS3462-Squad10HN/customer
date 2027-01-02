@@ -1,6 +1,7 @@
 package io.roomscanner.customer.discovery.adapters.in.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.roomscanner.customer.discovery.application.ProviderMarkets;
 import io.roomscanner.customer.discovery.application.SearchProviders;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
@@ -128,7 +129,7 @@ class ProviderSearchController {
       if (Set.of("VN", "TH", "DE", "FR").contains(query.country())) {
         if (query.providerName() != null && query.providerName().strip().length() > 100)
           throw new IllegalArgumentException("PMS query exceeds 100 characters");
-        if (SharedCatalogue.owner(query.cityCode()) == null)
+        if (query.cityCode() != null && SharedCatalogue.owner(query.cityCode()) == null)
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         var gateway = partner.getIfAvailable();
         if (gateway == null) return disconnected();
@@ -137,6 +138,7 @@ class ProviderSearchController {
         if (!Set.of("JP", "KR").contains(query.country()))
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         source = catalogue.getIfAvailable();
+        if (source != null && kafkaExactEnabled) query = ProviderMarkets.resolveSearch(query);
       }
       if (source == null) return disconnected();
       var page = new SearchProviders(source).search(query);
@@ -145,7 +147,7 @@ class ProviderSearchController {
               .map(
                   m ->
                       ProviderSummary.from(
-                          m, SharedCatalogue.owner(query.cityCode()), pmsRatingProjectionEnabled))
+                          m, SharedCatalogue.owner(m.cityCode()), pmsRatingProjectionEnabled))
               .toList();
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())

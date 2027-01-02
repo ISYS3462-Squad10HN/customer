@@ -84,11 +84,15 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
     };
   }
 
-  private Optional<Market> resolve(String code) throws TimeoutException {
+  private List<Market> markets() throws TimeoutException {
     var markets = gateway.cities(REQUESTER);
     if (markets == null || markets.stream().anyMatch(m -> m == null || m.cityCode() == null))
       throw new InvalidReply();
-    var matches = markets.stream().filter(m -> m.cityCode().equals(code)).toList();
+    return markets;
+  }
+
+  private Optional<Market> resolve(String code) throws TimeoutException {
+    var matches = markets().stream().filter(m -> m.cityCode().equals(code)).toList();
     String expected = owner(code);
     if (matches.isEmpty()) {
       if (expected == null) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
@@ -101,15 +105,30 @@ public final class SharedCatalogue implements SearchProviders.Catalogue, RoomLoo
     return Optional.of(market);
   }
 
+  private Market resolveSearch(Query query) throws TimeoutException {
+    if (query.cityCode() != null)
+      return resolve(query.cityCode())
+          .orElseThrow(() -> new InvalidSelection(InvalidSelection.Reason.LOCATION));
+    var matches =
+        markets().stream()
+            .filter(market -> market.cityCode().startsWith(query.country() + "-"))
+            .filter(market -> query.city().equalsIgnoreCase(market.city()))
+            .toList();
+    if (matches.size() != 1) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+    var market = matches.getFirst();
+    String expected = owner(market.cityCode());
+    if (expected == null || !expected.equals(market.owner())) throw new InvalidReply();
+    return market;
+  }
+
   @Override
   public Page findExact(Query q) throws TimeoutException {
     return search(q, Mode.ALL);
   }
 
-  public Page search(Query q, Mode mode) throws TimeoutException {
-    var market =
-        resolve(q.cityCode())
-            .orElseThrow(() -> new InvalidSelection(InvalidSelection.Reason.LOCATION));
+  public Page search(Query query, Mode mode) throws TimeoutException {
+    var market = resolveSearch(query);
+    var q = query.cityCode() == null ? query.withMarket(market.city(), market.cityCode()) : query;
     if (!q.city().equals(market.city()) || !q.cityCode().startsWith(q.country() + "-"))
       throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
     var seen = new HashSet<String>();
