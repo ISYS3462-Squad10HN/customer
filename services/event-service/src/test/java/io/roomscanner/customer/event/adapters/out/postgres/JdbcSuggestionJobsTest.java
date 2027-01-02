@@ -138,6 +138,25 @@ class JdbcSuggestionJobsTest {
   }
 
   @Test
+  void sharedJobsNeverSpendLocalAttemptsEvenAfterRestart() {
+    sql.sql(
+            "UPDATE regional_event SET country='VN',city_code='VN-HAN',city='Hanoi',time_zone='Asia/Ho_Chi_Minh'")
+        .update();
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    restart(60);
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    assertThat(published).isEmpty();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_exchange").query(Integer.class).single())
+        .isZero();
+    sql.sql(
+            "UPDATE regional_event SET country='JP',city_code='JP-TYO',city='Tokyo',time_zone='Asia/Tokyo'")
+        .update();
+    assertThat(jobs.dispatchNext(published::add)).isTrue();
+    assertThat(published.getFirst().payload().eventCityCode()).isEqualTo("JP-TYO");
+  }
+
+  @Test
   void timeoutAndRestartReuseOriginalRecordAndCompleteOnce() {
     assertThatThrownBy(
             () ->

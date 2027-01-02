@@ -22,12 +22,15 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** One durable request per current favourite plan. No transaction spans a Kafka send. */
 public final class JdbcSuggestionJobs implements Jobs {
+  // Exclude unsupported markets before locking or spending attempts on the local PP exchange.
   private static final String CURRENT =
       """
       FROM regional_event_suggestion_job j
       JOIN regional_event_favourite f ON f.favourite_id = j.favourite_id
       JOIN regional_event e ON e.event_id = f.event_id
       WHERE f.active AND NOT f.planning_pending AND e.deleted_at IS NULL
+        AND ((e.country='JP' AND e.city_code='JP-TYO' AND e.city='Tokyo' AND e.time_zone='Asia/Tokyo')
+          OR (e.country='KR' AND e.city_code='KR-SEL' AND e.city='Seoul' AND e.time_zone='Asia/Seoul'))
         AND j.schedule_version = e.schedule_version
         AND j.status IN ('SCHEDULED','SENT')
       """;

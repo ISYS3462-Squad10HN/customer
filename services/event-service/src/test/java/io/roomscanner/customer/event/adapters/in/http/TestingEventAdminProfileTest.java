@@ -44,7 +44,7 @@ class TestingEventAdminProfileTest {
   };
 
   @Test
-  void testingOverlayUsesRegisteredMarketsForAdminWritesAndCustomerReads() {
+  void testingOverlaySeparatesRegisteredCitiesFromWritableSuggestionMarkets() {
     var database =
         new EmbeddedDatabaseBuilder()
             .generateUniqueName(true)
@@ -126,6 +126,35 @@ class TestingEventAdminProfileTest {
                       {"city":"%s","country":"%s","cityCode":"%s","timeZone":"%s"}
                       """
                           .formatted(parts[0], parts[1], parts[2], parts[3]);
+                  assertThat(
+                          context
+                              .getBean(MarketDirectory.class)
+                              .resolve(parts[0], parts[1], parts[2]))
+                      .isPresent();
+                  if (!parts[1].equals("KR")) {
+                    String shared =
+                        TOKYO
+                            .replace("JP-TYO", parts[2])
+                            .replace("Asia/Tokyo", parts[3])
+                            .replace("Tokyo", parts[0])
+                            .replace("JP", parts[1]);
+                    app.perform(
+                            hop(
+                                post("/events").contentType("application/json").content(shared),
+                                "ADMIN"))
+                        .andExpect(status().isBadRequest());
+                    app.perform(
+                            hop(
+                                patch(path)
+                                    .contentType("application/merge-patch+json")
+                                    .content(move),
+                                "ADMIN"))
+                        .andExpect(status().isBadRequest());
+                    app.perform(hop(get(path), "ADMIN"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.cityCode").value("KR-SEL"));
+                    continue;
+                  }
                   app.perform(
                           hop(
                               patch(path).contentType("application/merge-patch+json").content(move),

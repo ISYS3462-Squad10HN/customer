@@ -126,6 +126,34 @@ class ProviderSuggestionExchangeTest {
   }
 
   @Test
+  void sharedOrConflictingMarketsCannotUseTheLocalProviderTopic() {
+    var local = fixtures.request;
+    var p = local.payload();
+    for (String[] market :
+        List.of(
+            new String[] {"Hanoi", "VN", "VN-HAN"},
+            new String[] {"Seoul", "VN", "KR-SEL"},
+            new String[] {"Hanoi", "KR", "KR-SEL"})) {
+      var body =
+          new RequestPayload(
+              p.favoriteId(),
+              p.eventId(),
+              p.eventName(),
+              market[0],
+              market[1],
+              market[2],
+              p.eventStartDate(),
+              p.eventEndDate());
+      var request =
+          new Request(
+              local.correlationId(), local.idempotencyKey(), local.replyTo(), local.sentAt(), body);
+      org.junit.jupiter.api.Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> new EventSuggestionRequestAdapter().outbound(request));
+    }
+  }
+
+  @Test
   void kafkaRequestUsesTheFavouriteKeyAndOnlyPartnerFields() {
     var record = new EventSuggestionRequestAdapter().outbound(fixtures.request);
     assertEquals("rs.cp.pp.event-suggestion.request", record.topic());

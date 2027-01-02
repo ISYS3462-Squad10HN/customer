@@ -57,7 +57,7 @@ test('editing an event never substitutes another market when the catalogue chang
   }
 });
 
-test('only reviewed public registrations extend the local event catalogue', async () => {
+test('Discovery registration cannot enable an event without a dated suggestion route', async () => {
   vi.stubEnv('VITE_TESTING_MARKETS', 'true');
   vi.stubEnv('VITE_PMS_MARKETS', undefined);
   try {
@@ -85,18 +85,8 @@ test('only reviewed public registrations extend the local event catalogue', asyn
     fields.set('startDate', '2027-03-28');
     fields.set('endDate', '2027-03-29');
     fields.set('cityCode', 'FR-PAR');
-    expect(readEventForm(fields, markets)).toEqual({
-      event: {
-        city: 'Paris',
-        cityCode: 'FR-PAR',
-        country: 'FR',
-        timeZone: 'Europe/Paris',
-        name: 'Festival',
-        description: '',
-        startDate: '2027-03-28',
-        endDate: '2027-03-29',
-      },
-    });
+    expect(markets.map((m) => m.cityCode)).toEqual(['KR-SEL', 'JP-TYO']);
+    expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
     fields.set('cityCode', 'VN-HAN');
     expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
   } finally {

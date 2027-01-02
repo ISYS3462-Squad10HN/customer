@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Local Provider stock plus reviewed PMS city registrations for the admin editor. */
+/** Local Provider stock plus reviewed PMS city registrations for catalogue reads. */
 @Component
 public final class RegisteredMarketDirectory implements MarketDirectory {
   private static final List<Market> LOCAL =
@@ -61,6 +61,17 @@ public final class RegisteredMarketDirectory implements MarketDirectory {
 
   private static IllegalArgumentException invalid() {
     return new IllegalArgumentException("Invalid registered event market snapshot");
+  }
+
+  /** Registration alone does not provide a dated suggestion route. */
+  public static boolean supportsSuggestions(Market market) {
+    return LOCAL.contains(market);
+  }
+
+  public static boolean localDestination(String city, String country, String code) {
+    return LOCAL.stream()
+        .anyMatch(
+            m -> m.cityCode().equals(code) && m.country().equals(country) && m.city().equals(city));
   }
 
   @Override

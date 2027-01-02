@@ -3,6 +3,7 @@ package io.roomscanner.customer.event.adapters.out.kafka;
 import static io.roomscanner.customer.event.application.ProviderSuggestionExchange.REPLY_TOPIC;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import io.roomscanner.customer.event.adapters.out.markets.RegisteredMarketDirectory;
 import io.roomscanner.customer.event.application.ProviderSuggestionExchange.Request;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import tools.jackson.databind.json.JsonMapper;
@@ -14,6 +15,11 @@ public final class EventSuggestionRequestAdapter {
   public ProducerRecord<String, byte[]> outbound(Request request) {
     if (!REPLY_TOPIC.equals(request.replyTo())) {
       throw new IllegalArgumentException("Unexpected suggestion reply topic");
+    }
+    var payload = request.payload();
+    if (!RegisteredMarketDirectory.localDestination(
+        payload.eventCity(), payload.eventCountry(), payload.eventCityCode())) {
+      throw new IllegalArgumentException("No local provider route for event market");
     }
     var record =
         new ProducerRecord<>(
