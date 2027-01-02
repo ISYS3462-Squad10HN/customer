@@ -30,6 +30,34 @@ APPLY_LIMIT = 25 * 60
 ROLLBACK_LIMIT = 12 * 60
 SEND_LIMIT = 57 * 60
 
+# Only trusted adapter stage labels are eligible for the guest operator journal.
+APPLY_STAGES = frozenset({"startup", "target-validation", "deployment-lock",
+                          "current-verification", "bundle-validation", "bundle-signature",
+                          "archive-checksum", "archive-provenance", "configuration-verification",
+                          "baseline-verification", "image-validation", "workload-apply",
+                          "workload-verification", "checkpoint-write", "rollback-verification",
+                          "retention-verification"})
+INTAKE_REASONS = {"unsafe or oversized upload": "upload-rejected",
+                  "insufficient free space for testing upload": "insufficient-space",
+                  "incomplete signed upload": "incomplete-upload",
+                  "different signed artifact for same revision; retain original for recovery":
+                      "retained-manifest-conflict",
+                  "retained manifest is invalid": "retained-manifest-invalid"}
+
+
+def apply_stage(stderr):
+    # Only the reviewed adapter's first line is a stage marker. A legacy error
+    # starts with its diagnostic prefix and may contain arbitrary later lines.
+    # Require the complete marker/diagnostic framing and expose no raw text.
+    if not isinstance(stderr, str) or not stderr.endswith("\n"):
+        return "unknown"
+    first, separator, remainder = stderr.partition("\n")
+    if not separator or not remainder.startswith("Testing deployment failed: "):
+        return "unknown"
+    prefix = "RS_TESTING_FAILURE_STAGE="
+    stage = first[len(prefix):] if first.startswith(prefix) else ""
+    return stage if stage in APPLY_STAGES else "unknown"
+
 
 def safe_name(name):
     return name in REQUIRED or MEMBER.fullmatch(name) is not None
@@ -94,17 +122,18 @@ def local_apply(*args):
     command = [APPLY, *args]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
         try:
-            output, _ = process.communicate(timeout=APPLY_LIMIT)
+            output, stderr = process.communicate(timeout=APPLY_LIMIT)
         except subprocess.TimeoutExpired:
             # A kill would leave the services half replaced. SIGTERM makes the deployer roll back.
             print("testing apply passed its time limit; asking it to roll back", file=sys.stderr, flush=True)
             process.terminate()
             try:
-                output, _ = process.communicate(timeout=ROLLBACK_LIMIT)
+                output, stderr = process.communicate(timeout=ROLLBACK_LIMIT)
             except subprocess.TimeoutExpired:
                 process.kill()
                 raise
     if process.returncode:
+        print("Testing apply refused; stage=" + apply_stage(stderr), file=sys.stderr, flush=True)
         raise subprocess.CalledProcessError(process.returncode, command)
     return output
 
@@ -123,7 +152,10 @@ def serve(source):
     mode, _, revision = command.partition(" ")
     if mode != "apply":
         raise ValueError("unrecognised request")
+    applying = False
     def deploy(*args):
+        nonlocal applying
+        applying = True
         signal.setitimer(signal.ITIMER_REAL, 0)  # the update has its own limits
         return local_apply(*args)
 
@@ -134,8 +166,15 @@ def serve(source):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         receive(revision, source, INBOX, deploy)
-    except TimeoutError as expired:
-        print(expired, file=sys.stderr, flush=True)
+    except TimeoutError:
+        print("Testing intake refused; stage=upload-timeout", file=sys.stderr, flush=True)
+        raise
+    except (OSError, ValueError, tarfile.TarError) as error:
+        if applying:
+            print("Testing apply refused; stage=unknown", file=sys.stderr, flush=True)
+        else:
+            print("Testing intake refused; stage=" + INTAKE_REASONS.get(str(error), "unknown"),
+                  file=sys.stderr, flush=True)
         raise
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
