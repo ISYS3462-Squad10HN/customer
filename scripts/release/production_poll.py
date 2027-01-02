@@ -521,10 +521,18 @@ def main():
     os.umask(0o077)
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     token = (credentials / "github-read-token").read_text().strip()
-    servers = SshServers(lambda role: ["/usr/bin/ssh", "-F", str(args.ssh_config), "-T",
-                                       f"roomscanner-production-{role}"])
     try:
         with locked(args.state_dir / "production.lock"):
+            # The authorized operator serializes changes to these records with the controller.
+            # Still recheck after acquiring the lock: the early check may no longer be current.
+            try:
+                require_rollout_scope(args.only)
+            except Refused:
+                print("operator rollout scope changed before the controller acquired its lock; delivery held",
+                      file=sys.stderr)
+                return 1
+            servers = SshServers(lambda role: ["/usr/bin/ssh", "-F", str(args.ssh_config), "-T",
+                                               f"roomscanner-production-{role}"])
             for left_over in args.state_dir.glob("release-*"):
                 shutil.rmtree(left_over)
             try:

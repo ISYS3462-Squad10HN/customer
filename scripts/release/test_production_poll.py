@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -961,6 +962,44 @@ class Command(unittest.TestCase):
                 self.assertEqual(production_poll.main(), 1)
             for operation in (github, ssh, lock):
                 operation.assert_not_called()
+
+    def test_scope_is_rechecked_under_lock_before_any_cleanup_or_dispatch(self):
+        for change in ("arm rehearsal", "change rehearsal component", "remove rollback proof"):
+            with self.subTest(change=change), TemporaryDirectory() as directory:
+                state = Path(directory)
+                operator = state / "operator"
+                leftover = state / "release-stale"
+                leftover.mkdir()
+                (leftover / "fixture").write_bytes(b"kept if scope changes")
+                only = "web" if change == "change rehearsal component" else None
+                entered = []
+
+                @contextmanager
+                def change_at_lock(path):
+                    self.assertEqual(path, state / "production.lock")
+                    entered.append(path)
+                    if change == "arm rehearsal":
+                        (operator / "rehearsal").write_bytes(b"ONLY=--only=web\n")
+                    elif change == "change rehearsal component":
+                        (operator / "rehearsal").write_bytes(b"ONLY=--only=commerce-service\n")
+                    else:
+                        (operator / "rollback-verified").unlink()
+                    yield
+
+                poller, github, ssh, sign = Mock(), Mock(), Mock(), Mock()
+                cleanup = Mock()
+                with patch.object(production_poll.shutil, "rmtree", cleanup):
+                    code, output = self.run_main(state, only=only, rollback_verified=only is None,
+                                                 rehearsal=only is not None, locked=change_at_lock,
+                                                 poll=poller, ReleaseGithub=github, SshServers=ssh,
+                                                 sign_manifest=sign)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(output, "operator rollout scope changed before the controller acquired its lock; delivery held")
+                    self.assertEqual(entered, [state / "production.lock"])
+                    self.assertEqual((leftover / "fixture").read_bytes(), b"kept if scope changes")
+                    for operation in (poller, github, ssh, sign, cleanup):
+                        operation.assert_not_called()
+                    self.assertEqual(self.alerts, [])
 
     def test_github_outage_is_reported_without_details(self):
         def outage(*_):
