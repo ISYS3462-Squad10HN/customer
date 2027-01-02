@@ -100,3 +100,23 @@ startup. The private listener refuses to start without bounded deadlines.
 Clients bound the entire response body and verify both the certificate chain
 and the peer workload URI during the TLS handshake. Hostname verification
 remains enabled. Restarting a service without these settings fails closed.
+
+## Optional Testing catalogue for #25 and #114
+
+Only the Testing operator should load these synthetic examples after the signed release checks above. Check the target independently. The transaction setting confirms operator intent and does not identify the host. Run from this directory with psql connected to the Testing event database as the event role.
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL roomscanner.testing_event_catalogue = 'roomscanner-testing';
+\i engagement-catalogue.sql
+SELECT city_code, name, start_date, end_date
+FROM regional_event
+WHERE event_id BETWEEN '50800000-0000-4000-8000-000000000001' AND '50800000-0000-4000-8000-000000000006'
+ORDER BY event_id;
+-- Review six active examples before choosing COMMIT or ROLLBACK.
+```
+
+The original Seoul control stays intact. Repeating the script preserves dates and favourites. An edited, deleted or conflicting fixture aborts the statement. Dates are relative to first insertion in the event city. A later run does not refresh expired examples.
+
+Open All events with an isolated Premium account. Look for three Tokyo and three Seoul examples. Try the ongoing Tokyo walk, one-day Seoul market and two-night Tokyo printmaking event. The jazz and garden examples begin outside two months, so an immediate suggestion would be a failure. Check Standard accounts see locked rows only. Favouriting is a separate action. This script sends no messages, grants no access and does not enable admin writes or shared markets.
