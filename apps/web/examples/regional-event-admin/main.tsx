@@ -23,6 +23,31 @@ import { StayPreview } from '../StayPreview';
 const markets = [
   { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
   { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO', timeZone: 'Asia/Tokyo' },
+  // These four shared-market examples are local preview data, not registrations.
+  {
+    city: 'Hanoi',
+    country: 'VN',
+    cityCode: 'VN-HAN',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  },
+  {
+    city: 'Bangkok',
+    country: 'TH',
+    cityCode: 'TH-BKK',
+    timeZone: 'Asia/Bangkok',
+  },
+  {
+    city: 'Paris',
+    country: 'FR',
+    cityCode: 'FR-PAR',
+    timeZone: 'Europe/Paris',
+  },
+  {
+    city: 'Berlin',
+    country: 'DE',
+    cityCode: 'DE-BER',
+    timeZone: 'Europe/Berlin',
+  },
 ] as const;
 type SavedEvent = EventWrite & { eventId: string; revision: number };
 const initial: SavedEvent = {
@@ -71,7 +96,7 @@ function AdminFixture() {
     }
   }
   return (
-    <StayPreview label="Local administration fixture">
+    <StayPreview label="Local administration fixture (sample markets only)">
       <header
         className="rs-stay-heading"
         data-scene={editor ? undefined : 'seoul'}
@@ -113,6 +138,7 @@ function AdminFixture() {
               <p role="status">Event removed.</p>
             )}
           <EventAdminList
+            showHeading={false}
             state={list()}
             links={links}
             retry={() => navigate(path, true)}

@@ -9,14 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Local Provider stock plus reviewed PMS city registrations for the admin editor. */
 @Component
-@Profile("!testing-fixtures")
 public final class RegisteredMarketDirectory implements MarketDirectory {
   private static final List<Market> LOCAL =
       List.of(
