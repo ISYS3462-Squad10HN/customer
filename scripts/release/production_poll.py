@@ -3,7 +3,8 @@
 Install this reviewed copy next to testing_poll.py. Never run a release's checkout.
 """
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from functools import partial
 import hashlib
 import io
@@ -15,15 +16,15 @@ import shutil
 import stat
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Timer
 import time
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO, NamedTuple, Protocol
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 from production_public_smoke import PublicSmokeError, check as public_smoke
-from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
+from testing_poll import (DIGEST, MAX_BYTES, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
                           insist, locked, sign_manifest)
 
 HOSTS = {
@@ -36,7 +37,7 @@ HOSTS = {
 ORDER = ("service-registry", "identity-service", "discovery-service", "commerce-service", "event-service",
          "notification-service", "review-service", "api-gateway", "web")
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
-# Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
+# Waits for a person's approval in GitHub and signs it. The image is transferred privately.
 APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
 APPROVAL_EVENTS = ("workflow_run", "workflow_dispatch")
 OPERATOR_CONFIGURATION = Path("/etc/roomscanner-production-controller")
@@ -74,11 +75,43 @@ class ReleaseGithub(Github):
     def release_runs(self, tag):
         return self.many("/actions/workflows/release.yml/runs", {"event": "release", "branch": tag}, "workflow_runs")
 
-    def candidates(self, name):
-        return self.many("/actions/artifacts", {"name": name}, "artifacts")
+    def download(self, artifact, destination):
+        raise Refused("public deployment archive download is forbidden on Production")
 
 
-def poll(api, servers, state, key, sign, public_check, only=None):
+class PrivateCandidate(NamedTuple):
+    """Receipt fields supplied by the independently authorized private handoff.
+
+    Its commissioned producer must independently authenticate the receipt and
+    verify both signatures for the exact release and current approval, then bind
+    these fields to the archive bytes. This tuple is not itself an approval,
+    signature, or handoff protocol; no untrusted producer may supply it.
+    """
+    release_run: int
+    release_attempt: int
+    approval_run: int
+    image_digest: str
+    archive_digest: str
+    archive_size: int
+
+
+class PrivateCandidateSource(Protocol):
+    """Local private input only. The commissioned adapter must authenticate the
+    producer and enforce the approved boundary, expiry and immutable receipt.
+    It may not discover or fetch a public deployment archive.
+    """
+    def candidates(self, release_run: int, release_attempt: int) -> Iterable[PrivateCandidate]: ...
+
+    def stage(self, receipt: PrivateCandidate, destination: Path) -> None: ...
+
+
+def private_candidate_source():
+    # No independently authorized producer-to-controller bundle interface is
+    # commissioned yet. Do not invent a path, grant access, or use GitHub as a fallback.
+    raise Refused("the authorized private candidate source is not commissioned")
+
+
+def poll(api, servers, state, key, sign, public_check, only=None, *, private_source: PrivateCandidateSource):
     """Return a line per service that needed attention, and whether all is well."""
     public_hold = state / "public-smoke.halted"
     if public_hold.exists():
@@ -107,7 +140,8 @@ def poll(api, servers, state, key, sign, public_check, only=None):
             if roles:
                 check_compatibility(releases[component], version, [current[role][component] for role in roles])
                 raise_recent_refusal(refusal, version)
-                deploy(api, servers, (component, version, roles), state, current, partial(sign, key), public_check)
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key),
+                       public_check, private_source)
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
         except PublicSmokeError as error:
             return [*messages, str(error)], False
@@ -201,23 +235,24 @@ def outdated(component, version, current):
     return behind
 
 
-def deploy(api, servers, target, state, current, sign, public_check):
+def deploy(api, servers, target, state, current, sign, public_check, private_source):
     component, version, roles = target
     run = release_run(api, f"{component}/{version}")
     for role in roles:
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
-    artifact = candidate(api, run)
-    # Avoid repeatedly downloading a large approved candidate while the public prerequisite
-    # is unavailable. The per-replica check immediately before sending the request still applies.
-    check_public(public_check, "before deployment candidate download", component, roles[0])
+    receipt = candidate(api, run, private_source)
+    # Avoid staging a large private candidate while the public prerequisite is unavailable.
+    # The per-replica check immediately before sending the request still applies.
+    check_public(public_check, "before deployment candidate staging", component, roles[0])
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
-        api.download(artifact, path)
-        with ZipFile(path) as archive:
+        private_source.stage(receipt, path)
+        with verified_archive(path, receipt) as archive:
             record = candidate_record(archive, run, (component, version))
+            insist(record["digest"] == receipt.image_digest, "private receipt does not match the candidate digest")
             image = image_parts(archive, record["digest"])
             started = False
             try:
@@ -326,24 +361,64 @@ def release_run(api, tag):
     return run
 
 
-def candidate(api, run):
-    """Find the image that the approval workflow on main exported after a person approved the release."""
-    name = f"production-image-{run['id']}-{run['run_attempt']}"
-    matches = [item for item in api.candidates(name) if item["name"] == name and item["expired"] is False
-               and DIGEST.fullmatch(item.get("digest") or "") and verified_on_main(api, item["workflow_run"]["id"])]
+def candidate(api, run, private_source):
+    """Select an authorized private receipt bound to the exact newest release attempt."""
+    matches = [receipt for receipt in private_source.candidates(run["id"], run["run_attempt"])
+               if (isinstance(receipt, PrivateCandidate)
+                   and all(type(number) is int and number > 0 for number in (
+                       receipt.release_run, receipt.release_attempt, receipt.approval_run, receipt.archive_size))
+                   and receipt.release_run == run["id"] and receipt.release_attempt == run["run_attempt"]
+                   and receipt.archive_size <= MAX_BYTES
+                   and DIGEST.fullmatch(str(receipt.archive_digest))
+                   and DIGEST.fullmatch(str(receipt.image_digest))
+                   and verified_on_main(api, receipt.approval_run))]
     if not matches:
-        raise Pending("it has not been approved in GitHub yet, or its approval has expired")
-    return max(matches, key=lambda item: item["id"])
+        raise Pending("the exact current release has no authorized private candidate")
+    newest = max(matches, key=lambda receipt: receipt.approval_run)
+    insist(all(receipt == newest for receipt in matches if receipt.approval_run == newest.approval_run),
+           "conflicting private receipts for the same approval run")
+    return newest
 
 
 def verified_on_main(api, run_id):
-    # Any workflow can upload an artifact with this name, so the name alone proves nothing.
+    # A private archive's name alone proves nothing about the approval.
     run = api.data(f"/actions/runs/{int(run_id)}")
-    return (run["path"] == APPROVAL_WORKFLOW and run["event"] in APPROVAL_EVENTS and run["head_branch"] == "main"
-            and run["conclusion"] == "success"
+    return (run["id"] == run_id and run["path"] == APPROVAL_WORKFLOW and run["event"] in APPROVAL_EVENTS
+            and run["head_branch"] == "main" and run["status"] == "completed" and run["conclusion"] == "success"
+            and run["run_attempt"] == 1
             and all(run[key]["id"] == REPO_ID for key in ("repository", "head_repository"))
             and on_main(api, run["head_sha"]))  # A tag can be named main too.
 
+
+@contextmanager
+def verified_archive(path, receipt):
+    """Parse only an anonymous controller-owned snapshot of the verified bytes."""
+    # The provider stages a new file in the controller's private temporary directory.
+    # A retained writer could still change that inode, even without permission changes.
+    # Stream a bounded copy into a separate anonymous temporary file that is never
+    # supplied to the provider. Hash exactly the bytes copied, not a mutable source
+    # we will later read again. Neither the whole archive nor its layers live in RAM.
+    # Never follow a link or block on a special file. Production runs on Linux.
+    with TemporaryFile(mode="w+b", dir=path.parent) as snapshot:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as staged:
+            info = os.fstat(staged.fileno())
+            insist(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                   and not info.st_mode & 0o077 and info.st_nlink == 1
+                   and info.st_size == receipt.archive_size,
+                   "private candidate archive is unprotected or its size does not match its receipt")
+            digest = hashlib.sha256()
+            size = 0
+            for chunk in iter(lambda: staged.read(1024 ** 2), b""):
+                size += len(chunk)
+                insist(size <= receipt.archive_size, "private candidate archive size exceeds its receipt")
+                insist(snapshot.write(chunk) == len(chunk), "private candidate snapshot is incomplete")
+                digest.update(chunk)
+            insist(size == receipt.archive_size and "sha256:" + digest.hexdigest() == receipt.archive_digest,
+                   "private candidate archive checksum mismatch")
+        snapshot.flush()
+        snapshot.seek(0)
+        with ZipFile(snapshot) as archive:
+            yield archive
 
 def on_main(api, commit):
     main = api.branch()
@@ -515,6 +590,7 @@ def main():
     try:
         require_automatic_authorization()
         require_rollout_scope(args.only)
+        private_source = private_candidate_source()
     except Refused as error:
         print(str(error), file=sys.stderr)
         return 1
@@ -538,7 +614,8 @@ def main():
             try:
                 messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
                                          credentials / "production-signing-key", sign_manifest,
-                                         partial(public_smoke, credentials / "public-smoke-account"), args.only)
+                                         partial(public_smoke, credentials / "public-smoke-account"), args.only,
+                                          private_source=private_source)
             except (Refused, OSError, ValueError, KeyError, TypeError) as error:
                 messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False
             print("\n".join(messages) or "every service runs its newest release")
