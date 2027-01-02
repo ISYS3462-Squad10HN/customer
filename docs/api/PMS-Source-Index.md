@@ -1,6 +1,6 @@
 # PMS source index
 
-Where the PMS documents behind the Customer Portal design are kept, and which copy to trust. Checked on 23 December 2026 for [#202](https://github.com/ISYS3462-Squad10HN/customer/issues/202).
+Where the PMS documents behind the Customer Portal design are kept, and which copy to trust. Originally checked on 23 December 2026 for [#202](https://github.com/ISYS3462-Squad10HN/customer/issues/202); refreshed on 2 January 2027 (ICT) against the [current PMS comparison](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract). This is a source inventory, not an adoption record.
 
 Being listed here does not approve a document. Every PMS contract part is still **Proposed**. [Partner acceptance](M2-Partner-Acceptance.md) tracks what each side has agreed.
 
@@ -8,26 +8,39 @@ Being listed here does not approve a document. Every PMS contract part is still 
 
 | Source | Pinned at | Status |
 |---|---|---|
-| [Shared PMS contract](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract), in Squad 9's `pms-master` | `0ebe479` | **Canonical.** Proposed, parts 1 to 5 |
-| [Our copy](pms-contract/00-index.md) | Upstream `feeb30d` | Milestone 1 baseline, parts 1 to 3. Kept unchanged for the record. Do not build from it: upstream has since replaced its payment rules and added parts 4 and 5 |
+| [Shared PMS contract](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract), in Squad 9's `pms-master` | `3c319374` | **Canonical upstream comparison.** Proposed, parts 1 to 5; not a new CP adoption pin |
+| [Our copy](pms-contract/00-index.md) | Upstream [`feeb30d87`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/feeb30d87d7943bafb6379cb48843a2f1c8f491c/technical-documents/pms-contract) | Milestone 1 baseline, parts 1 to 3. Kept unchanged for the record. Do not build from it: upstream has since replaced its payment rules and added parts 4 and 5 |
 | [Squad 10 proposal](https://github.com/ISYS3462-Squad10HN/api-contract/blob/4beeeb84f9c3352a911ed49d1da56c140acf6eae/API%20contracts/pms/squad10-proposal.md), in API Contract | `4beeeb8` | Working draft 0.5, 1 December 2026. It predates the upstream payment change, so do not build from it. Private repository |
-| [Local Customer and Provider schema](https://github.com/ISYS3462-Squad10HN/api-contract/blob/4beeeb84f9c3352a911ed49d1da56c140acf6eae/API%20contracts/customer-provider.asyncapi.yaml), in API Contract | `4beeeb8` | Local contract, not the shared PMS contract. Private repository. The [API guide](README.md) names the version we have adopted |
+| Local [Customer/Provider AsyncAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/6fe856fe348dadb75f037b813569ce67f9e2c34e/API%20contracts/customer-provider.asyncapi.yaml) and [CP browser OpenAPI](https://github.com/ISYS3462-Squad10HN/api-contract/blob/6fe856fe348dadb75f037b813569ce67f9e2c34e/API%20contracts/customer-portal.openapi.yaml), in API Contract | `6fe856fe` | Latest comparison only, distinct from shared PMS and the earlier `4beeeb8` snapshot. Private repository. The [API guide](README.md) and [partner acceptance matrix](M2-Partner-Acceptance.md) record operation-specific adoption |
 
-All four files in our copy are byte-identical to upstream at `feeb30d`.
+All four files in our copy are byte-identical to upstream at `feeb30d87`; nothing in `pms-contract/` changed. The Squad 10 working proposal is also byte-identical at the earlier `4beeeb8` and current API comparison `6fe856fe`.
 
 ## Contract parts upstream
 
 | Part | Last changed | Status |
 |---|---|---|
-| [Part 1: Search](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/01-search-operations.md) | `1295341` | Proposed, draft 0.2 |
-| [Part 2: Booking](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/02-booking-operations.md) | `9862f9f` | Proposed, draft 0.1 |
-| [Part 3: Provider Portal](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/03-provider-portal-operations.md) | `1295341` | Proposed, draft 0.1 |
-| [Part 4: Payment](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/04-payment-operations.md) | `d87ebb4` | Proposed, draft 0.1 |
-| [Part 5: Ratings](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract/05-rating-operations.md) | `1295341` | Proposed, draft 0.1 |
+| [Part 1: Search](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/01-search-operations.md) | `101aacbe` | Proposed, draft 0.2 |
+| [Part 2: Booking](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/02-booking-operations.md) | `9862f9f` | Proposed, draft 0.1 |
+| [Part 3: Provider Portal](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/03-provider-portal-operations.md) | `5078cfbc` | Proposed, draft 0.1 |
+| [Part 4: Payment](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/04-payment-operations.md) | `d87ebb4` | Proposed, draft 0.1 |
+| [Part 5: Ratings](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/3c3193747ae2bc6b6dc3630d1ebee04fa51266a3/technical-documents/pms-contract/05-rating-operations.md) | `1295341` | Proposed, draft 0.1 |
+
+## Comparison with the 23 December source snapshot
+
+Compared all six contract-directory blobs against the [previous `0ebe479c` snapshot](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/pms-contract). The index and Parts 2, 4 and 5 are byte-identical. Two proposed parts have changed:
+
+| Upstream change | CP consequence and remaining decision |
+|---|---|
+| [PMS #25](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/25), Part 1 | Clarifies search scoring/order/snapshots and reserves `UNKNOWN_CITY` for search, not provider/room detail. CP's [#513](https://github.com/ISYS3462-Squad10HN/customer/pull/513) already covers the scoped withdrawn-detail error change in source. The other search clarifications and actual partner acceptance remain on their own reviewed scope; this inventory adopts none of them. |
+| [PMS #29](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/pull/29), Part 3 | Adds listing-withdrawal validation and message-envelope checks to the proposed `INVALID_LISTING` behavior. This is a Provider/PMS publication boundary; the upstream document still records outstanding Squad 10/Squad 4 confirmation. No CP booking, payment, access or deployment change follows from listing it. |
+
+Parts 2 and 4 remain the unchanged owner-collected booking/payment comparison. The quote identifier, exact registered HTTPS origins, owner sandbox and normal browser contract are separate decisions under [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) and [#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76).
 
 ## PMS messages
 
 Squad 9 published these messages as one numbered series, [`external-systems`](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/tree/0ebe479cb7032bdf30ed99678cc7bcb2f33afd6e/technical-documents/external-systems), in 31 files numbered 03 to 32. Number 30 has two files, which is why 30 numbers give 31 messages. It is the only such series we found, and it probably matches the roughly 30 notes in #202. Squad 9 has not confirmed that, and we have not compared any source attachments. The state is the one written in each file. Many replies are still marked `draft`, so use the contract parts for the rules, not these messages.
+
+The current comparison has the same 45 `external-systems` file paths and Git blobs as `0ebe479c`: **31 numbered message files with 31 distinct blobs**, 13 index files and one catalogue (01). No numbered message was added or removed; the two files numbered 30 remain distinct. Replies/drafts that repeat an earlier question are marked in the table rather than counted as an independent confirmed agreement. Message 02 is still not present. This accounts for the published tree, not the separately expected private attachments or the missing original questionnaire; only Squad 9 and the relevant authors can confirm completeness or authorize another import. The links below intentionally retain the already-reviewed `0ebe479c` source pin because those files are unchanged.
 
 | No. | Subject | State | Result |
 |---|---|---|---|

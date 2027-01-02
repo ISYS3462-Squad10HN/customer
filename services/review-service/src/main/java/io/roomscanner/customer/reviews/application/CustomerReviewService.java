@@ -1,6 +1,7 @@
 package io.roomscanner.customer.reviews.application;
 
 import io.roomscanner.customer.reviews.application.ReviewFailure.Kind;
+import io.roomscanner.customer.reviews.application.port.ReviewEligibilityAvailability;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository.Cursor;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository.Page;
@@ -20,24 +21,36 @@ public final class CustomerReviewService {
   private final ReviewShardRepository repository;
   private final Clock clock;
   private final Supplier<UUID> reviewIds;
+  private final ReviewEligibilityAvailability availability;
 
   public CustomerReviewService(
       ReviewShardRepository repository, Clock clock, Supplier<UUID> reviewIds) {
+    this(repository, clock, reviewIds, () -> true);
+  }
+
+  public CustomerReviewService(
+      ReviewShardRepository repository,
+      Clock clock,
+      Supplier<UUID> reviewIds,
+      ReviewEligibilityAvailability availability) {
     this.repository = Objects.requireNonNull(repository);
     this.clock = Objects.requireNonNull(clock);
     this.reviewIds = Objects.requireNonNull(reviewIds);
+    this.availability = Objects.requireNonNull(availability);
   }
 
   public Review create(UUID customerId, UUID orderId, ReviewContent content) {
     requireCustomer(customerId);
     Objects.requireNonNull(orderId);
     Objects.requireNonNull(content);
+    requireEvidenceAvailable();
     // Fast rejection only. This read cannot authorize the later insert.
     var initial = repository.transaction(tx -> tx.eligibility(orderId, false));
     requireEligible(orderId, customerId, initial, clock.instant());
     return repository.transaction(
         tx -> {
           var current = tx.eligibility(orderId, true);
+          requireEvidenceAvailable();
           requireEligible(orderId, customerId, current, clock.instant());
           // Use only current locked evidence, including its authoritative provider.
           var evidence = current.orElseThrow().evidence();
@@ -71,7 +84,7 @@ public final class CustomerReviewService {
     return repository.transaction(tx -> tx.listOwned(customerId, cursor, limit));
   }
 
-  /** The future merge-patch mapper supplies an edit applied to the locked current content. */
+  /** Apply the merge patch to the locked, current content. */
   public Review edit(UUID customerId, UUID reviewId, UnaryOperator<ReviewContent> patch) {
     requireCustomer(customerId);
     Objects.requireNonNull(patch);
@@ -104,6 +117,10 @@ public final class CustomerReviewService {
         });
   }
 
+  private void requireEvidenceAvailable() {
+    if (!availability.available()) throw ReviewFailure.eligibilityUnavailable();
+  }
+
   private Instant timestamp() {
     // PostgreSQL timestamptz stores microseconds; return exactly the persisted precision.
     return clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -127,8 +144,9 @@ public final class CustomerReviewService {
       UUID orderId, UUID customerId, Optional<ReviewEligibility> current, Instant now) {
     switch (ReviewEligibility.evaluate(orderId, customerId, current, now)) {
       case ELIGIBLE -> {}
-      case UNAUTHORIZED -> throw new ReviewFailure(Kind.NOT_FOUND);
-      case UNAVAILABLE -> throw new ReviewFailure(Kind.UNAVAILABLE);
+      // An unproven owner cannot tell a foreign booking from a missing projection.
+      // Both are known refusals before mutation; keep owner-only decisions below.
+      case UNAUTHORIZED, UNAVAILABLE -> throw ReviewFailure.eligibilityUnavailable();
       case TOO_EARLY ->
           throw ReviewFailure.tooEarly(current.orElseThrow().evidence().eligibleFrom());
       case NOT_CONFIRMED, REVOKED -> throw new ReviewFailure(Kind.INELIGIBLE);

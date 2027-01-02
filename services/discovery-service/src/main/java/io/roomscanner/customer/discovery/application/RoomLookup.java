@@ -34,7 +34,21 @@ public final class RoomLookup {
       String cityCode, UUID providerId, LocalDate arrival, LocalDate departure, int quantity) {}
 
   public record Listing(
-      String cityCode, UUID providerId, String providerName, Category category, List<Room> rooms) {
+      String cityCode,
+      UUID providerId,
+      String providerName,
+      Category category,
+      List<Room> rooms,
+      ProviderRating rating) {
+    public Listing(
+        String cityCode,
+        UUID providerId,
+        String providerName,
+        Category category,
+        List<Room> rooms) {
+      this(cityCode, providerId, providerName, category, rooms, null);
+    }
+
     public Listing {
       rooms = List.copyOf(rooms);
     }
@@ -92,7 +106,8 @@ public final class RoomLookup {
             listing.providerId(),
             listing.providerName(),
             listing.category(),
-            listing.rooms().stream().filter(room -> room.quantity() >= query.quantity()).toList()));
+            listing.rooms().stream().filter(room -> room.quantity() >= query.quantity()).toList(),
+            listing.rating()));
   }
 
   public Optional<Room> detail(Selection query, UUID roomId) throws TimeoutException {

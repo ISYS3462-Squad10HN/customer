@@ -6,6 +6,7 @@ import io.roomscanner.customer.discovery.application.*;
 import io.roomscanner.customer.discovery.application.RoomLookup.*;
 import io.roomscanner.customer.discovery.application.SearchProviders.*;
 import io.roomscanner.customer.discovery.application.SharedCatalogue.*;
+import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
@@ -162,6 +163,43 @@ class PmsGatewayTest {
     assertThat(requests.getLast().get("roomId").asString()).isEqualTo(ROOM.toString());
     assertThat(catalogue.list(selection).orElseThrow().rooms()).containsExactly(detail.room());
     assertThat(requests.getLast().has("roomId")).isFalse();
+  }
+
+  @Test
+  void pmsAggregateFlowsThroughSearchAndColdHotelListingsWithoutAnotherExchange() throws Exception {
+    hotel.put(
+        "rating",
+        Map.of(
+            "overallAverage",
+            new BigDecimal("4.5"),
+            "reviewCount",
+            40,
+            "asOf",
+            "2027-01-01T01:30:00Z",
+            "missingSources",
+            List.of(CP)));
+    var catalogue = new SharedCatalogue(gateway);
+    var expected =
+        new ProviderRating(new BigDecimal("4.5"), 40L, "2027-01-01T01:30:00Z", List.of(CP));
+
+    assertThat(catalogue.findExact(query).matches().getFirst().rating()).isEqualTo(expected);
+    var listing = new RoomLookup(catalogue).list(selection).orElseThrow();
+    assertThat(listing.rating()).isEqualTo(expected);
+    assertThat(listing.rooms()).extracting(Room::roomId).containsExactly(ROOM);
+    assertThat(requests).hasSize(5);
+    assertThat(requests.get(3).path("providerId").asString()).isEqualTo(ID.toString());
+  }
+
+  @Test
+  void malformedRatingDoesNotHideValidSearchOrHotelListings() throws Exception {
+    hotel.put("rating", Map.of("overallAverage", "unrecognized"));
+    var catalogue = new SharedCatalogue(gateway);
+    var search = catalogue.findExact(query).matches().getFirst();
+    assertThat(search.id()).isEqualTo(ID.toString());
+    assertThat(search.rating()).isNull();
+    var hotelListing = new RoomLookup(catalogue).list(selection).orElseThrow();
+    assertThat(hotelListing.rating()).isNull();
+    assertThat(hotelListing.rooms()).extracting(Room::roomId).containsExactly(ROOM);
   }
 
   @Test
