@@ -93,4 +93,4 @@ Before rollout, agree lookup ownership, access control and timeouts with Identit
 
 The local TransactionalMailTest uses a disposable loopback certificate and test credentials. It does not prove external connectivity, Gmail acceptance or mailbox receipt.
 
-Each submission gets up to 60 seconds for contact lookup, connection and SMTP acknowledgement combined. The worker also reserves 30 seconds of its two-minute claim for recording the outcome. A lookup returning after the deadline cannot start submission. If the relay accepts a message but its acknowledgement is lost, a retry may still duplicate it.
+Each submission gets up to 60 seconds for contact lookup, connection and SMTP acknowledgement combined. The worker also reserves 30 seconds of its two-minute claim for recording the outcome. The lookup receives the remaining attempt budget and must cap its I/O, honor cancellation and distinguish a temporary outage from an absent verified address. A lookup returning after the deadline cannot start submission. If the relay accepts a message but its acknowledgement is lost, a retry may still duplicate it.

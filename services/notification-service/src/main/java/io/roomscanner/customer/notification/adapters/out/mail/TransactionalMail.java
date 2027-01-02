@@ -142,7 +142,9 @@ final class TransactionalMail implements TimedRelay {
     else return MailResult.FAILED;
 
     try {
-      var contact = lookup.resolve(recipient);
+      var lookupBudget = Duration.ofNanos(deadline - System.nanoTime());
+      if (result.isDone() || !lookupBudget.isPositive()) return MailResult.RETRY;
+      var contact = lookup.resolve(recipient, lookupBudget);
       // A lookup may ignore interruption. Never start SMTP after losing the claim budget.
       if (result.isDone() || System.nanoTime() - deadline >= 0) return MailResult.RETRY;
       if (contact.isEmpty()) return MailResult.FAILED;

@@ -146,10 +146,14 @@ public final class Delivery {
     FAILED
   }
 
-  /** Trusted private lookup only. Empty means no verified address. Throw on temporary outage. */
   @FunctionalInterface
   public interface VerifiedMailbox {
-    java.util.Optional<String> resolve(UUID recipient);
+    /**
+     * Resolve the recipient's current, verified Identity mailbox without a local cache. Use at most
+     * the remaining attempt budget, bound each I/O operation, and honor cancellation. Return empty
+     * only for an absent verified mailbox; signal a timeout or temporary outage as an exception.
+     */
+    java.util.Optional<String> resolve(UUID recipient, java.time.Duration remaining);
   }
 
   public interface TimedRelay extends Relay {
@@ -163,7 +167,10 @@ public final class Delivery {
   }
 
   public interface Relay {
-    /** Resolve contact and sealed activation material privately at delivery time. */
+    /**
+     * Resolve the verified recipient privately at delivery time. Identity owns activation and
+     * recovery.
+     */
     MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId);
   }
 }

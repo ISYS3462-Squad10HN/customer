@@ -118,6 +118,28 @@ class TransactionalMailTest {
   }
 
   @Test
+  void passesVerifiedLookupTheRemainingBudgetForTheExactRecipient() {
+    var budget = java.time.Duration.ofSeconds(3);
+    var lookups = new java.util.concurrent.atomic.AtomicInteger();
+    var relay =
+        sender(
+            (id, remaining) -> {
+              assertEquals(USER, id);
+              assertTrue(remaining.isPositive());
+              assertTrue(remaining.compareTo(budget) <= 0);
+              lookups.incrementAndGet();
+              return Optional.empty();
+            });
+    assertEquals(
+        MailResult.FAILED, relay.sendWithin(USER, ID, Kind.BOOKING_CONFIRMED, BOOKING, budget));
+    assertEquals(1, lookups.get());
+    assertEquals(
+        MailResult.RETRY,
+        relay.sendWithin(USER, ID, Kind.BOOKING_CONFIRMED, BOOKING, java.time.Duration.ZERO));
+    assertEquals(1, lookups.get());
+  }
+
+  @Test
   void ignoredLookupInterruptCannotStartALateSubmission() throws Exception {
     var lookup = new java.util.concurrent.CompletableFuture<Optional<String>>();
     var entered = new java.util.concurrent.CompletableFuture<Thread>();
@@ -126,7 +148,7 @@ class TransactionalMailTest {
       server.setSoTimeout(300);
       var relay =
           new TransactionalMail(
-              id -> {
+              (id, remaining) -> {
                 entered.complete(Thread.currentThread());
                 return lookup.join();
               },
@@ -164,7 +186,7 @@ class TransactionalMailTest {
       server.setSoTimeout(4000);
       var relay =
           new TransactionalMail(
-              id -> Optional.of(TO),
+              (id, remaining) -> Optional.of(TO),
               "127.0.0.1",
               server.getLocalPort(),
               FROM,
@@ -192,7 +214,7 @@ class TransactionalMailTest {
   void holdsUnsupportedChannelsAndInvalidContactWithoutSending() {
     var relay =
         sender(
-            id -> {
+            (id, remaining) -> {
               throw new AssertionError("unexpected lookup");
             });
     for (var kind : Kind.values())
@@ -202,7 +224,8 @@ class TransactionalMailTest {
     assertEquals(MailResult.FAILED, relay.send(null, ID, Kind.MEMBERSHIP_EXPIRED, null));
     assertEquals(
         MailResult.FAILED,
-        sender(id -> Optional.empty()).send(USER, ID, Kind.BOOKING_CONFIRMED, BOOKING));
+        sender((id, remaining) -> Optional.empty())
+            .send(USER, ID, Kind.BOOKING_CONFIRMED, BOOKING));
     for (String bad :
         new String[] {
           "a@example.test\\nBcc: b@example.test",
@@ -211,11 +234,12 @@ class TransactionalMailTest {
         })
       assertEquals(
           MailResult.FAILED,
-          sender(id -> Optional.of(bad)).send(USER, ID, Kind.MEMBERSHIP_EXPIRED, null));
+          sender((id, remaining) -> Optional.of(bad))
+              .send(USER, ID, Kind.MEMBERSHIP_EXPIRED, null));
     assertEquals(
         MailResult.RETRY,
         sender(
-                id -> {
+                (id, remaining) -> {
                   throw new IllegalStateException();
                 })
             .send(USER, ID, Kind.MEMBERSHIP_EXPIRED, null));
@@ -223,12 +247,24 @@ class TransactionalMailTest {
         IllegalArgumentException.class,
         () ->
             new TransactionalMail(
-                id -> Optional.empty(), "localhost", 0, FROM, "test", "test", new Properties()));
+                (id, remaining) -> Optional.empty(),
+                "localhost",
+                0,
+                FROM,
+                "test",
+                "test",
+                new Properties()));
     assertThrows(
         IllegalArgumentException.class,
         () ->
             new TransactionalMail(
-                id -> Optional.empty(), "localhost", 587, "bad", "test", "test", new Properties()));
+                (id, remaining) -> Optional.empty(),
+                "localhost",
+                587,
+                "bad",
+                "test",
+                "test",
+                new Properties()));
   }
 
   @Test
@@ -250,7 +286,7 @@ class TransactionalMailTest {
             "notification.mail.smtp.password=test");
     enabled.run(c -> org.assertj.core.api.Assertions.assertThat(c).hasFailed());
     enabled
-        .withBean(VerifiedMailbox.class, () -> id -> Optional.empty())
+        .withBean(VerifiedMailbox.class, () -> (id, remaining) -> Optional.empty())
         .run(
             c ->
                 org.assertj.core.api.Assertions.assertThat(c)
@@ -276,7 +312,7 @@ class TransactionalMailTest {
       settings.put("mail.smtp.ssl.socketFactory", tls.getSocketFactory());
       var relay =
           new TransactionalMail(
-              id -> {
+              (id, remaining) -> {
                 assertEquals(USER, id);
                 return Optional.of(TO);
               },
