@@ -249,6 +249,113 @@ class HotelReviewPagesTest {
     assertEquals(Set.of("SQUAD-9", "SQUAD-10"), unavailable.missingSources());
   }
 
+  @Test
+  void partnerPageMustFitWholeEnvelopeBeforeIssuingContinuation() {
+    var first =
+        new HotelReviewPages.Item(
+            A,
+            "Anonymous",
+            4,
+            CREATED.toString(),
+            EDITED.toString(),
+            "quoted \" text \uD83D\uDE00",
+            null,
+            List.of());
+    var second =
+        new HotelReviewPages.Item(
+            B,
+            "Anonymous",
+            5,
+            CREATED.toString(),
+            EDITED.toString(),
+            "second".repeat(30),
+            null,
+            List.of());
+    var position = new StoredPosition(new Scope(ID, CITY, "SQUAD-10", Source.PARTNER), () -> 64);
+    var cursors = spy(new EphemeralHotelReviewCursors(8, Duration.ofSeconds(30)));
+    var old = cursors.issue(position);
+    var nextPosition = (HotelReviewPages.Position) () -> 72;
+    var partner = mock(HotelReviewPages.Reader.class);
+    var local = mock(HotelReviewPages.Reader.class);
+    when(partner.read(SHARED, 10, position.position()))
+        .thenReturn(
+            new HotelReviewPages.Result(Status.AVAILABLE, List.of(first, second), nextPosition));
+    int bytes = HotelReviewPageBudget.size(ID, CITY, Source.PARTNER, List.of(first, second), true);
+    assertTrue(bytes > HotelReviewPageBudget.size(ID, CITY, Source.PARTNER, List.of(first), true));
+    var tooSmall =
+        new HotelReviewPages((id, city) -> Optional.of(SHARED), local, partner, cursors, bytes - 1);
+    var failed = tooSmall.read(ID, CITY, Source.PARTNER, 10, old);
+    assertEquals(Status.UNAVAILABLE, failed.status());
+    assertTrue(failed.items().isEmpty());
+    assertNull(failed.nextCursor());
+    assertEquals(Optional.of(position), cursors.resolve(old));
+    verify(cursors, times(1)).issue(any());
+    verifyNoInteractions(local);
+
+    var fits =
+        new HotelReviewPages((id, city) -> Optional.of(SHARED), local, partner, cursors, bytes);
+    var page = fits.read(ID, CITY, Source.PARTNER, 10, old);
+    assertEquals(Status.AVAILABLE, page.status());
+    assertEquals(List.of(first, second), page.items());
+    assertEquals(nextPosition, cursors.resolve(page.nextCursor()).orElseThrow().position());
+    verify(cursors, times(2)).issue(any());
+
+    clearInvocations(cursors);
+    when(partner.read(SHARED, 10, null))
+        .thenReturn(new HotelReviewPages.Result(Status.AVAILABLE, List.of(second), null));
+    int singleBytes = HotelReviewPageBudget.size(ID, CITY, Source.PARTNER, List.of(second), false);
+    var oneTooLarge =
+        new HotelReviewPages(
+            (id, city) -> Optional.of(SHARED), local, partner, cursors, singleBytes - 1);
+    assertEquals(Status.UNAVAILABLE, oneTooLarge.read(ID, CITY, Source.PARTNER, 10, null).status());
+    verifyNoInteractions(cursors);
+  }
+
+  @Test
+  void localBudgetResumesAtLastEmittedItemAndRefusesAnOversizedFirstItem() {
+    var first = new Cursor(CREATED, A);
+    var second = new Cursor(CREATED, B);
+    var left = mock(ReviewShardRepository.Session.class);
+    var right = mock(ReviewShardRepository.Session.class);
+    when(left.publicReviewRows(ID.toString(), null, 3))
+        .thenReturn(List.of(row(second, "second".repeat(30))));
+    when(right.publicReviewRows(ID.toString(), null, 3))
+        .thenReturn(List.of(row(first, "first".repeat(30))));
+    when(left.publicReviewRows(ID.toString(), first, 3))
+        .thenReturn(List.of(row(second, "second".repeat(30))));
+    var sources =
+        (LocalHotelReviewReader.Sources) hotel -> Optional.of(List.of(shard(left), shard(right)));
+    var mapper =
+        (HotelReviewPages.PublicReviewIds)
+            (h, s, id) ->
+                Optional.of(
+                    id.equals(A)
+                        ? PUBLIC_ID
+                        : UUID.fromString("3e8c4a62-7b1d-4f93-a5c6-3d2e9b8f1a47"));
+    var full = new LocalHotelReviewReader(sources, mapper).read(SHARED, 2, null);
+    assertEquals(Status.AVAILABLE, full.status());
+    assertEquals(2, full.items().size());
+    int budget =
+        Math.max(
+            HotelReviewPageBudget.size(
+                ID, CITY, Source.LOCAL, List.of(full.items().getFirst()), true),
+            HotelReviewPageBudget.size(
+                ID, CITY, Source.LOCAL, List.of(full.items().getLast()), false));
+    var limited = new LocalHotelReviewReader(sources, mapper, budget);
+    var page = limited.read(SHARED, 2, null);
+    assertEquals(List.of(full.items().getFirst()), page.items());
+    assertNotNull(page.next());
+    var remainder = limited.read(SHARED, 2, page.next());
+    assertEquals(List.of(full.items().getLast()), remainder.items());
+    assertNull(remainder.next());
+    verify(left).publicReviewRows(ID.toString(), first, 3);
+
+    int firstBytes =
+        HotelReviewPageBudget.size(ID, CITY, Source.LOCAL, List.of(full.items().getFirst()), true);
+    var tooSmall = new LocalHotelReviewReader(sources, mapper, firstBytes - 1);
+    assertEquals(Status.UNAVAILABLE, tooSmall.read(SHARED, 2, null).status());
+  }
+
   private static OwnHotelRating.Row rating(String squad, String average, long count, Instant asOf) {
     return new OwnHotelRating.Row(
         squad, average == null ? null : new BigDecimal(average), count, asOf);

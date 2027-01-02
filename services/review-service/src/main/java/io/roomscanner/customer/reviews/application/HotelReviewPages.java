@@ -19,8 +19,14 @@ public final class HotelReviewPages {
   private final Reader local;
   private final Reader partner;
   private final Cursors cursors;
+  private final int maxPageBytes;
 
   public HotelReviewPages(Hotels hotels, Reader local, Reader partner, Cursors cursors) {
+    this(hotels, local, partner, cursors, HotelReviewPageBudget.MAX_BYTES);
+  }
+
+  HotelReviewPages(Hotels hotels, Reader local, Reader partner, Cursors cursors, int maxPageBytes) {
+    this.maxPageBytes = HotelReviewPageBudget.checkedLimit(maxPageBytes);
     this.hotels = Objects.requireNonNull(hotels);
     this.local = Objects.requireNonNull(local);
     this.partner = Objects.requireNonNull(partner);
@@ -165,6 +171,11 @@ public final class HotelReviewPages {
           || (result.next() != null && result.items().isEmpty())
           || result.items().stream().map(Item::reviewId).distinct().count()
               != result.items().size()) return noPage(Status.UNAVAILABLE);
+      // A partner continuation belongs to the source page, not to individual items. Reject an
+      // oversized page intact and do not allocate a cursor, trim it or consume the old handle.
+      if (HotelReviewPageBudget.size(
+              providerId, cityCode, source, result.items(), result.next() != null)
+          > maxPageBytes) return noPage(Status.UNAVAILABLE);
       UUID next = null;
       if (result.next() != null) {
         next = Objects.requireNonNull(cursors.issue(new StoredPosition(scope, result.next())));

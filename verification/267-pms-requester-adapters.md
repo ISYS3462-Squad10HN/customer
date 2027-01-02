@@ -9,6 +9,8 @@ Related [#267](https://github.com/ISYS3462-Squad10HN/customer/issues/267), [#89]
 - A future verified hotel reader resolves market and owner on every page. Local and partner sources do not share cursors and never fall back to one another. The local reader uses only the approved Review Service primary mapping. Exposing either reader requires the approved stable public ID resolver; local private row keys are never valid public IDs.
 - Browser continuations are server-side random handles. Their in-memory scope includes provider, city, owner and selected source. The stored seek position or upstream token is bounded and expires without persisting a page. UUIDs, partner tokens and item contents are not diagnostic text. A restarted worker or evicted handle requires a fresh page; plan multi-replica continuation ownership explicitly before wiring the browser route.
 
+- The dormant composition now preflights the proposed complete 1 MiB UTF-8 response envelope (including a fixed-length browser cursor). Local readers may emit an ordered bounded prefix and seek from the last returned row; partner pages are forwarded whole or refused unavailable without issuing a new cursor, retaining the old continuation for manual retry. No new HTTP response schema is adopted by this check; the eventual route must use the agreed serializer and validate the exact outbound bytes before dispatch.
+
 ## Verify
 
 ```sh
@@ -21,4 +23,4 @@ Exercise local-only/unshared, partial source, verified zero and all missing; exa
 
 ## Not yet activated
 
-No HTTP route, Spring component registration, Kafka listener or producer, access grant, deployment value or database migration is added. Review the proposed public HTTP contract separately, approve the exact scope/owner resolver and opaque public ID mapping, then wire the approved broker worker and HTTP byte budget. The broker worker must cap in-flight reads, enforce readiness/deadlines and accept at most one terminal reply; do not introduce retry or cache policy through a fixture. Full paired verification, an adopted revision, live listener/ACL setup, signed Testing and the public hotel route remain open.
+No HTTP route, Spring component registration, Kafka listener or producer, access grant, deployment value or database migration is added. Review the proposed public HTTP contract separately, approve the exact scope/owner resolver and opaque public ID mapping, then wire the approved broker worker and HTTP response serializer. The proposed page read has one attempt, with no automatic retries. The broker worker must cap in-flight reads, enforce readiness/deadlines and accept at most one terminal reply; do not introduce retry or cache policy through a fixture. Full paired verification, an adopted revision, live listener/ACL setup, signed Testing and the public hotel route remain open.

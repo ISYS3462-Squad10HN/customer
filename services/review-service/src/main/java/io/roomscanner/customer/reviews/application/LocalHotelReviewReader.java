@@ -28,8 +28,15 @@ public final class LocalHotelReviewReader implements HotelReviewPages.Reader {
 
   private final Sources sources;
   private final HotelReviewPages.PublicReviewIds publicIds;
+  private final int maxPageBytes;
 
   public LocalHotelReviewReader(Sources sources, HotelReviewPages.PublicReviewIds publicIds) {
+    this(sources, publicIds, HotelReviewPageBudget.MAX_BYTES);
+  }
+
+  LocalHotelReviewReader(
+      Sources sources, HotelReviewPages.PublicReviewIds publicIds, int maxPageBytes) {
+    this.maxPageBytes = HotelReviewPageBudget.checkedLimit(maxPageBytes);
     this.sources = Objects.requireNonNull(sources);
     this.publicIds = Objects.requireNonNull(publicIds);
   }
@@ -83,10 +90,19 @@ public final class LocalHotelReviewReader implements HotelReviewPages.Reader {
       if (Thread.currentThread().isInterrupted()) return Result.refusal(Status.UNAVAILABLE);
       rows.sort(Comparator.comparing(PublicReviewRow::position, POSITION.reversed()));
       var page = rows.stream().limit(limit).map(row -> item(hotel, row)).toList();
-      return new Result(
-          Status.AVAILABLE,
-          page,
-          rows.size() > limit ? new After(rows.get(limit - 1).position()) : null);
+      // A local seek can safely resume from the last emitted row; never advance past a row
+      // that did not fit. A partner source cannot use this optimization.
+      for (int count = page.size(); count >= 0; count--) {
+        boolean more = rows.size() > count;
+        if (count == 0 && more) return Result.refusal(Status.UNAVAILABLE);
+        var prefix = page.subList(0, count);
+        if (HotelReviewPageBudget.size(
+                hotel.providerId(), hotel.cityCode(), HotelReviewPages.Source.LOCAL, prefix, more)
+            <= maxPageBytes)
+          return new Result(
+              Status.AVAILABLE, prefix, more ? new After(rows.get(count - 1).position()) : null);
+      }
+      return Result.refusal(Status.UNAVAILABLE);
     } catch (RuntimeException unavailable) {
       return Result.refusal(Status.UNAVAILABLE);
     }

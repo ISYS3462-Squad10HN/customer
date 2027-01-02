@@ -36,7 +36,7 @@ public final class PmsPartnerReviewReader implements HotelReviewPages.Reader {
 
   /**
    * Future gated broker worker must dispatch the request, inspect frames with Request.accept, and
-   * return a single in-deadline accepted reply. It can stop after the first attempt for this
+   * return a single in-deadline accepted reply. It must make exactly one attempt for this
    * interactive read. Absence means unavailable, never an empty source.
    */
   @FunctionalInterface
