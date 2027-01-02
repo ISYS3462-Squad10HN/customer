@@ -582,21 +582,19 @@ class Docker:
 
     def address(self, component):
         networks = self.container(component)["NetworkSettings"]["Networks"]
-        if component == "identity-service":
-            # The Production VM layout keeps Identity on vm-link. A private
-            # OAuth or SMTP attachment is not the application readiness path.
-            try:
-                address = networks[f"{PROJECT}_vm-link"]["IPAddress"]
-                parsed = ipaddress.IPv4Address(address)
-            except (KeyError, TypeError, ValueError):
-                raise RuntimeError("Identity primary vm-link has no usable IPv4 address") from None
-            need(isinstance(address, str) and address == str(parsed) and
-                 not (parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast),
-                 "Identity primary vm-link has no usable IPv4 address")
-        else:
-            address = next(network["IPAddress"] for network in networks.values() if network["IPAddress"])
+        # The Production Compose layout places web on edge and every
+        # backend/infra workload on vm-link. A private egress attachment
+        # (mail, OAuth or Stripe) is not the application readiness path.
+        primary = "edge" if component == "web" else "vm-link"
+        message = f"{component} primary {primary} has no usable IPv4 address"
+        try:
+            address = networks[f"{PROJECT}_{primary}"]["IPAddress"]
+            parsed = ipaddress.IPv4Address(address)
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError(message) from None
+        need(isinstance(address, str) and address == str(parsed) and
+             not (parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast), message)
         return f"http://{address}:{PORTS[component]}"
-
     def remove_old(self, repository, keep):
         listed = run("docker", "image", "ls", "--no-trunc", "--format", "{{.Digest}}", repository).split()
         for digest in set(filter(DIGEST.fullmatch, listed)) - keep:

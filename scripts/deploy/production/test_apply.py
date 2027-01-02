@@ -840,49 +840,59 @@ class Locks(unittest.TestCase):
             pass
 
 
-class IdentityReadinessAddress(unittest.TestCase):
+class PrimaryReadinessAddress(unittest.TestCase):
     def setUp(self):
         self.docker = apply.Docker("synthetic-env", {})
-        self.primary = f"{apply.PROJECT}_vm-link"
-        self.gmail = f"{apply.PROJECT}_gmail-smtp-production"
-        self.oauth = f"{apply.PROJECT}_google-oauth-production"
-        self.synthetic = f"{apply.PROJECT}_rs508-prod-mail"
+        self.vm_link = f"{apply.PROJECT}_vm-link"
+        self.edge = f"{apply.PROJECT}_edge"
+        self.egress = [
+            (f"{apply.PROJECT}_gmail-smtp-production", {"IPAddress": "192.0.2.21"}),
+            (f"{apply.PROJECT}_google-oauth-production", {"IPAddress": "192.0.2.23"}),
+            (f"{apply.PROJECT}_rs508-prod-mail", {"IPAddress": "192.0.2.24"}),
+            ("roomscanner-prod-stripe", {"IPAddress": "192.0.2.25"}),
+        ]
 
     def response(self, networks):
         return {"NetworkSettings": {"Networks": networks}}
 
-    def test_identity_readiness_uses_vm_link_not_the_first_private_network(self):
-        primary = (self.primary, {"IPAddress": "192.0.2.22"})
-        private = [(self.gmail, {"IPAddress": "192.0.2.21"}),
-                   (self.oauth, {"IPAddress": "192.0.2.23"}),
-                   (self.synthetic, {"IPAddress": "192.0.2.24"})]
-        for entries in ([primary], [*private, primary], [private[0], primary, *private[1:]],
-                        [primary, *private]):
+    def test_all_non_web_readiness_uses_vm_link_not_egress_network_order(self):
+        primary = (self.vm_link, {"IPAddress": "192.0.2.22"})
+        orders = ([primary], [*self.egress, primary], [self.egress[-1], primary, *self.egress[:-1]],
+                  [primary, *self.egress])
+        for component, port in apply.PORTS.items():
+            if component == "web":
+                continue
+            for entries in orders:
+                with self.subTest(component=component, entries=entries), \
+                        patch.object(self.docker, "container", return_value=self.response(dict(entries))), \
+                        patch.object(apply, "fetch", return_value=b'{"status":"UP"}') as fetch:
+                    self.assertTrue(self.docker.responds(component))
+                    fetch.assert_called_once_with(f"http://192.0.2.22:{port}/actuator/health/readiness")
+
+    def test_web_readiness_uses_edge_not_an_unrelated_first_network(self):
+        for entries in ([(self.edge, {"IPAddress": "192.0.2.26"})],
+                        [(self.vm_link, {"IPAddress": "192.0.2.22"}), (self.edge, {"IPAddress": "192.0.2.26"})]):
             with self.subTest(entries=entries), \
                     patch.object(self.docker, "container", return_value=self.response(dict(entries))), \
-                    patch.object(apply, "fetch", return_value=b'{"status":"UP"}') as fetch:
-                self.assertTrue(self.docker.responds("identity-service"))
-                fetch.assert_called_once_with("http://192.0.2.22:8081/actuator/health/readiness")
+                    patch.object(apply, "fetch", return_value=b"ok\n") as fetch:
+                self.assertTrue(self.docker.responds("web"))
+                fetch.assert_called_once_with("http://192.0.2.26:8080/healthz")
 
-    def test_missing_or_unusable_vm_link_never_falls_back_to_egress(self):
-        for primary in (None, {}, {"IPAddress": ""}, {"IPAddress": None},
-                        {"IPAddress": "bad"}, {"IPAddress": "::1"}, {"IPAddress": "0.0.0.0"},
-                        {"IPAddress": "127.0.0.1"}, {"IPAddress": "224.0.0.1"}, {"IPAddress": 1234}):
-            networks = {self.gmail: {"IPAddress": "192.0.2.21"}}
-            if primary is not None:
-                networks[self.primary] = primary
-            with self.subTest(primary=primary), \
-                    patch.object(self.docker, "container", return_value=self.response(networks)), \
-                    patch.object(apply, "fetch", return_value=b'{"status":"UP"}') as fetch:
-                self.assertFalse(self.docker.responds("identity-service"))
-                fetch.assert_not_called()
-
-    def test_other_component_keeps_existing_readiness_address_behavior(self):
-        networks = {f"{apply.PROJECT}_edge": {"IPAddress": "192.0.2.25"}}
-        with patch.object(self.docker, "container", return_value=self.response(networks)), \
-                patch.object(apply, "fetch", return_value=b"ok\n") as fetch:
-            self.assertTrue(self.docker.responds("web"))
-            fetch.assert_called_once_with("http://192.0.2.25:8080/healthz")
+    def test_missing_or_unusable_primary_never_falls_back_to_another_network(self):
+        for component in apply.PORTS:
+            primary_name = self.edge if component == "web" else self.vm_link
+            for primary in (None, {}, {"IPAddress": ""}, {"IPAddress": None},
+                            {"IPAddress": "bad"}, {"IPAddress": "::1"}, {"IPAddress": "0.0.0.0"},
+                            {"IPAddress": "127.0.0.1"}, {"IPAddress": "224.0.0.1"}, {"IPAddress": 1234}):
+                networks = dict(self.egress)
+                if primary is not None:
+                    networks[primary_name] = primary
+                body = b"ok\n" if component == "web" else b'{"status":"UP"}'
+                with self.subTest(component=component, primary=primary), \
+                        patch.object(self.docker, "container", return_value=self.response(networks)), \
+                        patch.object(apply, "fetch", return_value=body) as fetch:
+                    self.assertFalse(self.docker.responds(component))
+                    fetch.assert_not_called()
 
 class LoadedImage(unittest.TestCase):
     def test_labels_must_name_the_released_source(self):

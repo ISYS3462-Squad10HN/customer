@@ -28,6 +28,52 @@ SIGNED_IN = (200, json.dumps({"accessToken": "token-1", "customer": {"customerId
 PROFILE = (200, json.dumps({"customerId": CUSTOMER, "passportNumber": "X1234567"}).encode())
 
 
+class PrimarySmokeNetwork(unittest.TestCase):
+    PROJECT = "roomscanner-customer-deploy"
+    SIDECARS = [
+        (f"{PROJECT}_gmail-smtp-production", {"IPAddress": "192.0.2.21"}),
+        (f"{PROJECT}_google-oauth-production", {"IPAddress": "192.0.2.23"}),
+        (f"{PROJECT}_rs508-prod-mail", {"IPAddress": "192.0.2.24"}),
+        ("roomscanner-prod-stripe", {"IPAddress": "192.0.2.25"}),
+    ]
+
+    def state(self, component, networks):
+        return {"Config": {"Labels": {"com.docker.compose.service": component}, "Image": f"ghcr.io/x@{DIGEST}"},
+                "State": {"Running": True, "OOMKilled": False, "StartedAt": "1"}, "RestartCount": 0,
+                "NetworkSettings": {"Networks": networks}}
+
+    def test_smoke_uses_primary_application_path_independent_of_network_order(self):
+        for component, port in smoke.PORTS.items():
+            name = f"{self.PROJECT}_{'edge' if component == 'web' else 'vm-link'}"
+            primary = (name, {"IPAddress": "192.0.2.22"})
+            for entries in ([primary], [*self.SIDECARS, primary], [primary, *self.SIDECARS]):
+                with self.subTest(component=component, entries=entries), \
+                        patch.object(smoke, "container", return_value=self.state(component, dict(entries))), \
+                        patch.object(smoke, "use") as health, patch.object(smoke, "sign_in") as sign_in, \
+                        patch.object(smoke.time, "sleep"):
+                    smoke.check(component, "synthetic", DIGEST)
+                    expected = f"http://192.0.2.22:{port}"
+                    self.assertEqual([((component, expected), {}), ((component, expected), {})],
+                                     [tuple(item) for item in health.call_args_list])
+                    sign_in.assert_called_once_with(component, expected)
+
+    def test_missing_or_unusable_primary_refuses_before_any_health_or_sign_in(self):
+        for component in smoke.PORTS:
+            name = f"{self.PROJECT}_{'edge' if component == 'web' else 'vm-link'}"
+            for address in (None, {}, {"IPAddress": ""}, {"IPAddress": "bad"}, {"IPAddress": "::1"},
+                            {"IPAddress": "0.0.0.0"}, {"IPAddress": "127.0.0.1"}, {"IPAddress": "224.0.0.1"}):
+                networks = dict(self.SIDECARS)
+                if address is not None:
+                    networks[name] = address
+                with self.subTest(component=component, address=address), \
+                        patch.object(smoke, "container", return_value=self.state(component, networks)), \
+                        patch.object(smoke, "use") as health, patch.object(smoke, "sign_in") as sign_in, \
+                        patch.object(smoke.time, "sleep"):
+                    with self.assertRaisesRegex(RuntimeError, "primary"):
+                        smoke.check(component, "synthetic", DIGEST)
+                    health.assert_not_called()
+                    sign_in.assert_not_called()
+
 class ReleaseSmoke(unittest.TestCase):
     def setUp(self):
         self.answers, self.after = {"/actuator/health": UP, "/": PAGE, "/api/release-smoke": FROM_GATEWAY}, {}
@@ -72,7 +118,8 @@ class ReleaseSmoke(unittest.TestCase):
     def state(self, component, **changes):
         state = {"Config": {"Labels": {"com.docker.compose.service": component}, "Image": f"ghcr.io/x@{DIGEST}"},
                  "State": {"Running": True, "OOMKilled": False, "StartedAt": "1"}, "RestartCount": 0,
-                 "NetworkSettings": {"Networks": {"a": {"IPAddress": ""}, "b": {"IPAddress": "127.0.0.1"}}}}
+                 "NetworkSettings": {"Networks": {f"{PrimarySmokeNetwork.PROJECT}_{'edge' if component == 'web' else 'vm-link'}":
+                                                  {"IPAddress": "192.0.2.22"}}}}
         return {key: {**value, **changes.get(key, {})} if isinstance(value, dict) else changes.get(key, value)
                 for key, value in state.items()}
 
@@ -83,7 +130,16 @@ class ReleaseSmoke(unittest.TestCase):
         def wait(_seconds):
             self.answers.update(self.after)
 
+        actual_address = smoke.application_address
+
+        def fixture_address(unit, state):
+            # The real selector must still accept the named primary network.
+            # Only the local HTTP test transport maps that fixture to loopback.
+            self.assertEqual("192.0.2.22", actual_address(unit, state))
+            return "127.0.0.1"
+
         with patch.object(smoke, "container", side_effect=states), patch.object(smoke.time, "sleep", wait), \
+             patch.object(smoke, "application_address", side_effect=fixture_address), \
              patch.dict(smoke.PORTS, {component: self.server.server_port}), \
              patch.object(smoke, "ACCOUNT", self.account), \
              redirect_stdout(out), redirect_stderr(self.errors):
