@@ -52,9 +52,15 @@ A registered partner search result can open the existing hotel room-list page.
 It stays a read-only catalogue: base price and listed stock are not date-specific
 availability. The page and its room links retain market and original identities. Saved stay
 details remain in navigation, but shared catalogue reads send only the market
-and do not filter on a requested quantity. Shared links never start ordinary
-Checkout. The separate explicit PMS
-demo route and local JP/KR quote flow are unchanged.
+and do not filter on a requested quantity. The room page can build the ordinary
+Checkout link for registered markets once the Checkout owner supplies
+`canStartPartnerCheckout(cityCode, owner)`. The current portal supplies no
+capability, so shared listings stay read-only. The link carries the original room,
+provider, market, dates, party, room count and optional branch. The owner and
+quote are resolved by Checkout. A withdrawn room links back to the same search.
+See the [Checkout handoff decision](https://github.com/ISYS3462-Squad10HN/customer/issues/76#issuecomment-8302421868)
+for the rollout gate. The explicit PMS demo and JP/KR quote flow keep their
+existing entry points.
 
 The hotel title, listings, and eligible rating are independent of review
 availability. The optional Discovery rating projection is consumed only for

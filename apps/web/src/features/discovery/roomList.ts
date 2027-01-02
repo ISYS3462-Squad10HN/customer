@@ -418,14 +418,35 @@ export function watchRoomList(
 
 export type RoomSelection = NonNullable<ReturnType<typeof parseRoomDetailHref>>;
 
-export function roomCheckoutHref({
+export function roomCheckoutHref(selection: RoomSelection) {
+  if (sharedMarketOwner(selection.criteria.cityCode)) return;
+  return checkoutHrefForStay(selection);
+}
+
+export function partnerRoomCheckoutHref(selection: RoomSelection, room: Room) {
+  if (
+    !registeredSharedMarketOwner(selection.criteria.cityCode) ||
+    room.stockBasis !== 'CATALOGUE' ||
+    room.roomId.toLowerCase() !== selection.roomId.toLowerCase() ||
+    (selection.branchId &&
+      room.branchId?.toLowerCase() !== selection.branchId.toLowerCase())
+  )
+    return;
+  return checkoutHrefForStay(selection);
+}
+
+function checkoutHrefForStay({
   providerId,
   roomId,
   criteria,
   branchId,
 }: RoomSelection) {
-  if (sharedMarketOwner(criteria.cityCode)) return;
-  if (branchId !== undefined && !roomResourceId.test(branchId)) return;
+  if (
+    !roomResourceId.test(providerId) ||
+    !roomResourceId.test(roomId) ||
+    (branchId !== undefined && !roomResourceId.test(branchId))
+  )
+    return;
   const { checkInDate, checkOutDate, roomQuantity, adults, children } =
     criteria;
   if (
