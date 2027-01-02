@@ -12,7 +12,8 @@ export function googleSignInEnabled(env) {
   if (testing) return env.GOOGLE_TESTING_SIGN_IN === 'true';
 
   // The existing release caller validates the component tag and main ancestry
-  // before passing its own opt-in. PR/main callers cannot enable Production.
+  // before passing the raw opt-in. Actions string equality is case-insensitive;
+  // only the exact lowercase string here permits a Production display build.
   const production = env.GOOGLE_EVENT === 'release' && env.GOOGLE_ACTION === 'published' &&
     env.GOOGLE_PRERELEASE === 'false' && env.GOOGLE_COMPONENT === 'web' &&
     env.GOOGLE_TESTING_INPUT === 'false' &&

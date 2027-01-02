@@ -32,6 +32,8 @@ test('only a published normal web component release can select its Production in
   assert.equal(googleSignInEnabled(release), true);
   for (const invalid of [
     { GOOGLE_PRODUCTION_INPUT: '' }, { GOOGLE_PRODUCTION_INPUT: 'false' }, { GOOGLE_PRODUCTION_INPUT: 'TRUE' },
+    { GOOGLE_PRODUCTION_INPUT: 'True' }, { GOOGLE_PRODUCTION_INPUT: ' true' },
+    { GOOGLE_PRODUCTION_INPUT: 'true ' }, { GOOGLE_PRODUCTION_INPUT: '1' }, { GOOGLE_PRODUCTION_INPUT: undefined },
     { GOOGLE_EVENT: 'pull_request' }, { GOOGLE_EVENT: 'push' }, { GOOGLE_EVENT: 'workflow_dispatch' },
     { GOOGLE_ACTION: 'created' }, { GOOGLE_PRERELEASE: '' }, { GOOGLE_PRERELEASE: 'true' },
     { GOOGLE_REF: 'refs/tags/identity-service/v1.2.3' }, { GOOGLE_REF: 'refs/tags/web/v01.2.3' },
@@ -54,7 +56,8 @@ test('the selector writes only a literal display boolean, no configured value or
     const cli = fileURLToPath(new URL('./web-google-inputs.mjs', import.meta.url));
     for (const [name, input, expected] of [
       ['production', release, 'true'], ['testing', testing, 'true'],
-      ['off', { ...release, GOOGLE_PRODUCTION_INPUT: 'false', GOOGLE_TESTING_SIGN_IN: 'unexpected' }, 'false'],
+      ['off', { ...release, GOOGLE_PRODUCTION_INPUT: '', GOOGLE_TESTING_SIGN_IN: 'unexpected' }, 'false'],
+      ['malformed', { ...release, GOOGLE_PRODUCTION_INPUT: 'TRUE' }, 'false'],
     ]) {
       const output = join(dir, name);
       const result = spawnSync(process.execPath, [cli], { encoding: 'utf8', env: { ...process.env, ...input, GITHUB_OUTPUT: output } });
@@ -63,7 +66,7 @@ test('the selector writes only a literal display boolean, no configured value or
       assert.equal(readFileSync(output, 'utf8'), `enabled=${expected}\n`);
     }
   } finally {
-    for (const name of ['production', 'testing', 'off']) {
+    for (const name of ['production', 'testing', 'off', 'malformed']) {
       const file = join(dir, name);
       if (existsSync(file)) unlinkSync(file);
     }

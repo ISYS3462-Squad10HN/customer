@@ -13,9 +13,9 @@ on:
         type: boolean
         default: false
       production_google_sign_in:
-        description: Explicit Production Web display request from the validated release caller only
-        type: boolean
-        default: false
+        description: Raw Production Web display request from the validated release caller only
+        type: string
+        default: ''
       base_sha:
         type: string
         default: ''

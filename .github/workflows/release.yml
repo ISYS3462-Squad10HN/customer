@@ -45,7 +45,8 @@ jobs:
     with:
       component: ${{ needs.identify.outputs.component }}
       # Keep unset until both Production Identity backends and their reviewed transition are accepted (#20).
-      production_google_sign_in: ${{ needs.identify.outputs.component == 'web' && vars.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN == 'true' }}
+      # Pass the raw value: Actions string comparisons ignore case; the selector requires literal lowercase true.
+      production_google_sign_in: ${{ needs.identify.outputs.component == 'web' && vars.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN || '' }}
 
   publish:
     name: Publish and attest the verified component image

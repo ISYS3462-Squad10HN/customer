@@ -95,7 +95,7 @@ test('Google display has separate default-off Testing and validated Production W
   const ci = read('.github/workflows/ci.yml');
   const step = name => ci.split(`      - name: ${name}`)[1].split('      - name:')[0];
   const selector = step('Select Google sign-in display input');
-  assert.match(ci, /production_google_sign_in:\r?\n\s+description: [^\r\n]+\r?\n\s+type: boolean\r?\n\s+default: false/);
+  assert.match(ci, /production_google_sign_in:\r?\n\s+description: [^\r\n]+\r?\n\s+type: string\r?\n\s+default: ''/);
   for (const [name, context] of [
     ['GOOGLE_EVENT', 'github.event_name'], ['GOOGLE_ACTION', 'github.event.action'],
     ['GOOGLE_REF', 'github.ref'], ['GOOGLE_REF_PROTECTED', 'github.ref_protected'],
@@ -115,7 +115,8 @@ test('Google display has separate default-off Testing and validated Production W
   const release = read('.github/workflows/release.yml');
   assert.match(release, /if: github\.event\.release\.prerelease == false/);
   assert.match(release, /needs: identify\r?\n\s+uses: \.\/\.github\/workflows\/ci\.yml/);
-  assert.match(release, /production_google_sign_in: \$\{\{ needs\.identify\.outputs\.component == 'web' && vars\.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN == 'true' \}\}/);
+  assert.match(release, /production_google_sign_in: \$\{\{ needs\.identify\.outputs\.component == 'web' && vars\.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN \|\| '' \}\}/);
+  assert.doesNotMatch(release, /vars\.ROOMSCANNER_PRODUCTION_GOOGLE_SIGN_IN\s*==/);
   assert.doesNotMatch(release, /testing_discovery_fixture|VITE_SSO_GOOGLE|ROOMSCANNER_TESTING_GOOGLE_SIGN_IN/);
 });
 
