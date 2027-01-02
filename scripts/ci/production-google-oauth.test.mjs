@@ -76,6 +76,38 @@ test('staging either backend bridge only changes the Identity network and mappin
   }
 });
 
+test('Google disabled transition preserves an independently validated Gmail staging model on either backend', () => {
+  const gmailOverlay = 'infra/compose.production-gmail-smtp.yml';
+  for (const [backend, googleSubnet, googleWorkload, googleAdapter, gmailSubnet, gmailWorkload, gmailAdapter] of [
+    ['192.0.2.11', '10.44.0.0/29', '10.44.0.2', '10.44.0.1', '10.47.0.0/29', '10.47.0.2', '10.47.0.1'],
+    ['192.0.2.12', '10.46.0.0/29', '10.46.0.2', '10.46.0.1', '10.48.0.0/29', '10.48.0.2', '10.48.0.1'],
+  ]) {
+    const values = { ...settings, ROOMSCANNER_VM_PRIVATE_IP: backend,
+      ROOMSCANNER_PRODUCTION_GOOGLE_BRIDGE_SUBNET: googleSubnet,
+      ROOMSCANNER_PRODUCTION_GOOGLE_IDENTITY_IP: googleWorkload,
+      ROOMSCANNER_PRODUCTION_GOOGLE_ADAPTER_IP: googleAdapter,
+      ROOMSCANNER_PRODUCTION_GMAIL_SMTP_BRIDGE_SUBNET: gmailSubnet,
+      ROOMSCANNER_PRODUCTION_GMAIL_SMTP_IDENTITY_IP: gmailWorkload,
+      ROOMSCANNER_PRODUCTION_GMAIL_SMTP_ADAPTER_IP: gmailAdapter,
+    };
+    const ordinary = model(base, values);
+    const stagedMail = model([...base, gmailOverlay], values);
+    const approved = { subnet: googleSubnet, identity: googleWorkload, adapter: googleAdapter };
+    const proof = { before: ordinary, approved: { subnet: gmailSubnet, identity: gmailWorkload, adapter: gmailAdapter } };
+    for (const [before, after, gmail] of [
+      [ordinary, model([...base, overlay], values), null],
+      [stagedMail, model([...base, gmailOverlay, overlay], values), proof],
+    ]) {
+      const guard = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [
+        'scripts/release/production_google_oauth_config.py', '--disabled-transition',
+      ], { cwd: root, input: JSON.stringify({ before, after, approved, gmail }), encoding: 'utf8', env: os });
+      assert.equal(guard.status, 0, guard.stderr);
+      assert.equal(after.services['identity-service'].environment['roomscanner.identity.sso.enabled'], 'false');
+      assert.equal(after.services['identity-service'].environment['roomscanner.identity.mail.enabled'], 'false');
+    }
+  }
+});
+
 test('temporary Production sandbox does not receive a staged normal-mode Google client or path', () => {
   const values = { ...settings, ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED: 'true', ROOMSCANNER_IDENTITY_SSO_ENABLED: 'true',
     ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID: 'fixture', ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET: 'fixture-not-a-secret',
