@@ -11,7 +11,7 @@ endpoints and invitation details in the approved private channel.
 |---|---|---|
 | Owner | Approved private guest administration and recovery | Keep an independently verified recovery path before changing access. Confirm guest health after a change |
 | Teammate | Named account and per-device key on the approved Testing and Production guests | Verify the account, guest identity and approved guest role with the owner. Guest administration and Docker access confer guest-level control. Application releases and activation remain subject to reviewed CI/CD |
-| Uninvited or revoked identity | No guest login | The owner verifies denial on the designated guest and records only the outcome |
+| Uninvited or revoked identity | No guest login or continuing affected access | The owner verifies denial for the designated rehearsal identity. For actual revocation, verify the required removals and denial separately across every affected approved guest, including the end of previously established access |
 | Host management and storage | No teammate access to TrueNAS, NAS shares or the home LAN | The owner verifies the external isolation boundary under #206. Do not share private test destinations with teammates |
 
 Private Tailscale access must remain limited to the approved guest path. Do
@@ -59,5 +59,7 @@ activation. Use the reviewed CI/CD process for application deployment.
    owner has performed them and an independent reviewer has verified the
    evidence.
 
-The procedure describes the required rehearsal. It does not establish that
-any account, network grant or key has been changed.
+The procedure describes required verification, not completed work. It does
+not establish that any account, network grant or key has been changed. Keep
+actual owner-approved revocation evidence and outstanding teammate access
+open under #245, and workload and host isolation open under #206.
