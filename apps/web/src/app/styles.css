@@ -234,6 +234,32 @@ body {
   margin-block-start: var(--rs-space-6);
 }
 
+.portal-account__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-3);
+}
+
+.portal-account__header [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--rs-color-error);
+}
+
+.portal-account__sign-out {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rs-space-2);
+  min-block-size: 2.75rem;
+}
+
+.portal-account__sign-out svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
 .portal-account-group {
   display: flex;
   flex-wrap: wrap;
@@ -276,11 +302,6 @@ body {
 
 .portal-account-group__actions .rs-button:hover {
   text-decoration: underline;
-}
-
-.portal-account-group__actions [role='alert'] {
-  flex-basis: 100%;
-  color: var(--rs-color-error);
 }
 
 .portal-policy {
