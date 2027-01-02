@@ -5,6 +5,7 @@ export type FailureInfo = {
   disconnected?: boolean;
   invalidField?: 'cursor' | 'cityCode';
   stayIssue?: 'roomQuantity' | 'checkOutDate';
+  roomUnavailable?: boolean;
   retryAt?: number;
 };
 
@@ -23,6 +24,14 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
   }
   try {
     const body: unknown = await response.json();
+    if (
+      response.status === 422 &&
+      body &&
+      typeof body === 'object' &&
+      'code' in body &&
+      body.code === 'ROOM_UNAVAILABLE'
+    )
+      info.roomUnavailable = true;
     if (
       response.status === 503 &&
       body &&

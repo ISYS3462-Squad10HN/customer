@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ProviderRoomsController {
-  private static final Set<String> FIELDS = Set.of("cityCode", "checkInDate", "checkOutDate");
+  private static final Set<String> FIELDS =
+      Set.of("cityCode", "checkInDate", "checkOutDate", "roomQuantity", "adults", "children");
   private final ObjectProvider<Catalogue> source;
   private final boolean testingMarkets;
   private final boolean pmsRatingProjectionEnabled;
@@ -60,10 +61,7 @@ class ProviderRoomsController {
     final UUID branch;
     try {
       if (params.keySet().stream()
-              .anyMatch(
-                  key ->
-                      !FIELDS.contains(key)
-                          && !key.equals(roomId == null ? "roomQuantity" : "branchId"))
+              .anyMatch(key -> !FIELDS.contains(key) && !(roomId != null && key.equals("branchId")))
           || params.values().stream().anyMatch(values -> values.size() != 1)) return invalid();
       var city = params.getFirst("cityCode");
       if (city == null
@@ -82,11 +80,33 @@ class ProviderRoomsController {
             new ErrorDetail("checkOutDate", "STAY_TOO_LONG"));
       var raw = params.getFirst("roomQuantity");
       int count = raw == null ? 1 : Integer.parseInt(raw);
-      if (count < 1) return invalid();
+      if (count < 1 || (roomId != null && count > 20)) return invalid();
+      Integer adults = guestCount(params.getFirst("adults"), 1);
+      Integer children = guestCount(params.getFirst("children"), 0);
+      if (adults == null && children != null) return invalid();
+      if (SharedCatalogue.owner(city) != null
+          && (adults != null || (roomId != null && raw != null))) return invalid();
+      if (adults != null && count > adults + (children == null ? 0 : children))
+        return error(
+            400,
+            "VALIDATION_FAILED",
+            "Choose at least one guest per room.",
+            new ErrorDetail("roomQuantity", "ROOMS_EXCEED_GUESTS"));
       id = roomId == null ? null : uuid(roomId);
       var selected = params.getFirst("branchId");
       branch = selected == null ? null : uuid(selected);
-      query = new Selection(city, uuid(providerId), arrival, departure, count);
+      boolean detailQuantity = id != null && raw != null;
+      query =
+          new Selection(
+              city,
+              uuid(providerId),
+              arrival,
+              departure,
+              count,
+              detailQuantity,
+              adults,
+              children,
+              branch);
     } catch (IllegalArgumentException | DateTimeException ex) {
       return invalid();
     }
@@ -121,12 +141,22 @@ class ProviderRoomsController {
                               ? ProviderRatingView.from(list.rating())
                               : null)))
           .orElseGet(ProviderRoomsController::missing);
+    } catch (RoomLookup.UnavailableStay ex) {
+      return error(422, "ROOM_UNAVAILABLE", "This room cannot accommodate the selected stay.");
     } catch (
         io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection unknown) {
       return invalid();
     } catch (TimeoutException | RoomLookup.InvalidReply ex) {
       return unavailable();
     }
+  }
+
+  private static Integer guestCount(String raw, int minimum) {
+    if (raw == null) return null;
+    if (!raw.matches("[0-9]+")) throw new IllegalArgumentException();
+    int count = Integer.parseInt(raw);
+    if (count < minimum || count > 30) throw new IllegalArgumentException();
+    return count;
   }
 
   private static UUID uuid(String raw) {

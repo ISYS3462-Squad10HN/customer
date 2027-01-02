@@ -41,6 +41,7 @@ export function RoomListFeedback({
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading rooms…</p>;
+    case 'stayUnavailable':
     case 'invalid':
       return (
         <p role="alert" className="rs-status rs-status--error">
