@@ -1,5 +1,7 @@
-import { navigate } from '../../app/navigation';
+import { followPortalLink, navigate } from '../../app/navigation';
 import { DateRange } from './DateRange';
+import { marketFor } from './destinations';
+import { searchHref } from './searchCriteria';
 export { suggestedNight } from './DateRange';
 import { providerRoomsHref, roomDetailHref } from './roomList';
 import type { StayCriteria } from './searchCriteria';
@@ -41,31 +43,54 @@ export function StayDates({
   );
 }
 
-export function ExpiredStay({
+export function UpdateRoomStay({
   providerId,
   roomId,
   branchId,
   criteria,
+  problem,
 }: {
   providerId: string;
   roomId?: string;
   branchId?: string;
   criteria: StayCriteria;
+  problem?: { message: string; control: string };
 }) {
+  const market = marketFor(criteria.cityCode);
+  const editGuests =
+    problem?.control === '.party-trigger' && market
+      ? searchHref({
+          ...criteria,
+          city: market.city,
+          country: market.country,
+          roomTypes: criteria.roomTypes ?? [],
+          amenities: criteria.amenities ?? [],
+          categories: criteria.categories ?? [],
+        })
+      : undefined;
   return (
     <section className="room-page rs-stay">
       <h1>Update your stay</h1>
       <p role="alert" className="rs-status rs-status--error">
-        Your check-in date has passed. Choose new dates to see current
-        availability.
+        {problem?.message ??
+          'Your check-in date has passed. Choose new dates to see current availability.'}
       </p>
-      <StayDates
-        providerId={providerId}
-        roomId={roomId}
-        branchId={branchId}
-        stay={criteria}
-        name={roomId ? 'this room' : 'this provider'}
-      />
+      {editGuests ? (
+        <a
+          href={editGuests}
+          onClick={(event) => followPortalLink(event, editGuests)}
+        >
+          Edit guests and rooms
+        </a>
+      ) : (
+        <StayDates
+          providerId={providerId}
+          roomId={roomId}
+          branchId={branchId}
+          stay={criteria}
+          name={roomId ? 'this room' : 'this provider'}
+        />
+      )}
     </section>
   );
 }

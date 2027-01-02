@@ -7,6 +7,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSele
 import io.roomscanner.customer.discovery.application.SearchProviders.Query;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.Stay;
+import io.roomscanner.customer.discovery.application.StayRules;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
@@ -55,6 +56,10 @@ public final class SearchQueryMapper {
             integer(params, "roomQuantity", 1, 20),
             integer(params, "adults", 1, 30),
             integer(params, "children", 0, 30));
+    if (stay.rooms() != null
+        && stay.adults() != null
+        && stay.rooms() > stay.adults() + (stay.children() == null ? 0 : stay.children()))
+      throw new InvalidSelection(Reason.PARTY);
     String cursor = one(params, "cursor");
     var query =
         map(
@@ -68,6 +73,8 @@ public final class SearchQueryMapper {
             integer(params, "limit", 1, 50),
             stay,
             cursor);
+    if (StayRules.exceedsLocalLimit(query.country(), arrival, departure))
+      throw new InvalidSelection(Reason.STAY);
     // Restarting pagination can only help once the other search criteria are valid.
     if (cursor != null && (cursor.isBlank() || cursor.length() > 1024)) {
       throw new InvalidSelection(Reason.CURSOR);

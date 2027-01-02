@@ -476,6 +476,42 @@ test.each([path, path + '/' + roomId])(
   },
 );
 
+test.each([path, path + '/' + roomId])(
+  'offers a correction before requesting an invalid stay at %s',
+  async (base) => {
+    vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    const Page = base === path ? ProviderRoomsPage : RoomDetailsPage;
+    const url =
+      base + '?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-02-12';
+    await act(() => root.render(<Page href={url} navigate={vi.fn()} />));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      '30 nights or fewer',
+    );
+    expect(host.querySelector('.date-action')).toBeTruthy();
+
+    await act(() =>
+      root.render(
+        <Page
+          href={
+            url.replace('02-12', '02-11') +
+            '&roomQuantity=3&adults=1&children=1'
+          }
+          navigate={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain('Choose at least one guest per room');
+    const edit = host
+      .querySelector('a[href^="/search?"]')
+      ?.getAttribute('href');
+    expect(edit).toContain('roomQuantity=3');
+    expect(edit).toContain('checkOutDate=2027-02-11');
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
 const branchId = 'bb359bc6-5f74-5e44-9d76-e492179bc29e';
 const branchAddress = '1-2-8 Asakusa, Taito, Tokyo, Japan';
 const atBranch = { ...room, branchId, branchAddress };

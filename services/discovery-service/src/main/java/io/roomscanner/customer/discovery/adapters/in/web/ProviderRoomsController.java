@@ -10,6 +10,7 @@ import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SharedCatalogue;
+import io.roomscanner.customer.discovery.application.StayRules;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.DateTimeException;
@@ -73,6 +74,12 @@ class ProviderRoomsController {
       var departure = date(params.getFirst("checkOutDate"));
       if ((arrival == null) != (departure == null)
           || (arrival != null && !departure.isAfter(arrival))) return invalid();
+      if (StayRules.exceedsLocalLimit(city.substring(0, 2), arrival, departure))
+        return error(
+            400,
+            "VALIDATION_FAILED",
+            "Choose a stay of 30 nights or fewer.",
+            new ErrorDetail("checkOutDate", "STAY_TOO_LONG"));
       var raw = params.getFirst("roomQuantity");
       int count = raw == null ? 1 : Integer.parseInt(raw);
       if (count < 1) return invalid();
@@ -148,13 +155,20 @@ class ProviderRoomsController {
     return error(503, "SERVICE_UNAVAILABLE", "The room catalogue is temporarily unavailable.");
   }
 
-  private static ResponseEntity<Object> error(int status, String code, String message) {
+  private static ResponseEntity<Object> error(
+      int status, String code, String message, ErrorDetail... details) {
     return ResponseEntity.status(status)
         .cacheControl(CacheControl.noStore())
-        .body(new ErrorBody(code, message, UUID.randomUUID().toString()));
+        .body(new ErrorBody(code, message, UUID.randomUUID().toString(), List.of(details)));
   }
 
-  record ErrorBody(String code, String message, String traceId) {}
+  record ErrorDetail(String field, String issue) {}
+
+  record ErrorBody(
+      String code,
+      String message,
+      String traceId,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ErrorDetail> details) {}
 
   record Rooms(
       UUID providerId,
