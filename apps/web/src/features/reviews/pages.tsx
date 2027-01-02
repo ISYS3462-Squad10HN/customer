@@ -364,8 +364,8 @@ function OwnedReview({
           {catalogue.error && (
             <div className="rs-status" role="status">
               <p>
-                Feedback labels are temporarily unavailable. Your saved
-                scores and comment are still shown.
+                Feedback labels are temporarily unavailable. Your saved scores
+                and comment are still shown.
               </p>
               <button
                 className="rs-button"
