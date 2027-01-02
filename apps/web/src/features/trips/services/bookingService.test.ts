@@ -404,44 +404,47 @@ test.each(['list', 'detail'] as const)(
   },
 );
 
-test('checks awaiting-provider payment state on both list and detail reads', async () => {
-  let payload: Booking = {
-    ...order,
-    status: 'AWAITING_PROVIDER',
-    paymentStatus: 'PROCESSING',
-  };
-  const service = createBookingService(async (path) =>
-    Response.json(
-      path.includes('?') ? { items: [payload], nextCursor: null } : payload,
-    ),
-  );
-  const list = () =>
-    service.list({
-      group: 'PENDING_AND_ACTIVE',
-      cursor: null,
-      limit: 20,
-      signal,
-    });
-  const detail = () => service.detail(order.bookingId, signal);
-  for (const paymentStatus of [
-    'PROCESSING',
-    'REQUIRES_ACTION',
-    'AUTHORIZED',
-    'FAILED',
-  ] as const) {
-    payload = { ...payload, paymentStatus };
-    await expect(list()).resolves.toEqual({
-      items: [],
-      nextCursor: null,
-      partial: true,
-    });
-    await expect(detail()).rejects.toEqual(new BookingReadError('invalid'));
-  }
+test.each(['AWAITING_PROVIDER', 'CONFIRMED'] as const)(
+  'checks %s payment state on both list and detail reads',
+  async (status) => {
+    let payload: Booking = {
+      ...order,
+      status,
+      paymentStatus: 'PROCESSING',
+    };
+    const service = createBookingService(async (path) =>
+      Response.json(
+        path.includes('?') ? { items: [payload], nextCursor: null } : payload,
+      ),
+    );
+    const list = () =>
+      service.list({
+        group: 'PENDING_AND_ACTIVE',
+        cursor: null,
+        limit: 20,
+        signal,
+      });
+    const detail = () => service.detail(order.bookingId, signal);
+    for (const paymentStatus of [
+      'PROCESSING',
+      'REQUIRES_ACTION',
+      'AUTHORIZED',
+      'FAILED',
+    ] as const) {
+      payload = { ...payload, paymentStatus };
+      await expect(list()).resolves.toEqual({
+        items: [],
+        nextCursor: null,
+        partial: true,
+      });
+      await expect(detail()).rejects.toEqual(new BookingReadError('invalid'));
+    }
 
-  // Booking reads reflect the current payment, including changes after capture.
-  for (const paymentStatus of ['CAPTURED', 'REFUND_PENDING'] as const) {
-    payload = { ...payload, paymentStatus };
-    await expect(list()).resolves.toMatchObject({ items: [payload] });
-    await expect(detail()).resolves.toMatchObject(payload);
-  }
-});
+    // Booking reads reflect the current payment, including changes after capture.
+    for (const paymentStatus of ['CAPTURED', 'REFUND_PENDING'] as const) {
+      payload = { ...payload, paymentStatus };
+      await expect(list()).resolves.toMatchObject({ items: [payload] });
+      await expect(detail()).resolves.toMatchObject(payload);
+    }
+  },
+);

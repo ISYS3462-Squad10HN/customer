@@ -98,7 +98,7 @@ export function decodeBooking(value: unknown): Booking {
         b.pmsBookingId != null)) ||
     (b.status === 'RECONCILING_DISPATCH' &&
       (b.paymentStatus !== 'CAPTURED' || b.providerBookingId != null)) ||
-    (b.status === 'AWAITING_PROVIDER' &&
+    ((b.status === 'AWAITING_PROVIDER' || b.status === 'CONFIRMED') &&
       (b.paymentStatus === 'PROCESSING' ||
         b.paymentStatus === 'REQUIRES_ACTION' ||
         b.paymentStatus === 'AUTHORIZED' ||
