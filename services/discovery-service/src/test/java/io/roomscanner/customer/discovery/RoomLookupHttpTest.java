@@ -275,6 +275,16 @@ class RoomLookupHttpTest {
   }
 
   @Test
+  void localRoomListAndDetailRejectOverlongStaysBeforeLookup() throws Exception {
+    var stay = "?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-02-12";
+    for (var path : List.of("/providers/" + PROVIDER + "/rooms", DETAIL)) {
+      var failure = get(path + stay, 400);
+      assertThat(failure.at("/details/0/issue").asText()).isEqualTo("STAY_TOO_LONG");
+    }
+    verifyNoInteractions(catalogue, gateway);
+  }
+
+  @Test
   void remoteRoomsAndColdDetailRejectBranchesOutsideTheProvider() throws Exception {
     when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
     when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))

@@ -29,6 +29,7 @@ import {
 import { destinationPhoto } from './destinationPhotos';
 
 import { DateRange, localToday } from './DateRange';
+import { stayProblem } from './stayFeedback';
 const pastStay = 'Choose a check-in date of today or later.';
 
 const partyFields = [
@@ -141,16 +142,11 @@ function StayForm({
         ?.focus();
       return;
     }
-    if (
-      parsed.kind === 'valid' &&
-      (parsed.criteria.roomQuantity ?? 1) >
-        (parsed.criteria.adults ?? 2) + (parsed.criteria.children ?? 0)
-    ) {
-      setStayError(
-        'Choose at least one guest per room or reduce the number of rooms.',
-      );
+    const problem = parsed.kind === 'valid' && stayProblem(parsed.criteria);
+    if (problem) {
+      setStayError(problem.message);
       event.currentTarget
-        .querySelector<HTMLButtonElement>('.party-trigger')
+        .querySelector<HTMLButtonElement>(problem.control)
         ?.focus();
       return;
     }
@@ -422,16 +418,19 @@ function SearchResults({
 
 export function DiscoverySearch({ href, navigate }: PortalPageProps) {
   const parsed = parseLocalSearchHref(href);
-  if (
-    parsed.kind === 'valid' &&
-    parsed.criteria.checkInDate &&
-    parsed.criteria.checkInDate < localToday(parsed.criteria.cityCode)
-  ) {
+  const problem =
+    parsed.kind === 'valid'
+      ? parsed.criteria.checkInDate &&
+        parsed.criteria.checkInDate < localToday(parsed.criteria.cityCode)
+        ? pastStay
+        : stayProblem(parsed.criteria)?.message
+      : undefined;
+  if (parsed.kind === 'valid' && problem) {
     return (
       <section className="discovery-search rs-stay">
         <h1>Update your stay</h1>
         <p role="alert" className="rs-status rs-status--error">
-          {pastStay}
+          {problem}
         </p>
         <StayForm key={href} initial={parsed.criteria} onSearch={navigate} />
       </section>

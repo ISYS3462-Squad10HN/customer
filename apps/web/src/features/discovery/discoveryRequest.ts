@@ -4,6 +4,7 @@ export type FailureInfo = {
   timedOut?: boolean;
   disconnected?: boolean;
   invalidField?: 'cursor' | 'cityCode';
+  stayIssue?: 'roomQuantity' | 'checkOutDate';
   retryAt?: number;
 };
 
@@ -63,6 +64,18 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
         matches(details[0], 'cursor', 'ERR_INVALID_CURSOR')
       )
         info.invalidField = 'cursor';
+      if (
+        details.some((detail) =>
+          matches(detail, 'roomQuantity', 'ROOMS_EXCEED_GUESTS'),
+        )
+      )
+        info.stayIssue = 'roomQuantity';
+      else if (
+        details.some((detail) =>
+          matches(detail, 'checkOutDate', 'STAY_TOO_LONG'),
+        )
+      )
+        info.stayIssue = 'checkOutDate';
     }
     if (
       typeof body === 'object' &&

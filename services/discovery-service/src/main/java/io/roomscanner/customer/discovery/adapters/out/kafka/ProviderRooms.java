@@ -53,12 +53,19 @@ final class ProviderRooms
           || !q.cityCode().equals(r.cityCode())
           || r.rooms() == null) throw new InvalidReply();
       if ("NOT_FOUND".equals(r.status()) && r.rooms().isEmpty()) return Optional.empty();
+      if ("FAILURE".equals(r.status())
+          && r.rooms().isEmpty()
+          && r.error() != null
+          && "ERR_INVALID_REQUEST".equals(r.error().errorCode()))
+        throw new InvalidSelection(InvalidSelection.Reason.REQUEST);
       if (!"SUCCESS".equals(r.status()) || r.error() != null) throw new InvalidReply();
       var rooms = r.rooms().stream().map(x -> x.map(q.arrival() != null)).toList();
       if (id != null && (rooms.size() != 1 || !id.equals(rooms.getFirst().roomId())))
         throw new InvalidReply();
       return Optional.of(
           new Listing(r.cityCode(), q.providerId(), r.providerName(), r.category(), rooms));
+    } catch (InvalidSelection invalid) {
+      throw invalid;
     } catch (RuntimeException malformed) {
       throw new InvalidReply();
     }
@@ -77,7 +84,9 @@ final class ProviderRooms
       String providerName,
       Category category,
       List<Row> rooms,
-      Object error) {}
+      Failure error) {}
+
+  private record Failure(String errorCode, String message) {}
 
   private record Policy(
       String policyId,
