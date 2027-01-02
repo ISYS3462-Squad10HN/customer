@@ -411,3 +411,56 @@ test.each(['damaged', 'blocked'] as const)(
     }
   },
 );
+
+test('grouped Trips coalesces notice hints into an owned refresh and restores list focus', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/trips');
+  let items = [original];
+  request.mockImplementation(async (path) => {
+    if (path.startsWith('/api/bookings?'))
+      return Response.json({ items, nextCursor: null });
+    return new Response(null, { status: 503 });
+  });
+  await render();
+  const listReads = () =>
+    request.mock.calls.filter(([path]) => path.startsWith('/api/bookings?'))
+      .length;
+  const before = listReads();
+  const opener = host.querySelector<HTMLButtonElement>('[data-trip-open]')!;
+  expect(opener).toBeDefined();
+  opener.focus();
+  items = [];
+  invalidate!();
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(listReads()).toBe(before + 1);
+  expect(host.textContent).toContain('No bookings in this group.');
+  expect(host.ownerDocument.activeElement?.textContent).toBe(
+    'Pending and active',
+  );
+  expect(writes()).toHaveLength(0);
+});
+
+test('background order refresh restores a disappearing control but never steals outside focus', async () => {
+  vi.useFakeTimers();
+  await render();
+  const refresh = button('Refresh order status')!;
+  refresh.focus();
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(host.ownerDocument.activeElement?.textContent).toBe('Order details');
+
+  const close = button('Close details')!;
+  close.focus();
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(host.ownerDocument.activeElement).toBe(close);
+
+  const back = [...host.querySelectorAll('a')].find(
+    (link) => link.textContent === 'Back to Trips',
+  )!;
+  back.focus();
+  invalidate!();
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(host.ownerDocument.activeElement).toBe(back);
+});
