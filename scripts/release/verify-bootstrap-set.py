@@ -71,7 +71,7 @@ def valid_id(value):
     return type(value) is int and value > 0
 
 
-def checked_policy(path):
+def private_policy_bytes(path):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -79,7 +79,11 @@ def checked_policy(path):
                 and stat.S_IMODE(info.st_mode) == 0o600, "reviewed policy must be owner-only (0600)")
         raw = stream.read(ARCHIVE_LIMIT + 1)
     require(len(raw) <= ARCHIVE_LIMIT, "reviewed policy is oversized")
-    data = decode(raw)
+    return raw
+
+
+def checked_policy(path):
+    data = decode(private_policy_bytes(path))
     require(exact_keys(data, {"schema", "repository", "commit", "expires_at", "components"})
             and type(data["schema"]) is int and data["schema"] == 1 and data["repository"] == REPO
             and matches(SHA, data["commit"]), "invalid bootstrap policy")
@@ -94,6 +98,59 @@ def checked_policy(path):
     for field in ("run_id", "artifact_id"):
         require(len({unit[field] for unit in units.values()}) == len(ROLES), "duplicate component " + field)
     return data
+
+
+def first_sign_in_plan(path):
+    """Read-only intake of the exact ordinary first-sign-in scope; never an approval."""
+    raw = private_policy_bytes(path)
+    plan = decode(raw)
+    roles = {"backend-a": "identity-service", "backend-b": "identity-service",
+             "infra": "api-gateway", "web": "web"}
+    require(exact_keys(plan, {"schema", "repository", "baseline", "review", "expires_at",
+                              "releases", "prior"}) and type(plan["schema"]) is int
+            and plan["schema"] == 1 and plan["repository"] == REPO
+            and plan["baseline"] == "sign-in-route-absent", "invalid first-sign-in plan scope")
+    ensure_policy_unexpired(plan["expires_at"])
+    review = plan["review"]
+    actor = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+    review_ref = re.compile(r"https://github\.com/" + re.escape(REPO)
+                            + r"/(?:issues/207#issuecomment-[1-9][0-9]*|pull/[1-9][0-9]*#pullrequestreview-[1-9][0-9]*)")
+    require(exact_keys(review, {"owner", "reviewer", "reference"})
+            and matches(actor, review["owner"]) and matches(actor, review["reviewer"])
+            and review["owner"].casefold() != review["reviewer"].casefold()
+            and matches(review_ref, review["reference"]), "independent review reference required")
+    releases, prior = plan["releases"], plan["prior"]
+    require(exact_keys(releases, set(roles.values())) and exact_keys(prior, roles),
+            "first-sign-in plan must pin exactly the three releases and four guest roles")
+    for component, pin in releases.items():
+        require(exact_keys(pin, {"commit", "version", "digest", "run_id", "artifact_id"})
+                and matches(SHA, pin["commit"]) and matches(VERSION, pin["version"])
+                and len(pin["version"]) <= 40 and matches(DIGEST, pin["digest"])
+                and valid_id(pin["run_id"]) and valid_id(pin["artifact_id"]), "invalid release pin: " + component)
+    for key in ("run_id", "artifact_id"):
+        require(len({pin[key] for pin in releases.values()}) == len(releases), "duplicate release " + key)
+    for role, component in roles.items():
+        record, pin = prior[role], releases[component]
+        require(exact_keys(record, {"component", "version", "commit", "image", "digest"})
+                and record["component"] == component and record["image"] == f"ghcr.io/{REPO.lower()}-{component}"
+                and matches(VERSION, record["version"]) and len(record["version"]) <= 40
+                and matches(SHA, record["commit"]) and matches(DIGEST, record["digest"])
+                and tuple(map(int, record["version"][1:].split("."))) < tuple(map(int, pin["version"][1:].split(".")))
+                and record["digest"] != pin["digest"], "invalid prior release record: " + role)
+    require(prior["backend-a"] == prior["backend-b"], "reconcile mismatched prior Identity releases first")
+    # This is source and artifact evidence, not verification of the target's running baseline or the review reference.
+    for component, pin in releases.items():
+        verify_main(pin["commit"])
+        expected = next(prior[role] for role, name in roles.items() if name == component)
+        ancestry = api(f"compare/{expected['commit']}...{pin['commit']}?per_page=1", "prior-release ancestry check")
+        require(ancestry.get("status") in {"ahead", "identical"}
+                and (ancestry.get("merge_base_commit") or {}).get("sha") == expected["commit"],
+                "candidate does not descend from planned prior release: " + component)
+        verify_release(component, pin, pin["commit"])
+    ensure_policy_unexpired(plan["expires_at"])
+    return {"schema": 1, "kind": "first-sign-in-plan-source-evidence", "repository": REPO,
+            "plan_sha256": hashlib.sha256(raw).hexdigest(), "verified_releases": len(releases),
+            "approval_verified": False, "prior_state_verified": False, "apply_authorized": False}
 
 
 def ensure_policy_unexpired(expiry):
@@ -296,6 +353,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
     source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
+    source.add_argument("--first-sign-in-plan", type=Path, help="Check source evidence for a manual plan only")
     source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
     source.add_argument("--scheduled-runs", action="store_true", help="Select latest stable runs missing current evidence")
     source.add_argument("--candidate-artifact-name", type=int, help="Name evidence for this release attempt and verifier policy")
@@ -312,6 +370,9 @@ def main():
             require(name and run.get("id") == run_id and run.get("status") == "completed"
                     and run.get("conclusion") == "success", "release attempt is not successful")
             print(name)
+            return 0
+        if args.first_sign_in_plan is not None:
+            print(json.dumps(first_sign_in_plan(args.first_sign_in_plan), separators=(",", ":")))
             return 0
         if args.service_run is not None:
             record = service_candidate(args.service_run)

@@ -28,6 +28,35 @@ files. A matching name from another workflow does not qualify. A partial
 workflow failure may repeat otherwise successful jobs. Manual dispatch can
 always recheck; a cache hit is never deployment authorization.
 
+## First ordinary sign-in: source evidence only
+
+The [five-VM guide](../../infra/five-vm-layout.md#turn-on-sign-in) describes the
+separately authorized first supervised sign-in rollout. This mixed-version,
+coordinated rollout is not the cold nine-component bootstrap above or an
+ordinary rolling upgrade. On the trusted verifier, the existing selector can
+inspect its private plan with
+`python3 scripts/release/verify-bootstrap-set.py --first-sign-in-plan /private/reviewed.json`.
+This checks plan shape and exact published candidate source, release archive
+and OCI signature, not deployment eligibility.
+
+The owner-only plan contains schema `1`, repository, UTC `expires_at`, the
+baseline claim `"sign-in-route-absent"`, and a `review` object with `owner`,
+a different `reviewer`, and an exact GitHub review reference. The `releases`
+map pins precisely Identity, Gateway and Web (each entry's commit, stable
+version, digest, release run and artifact IDs). The `prior` map carries the
+existing canonical component/version/commit/image/digest record for each of
+backend A, backend B, Infra and Web. It refuses other target scopes, unsupported
+baseline claims, mismatched prior Identity records and non-descendant candidates.
+
+A review reference and a baseline claim are not authenticated by this selector.
+The non-authorizing source-evidence result always has `approval_verified`,
+`prior_state_verified` and `apply_authorized` set to false. The actual prior
+running images, configuration, backups/migrations, reviewed ordered
+manual execution and rollback, private transfer and sign-in acceptance remain
+separate. Do not use this result as an approval, a managed bootstrap baseline or
+a release request. The native deployer still refuses coordinated single-component
+apply; this check does not add an execution path or change automatic delivery.
+
 ## Boundary and procedure
 
 1. On the trusted egress-side verifier, use Python 3.10+ and a GitHub CLI that
