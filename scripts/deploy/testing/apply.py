@@ -85,6 +85,17 @@ def sha(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def path_present(path):
+    """Only a genuine absent entry is absent; unreadable protected state holds."""
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise RuntimeError("protected state entry cannot be inspected") from None
+
+
 def secure(path, owner):
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022,
@@ -461,8 +472,10 @@ class Stack:
         guard_ingress(config, self.directory)
         return config
 
-    def inspect(self, unit):
+    def inspect(self, unit, *, allow_absent=False):
         ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
+        if not ids and allow_absent:
+            return None
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
         data = json.loads(run(*DOCKER, "container", "inspect", ids[0]))[0]
@@ -599,12 +612,12 @@ class Stack:
                     raise
                 time.sleep(2)
 
-    def use_images(self, images, changed, provider=False):
+    def image_overlay(self, images, provider=False):
+        """The exact ordinary signed image/profile overlay, without side effects."""
         services = {}
         for unit, image in images.items():
             need(ID.fullmatch(image), "invalid persisted image id")
             tag = f"roomscanner/{unit}:testing-{image[7:]}"
-            run(*DOCKER, "image", "tag", image, tag)
             services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
         if provider:
             # Only the payout page needs a browser, so only its switch opens the ingress network.
@@ -648,9 +661,15 @@ class Stack:
                 "DISCOVERY_CATALOGUE_ENABLED": "true",
                 "ROOMSCANNER_TESTING_ROOMS": "true",
             }
-        elif self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
+        return {"services": services}
+
+    def use_images(self, images, changed, provider=False):
+        overlay = self.image_overlay(images, provider)
+        for unit, image in images.items():
+            run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
+        if not provider and self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
-        atomic_json(self.overlay, {"services": services})
+        atomic_json(self.overlay, overlay)
         if provider:
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          PROVIDER, overlay=True, timeout=90)
@@ -968,19 +987,20 @@ def main():
             print("Retention deferred: deployment busy")
             return
         marker = state_dir / "engagement-config.pending"
-        need(not marker.exists() or args.engagement_config in ("apply", "revert"),
+        need(not path_present(marker) or args.engagement_config in ("apply", "revert"),
              "engagement recovery is required")
-        if "rehearsal" in target or os.path.lexists(state_dir / "rehearsal.sqlite") or args.rehearsal:
+        if "rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal:
             # Keep the ordinary uncommissioned path unchanged. The three
             # root-controlled modules must be installed together before enrollment.
             from types import SimpleNamespace
             import rehearsal_guest
             api = SimpleNamespace(TARGET=TARGET, KEY=KEY, root_chain=root_chain, secure=secure,
+                                  path_present=path_present,
                                   COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
                                   ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
                                   INGRESS_CONFIG=INGRESS_CONFIG, trusted_mail_store=trusted_mail_store,
                                   sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
-                                  run=run, DISCOVERY=DISCOVERY, PROVIDER_LABEL=PROVIDER_LABEL,
+                                  run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
                                   REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
             enrollment = rehearsal_guest.Enrollment(target, state_dir, TARGET.parent, api)
             if not args.rehearsal:

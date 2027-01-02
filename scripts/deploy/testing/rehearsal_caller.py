@@ -164,6 +164,7 @@ def read_inherited_record(path):
         named = path.lstat()
         opened = os.fstat(3)
         _require_inherited_descriptor(named, opened, fcntl.fcntl(3, fcntl.F_GETFL))
+        os.set_inheritable(3, False)
         os.lseek(3, 0, os.SEEK_SET)
         with os.fdopen(os.dup(3), "rb") as stream:
             raw = stream.read(MAX_RECORD_BYTES + 1)

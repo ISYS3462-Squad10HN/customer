@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 
 import rehearsal_caller as caller
 import rehearsal_ledger as store
@@ -21,10 +22,11 @@ LEDGER_NAME = "rehearsal.sqlite"
 class Enrollment:
     def __init__(self, target, state_dir, config_root, api):
         self.ledger_path = state_dir / LEDGER_NAME
+        self.api = api
         self.settings = target.get("rehearsal")
         self.enabled = "rehearsal" in target
         if not self.enabled:
-            store.need(not os.path.lexists(self.ledger_path), "rehearsal enrollment missing; ledger retained")
+            store.need(not api.path_present(self.ledger_path), "rehearsal enrollment missing; ledger retained")
             return
         settings = self.settings
         store.need(isinstance(settings, dict) and set(settings) == {
@@ -41,14 +43,26 @@ class Enrollment:
             paths.append(path)
         self.request_path, self.disposition_path = paths
         store.need(self.request_path != self.disposition_path, "operator records must be distinct")
+        self._ledger_provenance()
         self.ledger = store.Ledger(self.ledger_path)  # Never commission here.
+
+    def _ledger_provenance(self):
+        try:
+            self.api.secure(self.ledger_path, os.geteuid())
+            info = self.ledger_path.lstat()
+            store.need(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and
+                       info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600,
+                       "invalid private rehearsal ledger provenance")
+        except OSError as error:
+            raise store.Held("rehearsal ledger unavailable after enrollment") from error
 
     def require_ordinary(self):
         if not self.enabled:
             return
         # Do not read either operator record. An armed or unreconciled
         # maintenance window blocks ordinary apply/current/retention/config.
-        store.need(not os.path.lexists(self.request_path) and not os.path.lexists(self.disposition_path),
+        self._ledger_provenance()
+        store.need(not self.api.path_present(self.request_path) and not self.api.path_present(self.disposition_path),
                    "operator rehearsal records present; ordinary operation held")
         self.ledger.require_settled()
 
@@ -75,6 +89,7 @@ class GuestRuntime:
         self._active_bytes = None
         self._baseline_bundle = None
         self._candidate_bundle = None
+        self._controlled_files = {}
 
     def _configuration(self):
         self.require_exclusive()
@@ -92,12 +107,15 @@ class GuestRuntime:
                 self.api.trusted_mail_store(path)
                 paths["identity-mail-truststore"] = path
         files = {}
+        controlled = {}
         for name, path in paths.items():
             self.api.root_chain(path.parent)
             self.api.secure(path, 0)
             files[name] = self.api.sha(path)
+            controlled[str(path)] = files[name]
         store.need(private_configuration_fingerprint(config, files) == self.enrollment.settings["configuration_sha256"],
                    "installed rehearsal configuration does not match protected revision")
+        self._controlled_files = controlled
         return config
 
     def _retained(self, revision):
@@ -123,8 +141,8 @@ class GuestRuntime:
 
     def active_checkpoint(self):
         self.require_exclusive()
-        store.need(not os.path.lexists(self.journal_file) and
-                   not os.path.lexists(self.state_file.parent / "engagement-config.pending"),
+        store.need(not self.api.path_present(self.journal_file) and
+                   not self.api.path_present(self.state_file.parent / "engagement-config.pending"),
                    "ordinary deployment/configuration recovery is pending")
         self._configuration()
         self.api.secure(self.state_file, os.geteuid())
@@ -185,6 +203,51 @@ class GuestRuntime:
         self._candidate_bundle = bundle
         return observed
 
+    def _verify_effective_configuration(self, checkpoint, config):
+        self.require_exclusive()
+        self.api.secure(self.stack.overlay, os.geteuid())
+        overlay = json.loads(self.stack.overlay.read_text(), object_pairs_hook=store.unique_fields)
+        expected_overlay = self.stack.image_overlay(checkpoint["images"], checkpoint["fixture"])
+        store.need(overlay == expected_overlay, "running rehearsal image/profile overlay is not the approved one")
+        expected_units = set(config["services"])
+        if checkpoint["fixture"]:
+            expected_units.add(self.api.PROVIDER)
+        # Compose's own service config hash binds the rendered effective model
+        # (including image refs, environment, command and mount definitions) to
+        # its current containers. Never assume healthy images alone establish it.
+        hashes = {}
+        for line in self.stack.compose("config", "--hash", "*", overlay=True).splitlines():
+            fields = line.split()
+            store.need(len(fields) == 2 and fields[0] not in hashes and
+                       store.valid_text(store.DIGEST, fields[1]), "invalid effective Compose service hash")
+            hashes[fields[0]] = fields[1]
+        store.need(set(hashes) == expected_units, "incomplete effective Compose service hashes")
+        for unit, expected in hashes.items():
+            data = self.stack.inspect(unit)
+            labels = data["Config"]["Labels"] or {}
+            store.need(labels.get("com.docker.compose.config-hash") == expected,
+                       "running service configuration differs from enrolled revision")
+            # A service config hash binds mount paths, not the bytes inside a
+            # bind-mounted file. Independently compare controlled direct file
+            # mounts on running services without exposing their contents.
+            if unit in ("kafka-tls", "kafka-init") and data["State"]["Status"] == "exited":
+                continue  # Existing verification checks completion; owner verifies data compatibility.
+            for volume in config["services"].get(unit, {}).get("volumes", []):
+                source, destination = volume.get("source"), volume.get("target")
+                if volume.get("type") != "bind" or source not in self._controlled_files:
+                    continue
+                matches = [row for row in data.get("Mounts", []) if row.get("Destination") == destination]
+                store.need(len(matches) == 1 and matches[0].get("Type") == "bind" and
+                           matches[0].get("Source") == source and matches[0].get("RW") is False and
+                           volume.get("read_only") is True and store.valid_text(store.DIGEST, data.get("Id")),
+                           "running controlled configuration mount differs")
+                result = self.api.run(*self.api.DOCKER, "exec", data["Id"], "sha256sum", destination).splitlines()
+                fields = result[0].split(maxsplit=1) if len(result) == 1 else []
+                store.need(len(fields) == 2 and fields[0] == self._controlled_files[source],
+                           "running controlled configuration content differs")
+        store.need(json.loads(self.stack.overlay.read_text(), object_pairs_hook=store.unique_fields) == expected_overlay,
+                   "running rehearsal image/profile overlay changed during verification")
+
     def healthy_runtime(self):
         self.require_exclusive()
         config = self._configuration()
@@ -202,14 +265,16 @@ class GuestRuntime:
         observed = matching[0]
         for unit, image in images.items():
             self._image(image, unit, observed)
+        self._verify_effective_configuration(observed, config)
         self.api.verify_recovery(self.stack, images, config, observed["fixture"])
-        self._configuration()
+        self._verify_effective_configuration(observed, self._configuration())
         return deepcopy(observed)
 
     def replace_candidate(self, pair, units):
         self.require_exclusive()
         store.need(pair == self.pair and set(units) == set(store.replacements(pair)) and
                    self._candidate_bundle is not None, "unverified candidate replacement")
+        store.need(self.healthy_runtime() == pair["baseline"], "baseline no longer matches before replacement")
         bundle = self._candidate_bundle
         self._unchanged_manifest(bundle)
         self._configuration()
@@ -230,10 +295,27 @@ class GuestRuntime:
         store.need(pair == self.pair and set(units) == set(store.replacements(pair)) and
                    self.active_checkpoint() == pair["baseline"], "unverified baseline restoration")
         baseline = pair["baseline"]
+        all_baseline = True
         for unit, image in baseline["images"].items():
             self._image(image, unit, baseline)
+            data = self.stack.inspect(unit, allow_absent=unit in units)
+            if data is None:
+                store.need(unit in units, "missing runtime outside rehearsal scope")
+                all_baseline = False
+                continue
+            actual = data["Image"]
             if unit not in units:
-                store.need(self.stack.inspect(unit)["Image"] == image, "runtime drift outside rehearsal scope")
+                store.need(actual == image, "runtime drift outside rehearsal scope")
+            else:
+                store.need(actual in (image, pair["candidate"]["images"][unit]),
+                           "runtime image outside approved rehearsal pair")
+            all_baseline &= actual == image
+        if all_baseline:
+            # A pre-replacement failure may discover stale effective config
+            # while every baseline image is still running. Do not recreate it
+            # under different settings just to make a successful observation.
+            store.need(self.healthy_runtime() == baseline, "unchanged baseline recovery is not verified")
+            return
         self._configuration()
         self.stack.use_images(baseline["images"], units, baseline["fixture"])
 

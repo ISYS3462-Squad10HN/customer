@@ -574,6 +574,7 @@ def approved(info):
 with patch.object(caller.os, 'fstat', side_effect=lambda fd: approved(real_fstat(fd))), \
      patch.object(Path, 'lstat', lambda path: approved(real_lstat(path))):
     assert caller.read_inherited_record(path) == {'key': 1}
+    assert not os.get_inheritable(3)
     try:
         caller.read_inherited_record(other)
     except store.Held:

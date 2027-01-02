@@ -58,6 +58,8 @@ class EntryTests(unittest.TestCase):
             value = real_lstat(path)
             if path in (self.state, self.inbox):
                 return SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o700)
+            if path == self.state / guest.LEDGER_NAME:
+                return SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o600, st_nlink=1)
             return value
 
         self.ctx.enter_context(patch.object(Path, "lstat", fixture_lstat))
@@ -111,6 +113,42 @@ class EntryTests(unittest.TestCase):
                 self.command(argv)
         self.assert_no_ordinary_mutation()
         self.read_record.assert_not_called()
+
+    def test_unreadable_record_or_ledger_is_not_an_absent_entry(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        original = Path.lstat
+        for target in (self.request, self.disposition, self.state / guest.LEDGER_NAME):
+            def denied(path):
+                if path == target:
+                    raise PermissionError("unreadable protected entry")
+                return original(path)
+            with patch.object(Path, "lstat", denied):
+                for argv in self.ordinary_modes():
+                    with self.assertRaises(RuntimeError):
+                        self.command(argv)
+        del self.target["rehearsal"]
+        def unreadable_marker(path):
+            if path == self.state / guest.LEDGER_NAME:
+                raise PermissionError("unreadable enrollment marker")
+            return original(path)
+        with patch.object(Path, "lstat", unreadable_marker):
+            with self.assertRaises(RuntimeError):
+                self.command(["--current"])
+        self.assert_no_ordinary_mutation()
+        self.read_record.assert_not_called()
+
+    def test_enrolled_ledger_wrong_mode_or_hardlink_refuses_ordinary(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        original = Path.lstat
+        for mode, links, uid in ((0o640, 1, 0), (0o600, 2, 0), (0o600, 1, 123)):
+            def invalid(path):
+                if path == self.state / guest.LEDGER_NAME:
+                    return SimpleNamespace(st_uid=uid, st_mode=stat.S_IFREG | mode, st_nlink=links)
+                return original(path)
+            with patch.object(Path, "lstat", invalid):
+                with self.assertRaises(RuntimeError):
+                    self.command(["--current"])
+        self.assert_no_ordinary_mutation()
 
     def test_ledger_missing_or_unreconciled_blocks_all_ordinary_modes(self):
         for argv in self.ordinary_modes():
@@ -183,7 +221,8 @@ class RuntimeTests(unittest.TestCase):
         self.state.write_text(json.dumps(state), encoding="utf-8")
         self.original = self.state.read_bytes()
         self.api = SimpleNamespace(secure=Mock(), accepted_image=deploy.accepted_image, PORTS=deploy.PORTS,
-                                   DOCKER=deploy.DOCKER, run=Mock(), DISCOVERY=deploy.DISCOVERY,
+                                   path_present=deploy.path_present, DOCKER=deploy.DOCKER, run=Mock(),
+                                   DISCOVERY=deploy.DISCOVERY, PROVIDER=deploy.PROVIDER,
                                    PROVIDER_LABEL=deploy.PROVIDER_LABEL, REPOSITORY=deploy.REPOSITORY,
                                    verify_recovery=Mock(), sha=Mock(return_value="d" * 64))
         self.stack = Mock()
@@ -194,6 +233,7 @@ class RuntimeTests(unittest.TestCase):
         self.runtime._configuration = Mock(return_value={})
         self.runtime._unchanged_manifest = Mock()
         self.runtime._image = Mock()
+        self.runtime._verify_effective_configuration = Mock()
         self.uid = patch.object(guest.os, "geteuid", return_value=0, create=True)
         self.uid.start()
         self.addCleanup(self.uid.stop)
@@ -210,6 +250,7 @@ class RuntimeTests(unittest.TestCase):
         self.api.run.assert_not_called()
         self.stack.use_images.assert_not_called()
         self.assertEqual(self.state.read_bytes(), self.original)
+        self.runtime.healthy_runtime = Mock(return_value=PAIR["baseline"])
         self.runtime.replace_candidate(PAIR, SCOPE)
         self.assertEqual(self.api.run.call_count, 7)
         for call, unit in zip(self.api.run.call_args_list, SCOPE):
@@ -249,6 +290,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_candidate_actual_image_provenance_mismatch_refuses_before_replacement(self):
         self.runtime.verified_pair()
+        self.runtime.healthy_runtime = Mock(return_value=PAIR["baseline"])
         self.runtime._image.side_effect = store.Held("different actual local ID")
         with self.assertRaises(store.Held):
             self.runtime.replace_candidate(PAIR, SCOPE)
@@ -270,14 +312,92 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.api.verify_recovery.call_count, 1)
 
     def test_baseline_restore_does_not_touch_unrelated_units_or_active_checkpoint(self):
-        self.stack.inspect.side_effect = lambda unit: {"Image": PAIR["baseline"]["images"][unit]}
+        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": PAIR["candidate"]["images"][unit]}
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
         self.assertEqual(self.state.read_bytes(), self.original)
         self.stack.use_images.reset_mock()
-        self.stack.inspect.side_effect = lambda unit: {"Image": "sha256:" + "e" * 64}
+        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": "sha256:" + "e" * 64}
         with self.assertRaises(store.Held):
             self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+
+    def test_pre_replacement_failure_with_all_baseline_images_must_not_recreate_stale_config(self):
+        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": PAIR["baseline"]["images"][unit]}
+        self.runtime.healthy_runtime = Mock(side_effect=store.Held("stale effective configuration"))
+        with self.assertRaises(store.Held):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        self.runtime.healthy_runtime.return_value = PAIR["baseline"]
+        self.runtime.healthy_runtime.side_effect = None
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+
+    def test_only_demonstrably_missing_authorized_unit_can_be_restored(self):
+        def absent(unit, *, allow_absent):
+            if unit == "discovery-service":
+                self.assertTrue(allow_absent)
+                return None
+            return {"Image": PAIR["baseline"]["images"][unit]}
+        self.stack.inspect.side_effect = absent
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
+        self.stack.use_images.reset_mock()
+        real_stack = deploy.Stack(self.root, self.root, engagement=False)
+        real_stack.compose = Mock(return_value="")
+        self.assertIsNone(real_stack.inspect("discovery-service", allow_absent=True))
+        with self.assertRaises(RuntimeError):
+            real_stack.inspect("discovery-service")
+        real_stack.compose.return_value = "a" * 64 + "\n" + "b" * 64
+        with self.assertRaises(RuntimeError):
+            real_stack.inspect("discovery-service", allow_absent=True)
+
+    def test_stale_effective_overlay_or_running_configuration_rejected_even_if_images_healthy(self):
+        # Actual adapter's configuration comparison, with no Compose/Docker calls.
+        self.runtime._verify_effective_configuration = guest.GuestRuntime._verify_effective_configuration.__get__(self.runtime)
+        self.stack.overlay = self.root / "images.json"
+        overlay_builder = deploy.Stack(self.root, self.root, engagement=False)
+        self.stack.image_overlay.side_effect = overlay_builder.image_overlay
+        expected = overlay_builder.image_overlay(PAIR["baseline"]["images"], True)
+        self.stack.overlay.write_text(json.dumps(expected), encoding="utf-8")
+        source = str(self.root / "nginx.conf")
+        self.runtime._controlled_files = {source: "f" * 64}
+        config = {"services": {unit: {} for unit in deploy.PORTS}}
+        config["services"]["nginx"] = {"volumes": [{"type": "bind", "source": source,
+                                                    "target": "/etc/nginx/conf.d/default.conf", "read_only": True}]}
+        units = set(config["services"]) | {deploy.PROVIDER}
+        self.stack.compose.return_value = "\n".join(f"{unit} {'a' * 64}" for unit in sorted(units))
+        containers = {unit: {"Id": "b" * 64, "Config": {"Labels": {"com.docker.compose.config-hash": "a" * 64}},
+                             "State": {"Status": "running"}, "Mounts": []} for unit in units}
+        containers["nginx"]["Mounts"] = [{"Type": "bind", "Source": source,
+                                           "Destination": "/etc/nginx/conf.d/default.conf", "RW": False}]
+        self.stack.inspect.side_effect = containers.__getitem__
+        self.api.run.return_value = "f" * 64 + "  /etc/nginx/conf.d/default.conf"
+        verify = lambda: self.runtime._verify_effective_configuration(PAIR["baseline"], config)
+        verify()
+        self.stack.compose.assert_called_with("config", "--hash", "*", overlay=True)
+        self.api.run.assert_called_with(*deploy.DOCKER, "exec", "b" * 64, "sha256sum", "/etc/nginx/conf.d/default.conf")
+        stale = deepcopy(expected)
+        stale["services"]["identity-service"]["environment"] = {"SYNTHETIC": "stale"}
+        self.stack.overlay.write_text(json.dumps(stale), encoding="utf-8")
+        with self.assertRaisesRegex(store.Held, "overlay"):
+            verify()
+        self.stack.overlay.write_text(json.dumps(expected), encoding="utf-8")
+        containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "c" * 64
+        with self.assertRaisesRegex(store.Held, "running service configuration"):
+            verify()
+        containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "a" * 64
+        self.api.run.return_value = "e" * 64 + "  /etc/nginx/conf.d/default.conf"
+        with self.assertRaisesRegex(store.Held, "configuration content"):
+            verify()
+        self.stack.use_images.assert_not_called()
+
+    def test_stale_baseline_at_replacement_prevents_any_candidate_import(self):
+        self.runtime.verified_pair()
+        self.runtime.healthy_runtime = Mock(side_effect=store.Held("running configuration differs"))
+        with self.assertRaises(store.Held):
+            self.runtime.replace_candidate(PAIR, SCOPE)
+        self.api.run.assert_not_called()
         self.stack.use_images.assert_not_called()
 
     def test_private_fingerprint_changes_with_effective_settings_and_file_bytes(self):
