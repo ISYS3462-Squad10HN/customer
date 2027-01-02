@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Offline fixtures only: no listener, DNS, TLS or upstream connection is opened."""
+import asyncio
+import importlib.util
+import os
+from pathlib import Path
+import socket
+import sys
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+spec = importlib.util.spec_from_file_location("google_relay", Path(__file__).with_name("google-oauth-relay.py"))
+relay = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = relay
+spec.loader.exec_module(relay)
+
+BIND = "10.42.0.1"
+PEER = "10.42.0.2"
+
+
+class BindingTest(unittest.TestCase):
+    def setUp(self):
+        for target, value in (("interface_index", 7), ("require_device", None)):
+            fixture = patch.object(relay, target, return_value=value)
+            fixture.start()
+            self.addCleanup(fixture.stop)
+
+    def test_private_literal_binding_is_exact_and_distinct(self):
+        binding = relay.Binding.approved(BIND, PEER, "fixture-bridge")
+        self.assertEqual(binding.family, socket.AF_INET)
+        self.assertTrue(binding.accepts((PEER, 12345)))
+        self.assertFalse(binding.accepts((BIND, 12345)))
+        binding6 = relay.Binding.approved("fd00::1", "fd00::2", "fixture-bridge")
+        self.assertEqual(binding6.family, socket.AF_INET6)
+        self.assertTrue(binding6.accepts(("fd00::2", 12345, 0, 0)))
+        for local, peer in ((BIND, BIND), (BIND, "fd00::2"), ("0.0.0.0", PEER),
+                            ("127.0.0.1", PEER), ("169.254.1.1", PEER), ("192.0.2.1", PEER),
+                            (BIND, "8.8.8.8"), (BIND, "10.42.0.0/24"), ("::", "fd00::2"),
+                            ("fe80::1", "fe80::2"), ("fd00::1%eth0", "fd00::2"),
+                            ("FD00::1", "fd00::2"), (BIND, "example.invalid")):
+            with self.subTest(local=local, peer=peer), self.assertRaises(ValueError):
+                relay.Binding.approved(local, peer, "fixture-bridge")
+
+    def test_listener_must_be_the_exact_managed_socket(self):
+        binding = relay.Binding.approved(BIND, PEER, "fixture-bridge")
+        listener = Mock(family=socket.AF_INET, type=socket.SOCK_STREAM)
+        listener.getsockopt.return_value = 1
+        listener.getsockname.return_value = (BIND, 443)
+        binding.validate_listener(listener)
+        for address, port in (("0.0.0.0", 443), (PEER, 443), (BIND, 8443)):
+            with self.subTest(address=address, port=port), self.assertRaises(ValueError):
+                listener.getsockname.return_value = (address, port)
+                binding.validate_listener(listener)
+        listener.getsockname.return_value = (BIND, 443)
+        listener.getsockopt.return_value = 0
+        with self.assertRaises(ValueError):
+            binding.validate_listener(listener)
+        listener.getsockopt.return_value = 1
+        listener.type = socket.SOCK_DGRAM
+        with self.assertRaises(ValueError):
+            binding.validate_listener(listener)
+
+    def test_no_listener_is_opened_without_explicit_socket_activation(self):
+        binding = relay.Binding.approved(BIND, PEER, "fixture-bridge")
+        with patch.dict(os.environ, {}, clear=True), patch.object(relay.socket, "socket") as create:
+            with self.assertRaisesRegex(RuntimeError, "approved managed listener"):
+                relay.inherited_listener(binding)
+            create.assert_not_called()
+
+    def test_mismatched_managed_socket_is_closed_not_served(self):
+        binding = relay.Binding.approved(BIND, PEER, "fixture-bridge")
+        listener = Mock(family=socket.AF_INET, type=socket.SOCK_STREAM)
+        listener.getsockopt.return_value = 1
+        listener.getsockname.return_value = (PEER, 443)
+        env = {"LISTEN_PID": str(os.getpid()), "LISTEN_FDS": "1"}
+        with patch.dict(os.environ, env, clear=True), patch.object(relay.socket, "socket", return_value=listener):
+            with self.assertRaisesRegex(ValueError, "managed listener"):
+                relay.inherited_listener(binding)
+        listener.close.assert_called_once_with()
+        listener.setblocking.assert_not_called()
+
+
+class DeviceTest(unittest.TestCase):
+    def test_device_must_be_the_exact_managed_interface(self):
+        listener = Mock()
+        with patch.object(relay.socket, "SO_BINDTODEVICE", 25, create=True):
+            listener.getsockopt.return_value = b"fixture-link\0"
+            relay.require_device(listener, "fixture-link")
+            for actual in (b"", b"other-link\0"):
+                with self.subTest(actual=actual), self.assertRaisesRegex(ValueError, "approved device"):
+                    listener.getsockopt.return_value = actual
+                    relay.require_device(listener, "fixture-link")
+
+
+class ScopedLinkTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        fixture = patch.object(relay, "interface_index", return_value=7)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+        self.link = relay.ScopedLink.approved("fe80::1", "fe80::2", "fixture-link", 9443)
+
+    def test_only_exact_link_local_peer_and_scope(self):
+        self.assertTrue(self.link.accepts(("fe80::2", 12345, 0, 7)))
+        for peer in (None, ("fe80::2", 12345), ("fe80::2", 12345, 0, 0),
+                     ("fe80::2", 12345, 0, 6), ("fe80::1", 12345, 0, 7),
+                     ("fd00::2", 12345, 0, 7), ("fe80::2", 12345, 1, 7)):
+            with self.subTest(peer=peer):
+                self.assertFalse(self.link.accepts(peer))
+        for local, peer, port in (("::", "fe80::2", 9443), ("fd00::1", "fe80::2", 9443),
+                                  ("fe80::1%fixture", "fe80::2", 9443),
+                                  ("fe80::1", "fe80::1", 9443), ("fe80::1", "fe80::2", 8443),
+                                  ("fe80::1", "fe80::2", 443)):
+            with self.subTest(local=local, peer=peer, port=port), self.assertRaises(ValueError):
+                relay.ScopedLink.approved(local, peer, "fixture-link", port)
+
+    def test_nas_listener_must_match_link_scope(self):
+        listener = Mock(family=socket.AF_INET6, type=socket.SOCK_STREAM)
+        listener.getsockopt.return_value = 1
+        with patch.object(relay, "require_device") as device:
+            listener.getsockname.return_value = ("fe80::1", 9443, 0, 7)
+            self.link.validate_listener(listener)
+            device.assert_called_once_with(listener, "fixture-link")
+            for address in (("fe80::1", 9443, 0, 0), ("fe80::1", 9443, 0, 6),
+                            ("fe80::1", 8443, 0, 7), ("::", 9443, 0, 7)):
+                with self.subTest(address=address), self.assertRaisesRegex(ValueError, "approved binding"):
+                    listener.getsockname.return_value = address
+                    self.link.validate_listener(listener)
+
+    async def test_vm_connector_uses_only_pinned_scoped_peer(self):
+        sock = Mock()
+        loop = asyncio.get_running_loop()
+        with patch.object(relay.socket, "socket", return_value=sock) as create, \
+                patch.object(loop, "sock_connect", new_callable=AsyncMock) as connect, \
+                patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock,
+                             return_value=(object(), object())) as opened:
+            await self.link.connect()
+            create.assert_called_once_with(socket.AF_INET6, socket.SOCK_STREAM)
+            sock.bind.assert_called_once_with(("fe80::1", 0, 0, 7))
+            connect.assert_awaited_once_with(sock, ("fe80::2", 9443, 0, 7))
+            opened.assert_awaited_once_with(sock=sock)
+            sock.close.assert_not_called()
+
+    async def test_vm_connector_failure_closes_without_fallback(self):
+        sock = Mock()
+        loop = asyncio.get_running_loop()
+        with patch.object(relay.socket, "socket", return_value=sock), \
+                patch.object(loop, "sock_connect", new_callable=AsyncMock, side_effect=OSError), \
+                patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock) as opened:
+            with self.assertRaises(OSError):
+                await self.link.connect()
+            sock.close.assert_called_once_with()
+            opened.assert_not_awaited()
+
+    async def test_changed_managed_scope_refuses_before_connecting(self):
+        with patch.object(relay, "interface_index", return_value=8), \
+                patch.object(relay.socket, "socket") as create:
+            self.assertFalse(self.link.accepts(("fe80::2", 12345, 0, 7)))
+            with self.assertRaisesRegex(OSError, "scope changed"):
+                await self.link.connect()
+            create.assert_not_called()
+
+    async def test_wrong_nas_scope_never_connects_to_provider(self):
+        service = relay.GoogleRelay(self.link, lambda: relay.connect_google())
+        with patch.object(relay, "connect_google", new_callable=AsyncMock) as connect:
+            writer = Writer(("fe80::2", 12345, 0, 6))
+            await service.handle(reader(), writer)
+            self.assertTrue(writer.closed)
+            connect.assert_not_awaited()
+
+
+class Writer:
+    def __init__(self, peer=None):
+        self.peer = peer
+        self.data = bytearray()
+        self.eof = self.closed = False
+
+    def get_extra_info(self, key):
+        return self.peer if key == "peername" else None
+
+    def write(self, data):
+        self.data.extend(data)
+
+    async def drain(self):
+        pass
+
+    def can_write_eof(self):
+        return True
+
+    def write_eof(self):
+        self.eof = True
+
+    def close(self):
+        self.closed = True
+
+
+def reader(data=b""):
+    result = asyncio.StreamReader()
+    result.feed_data(data)
+    result.feed_eof()
+    return result
+
+
+class RelayTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        with patch.object(relay, "interface_index", return_value=7):
+            self.service = relay.GoogleRelay(relay.Binding.approved(BIND, PEER, "fixture-bridge"),
+                                             lambda: relay.connect_google())
+
+    async def test_wrong_source_or_capacity_does_not_open_upstream(self):
+        with patch.object(relay, "connect_google", new_callable=AsyncMock) as connect:
+            for peer in (None, (BIND, 12345), ("10.42.0.3", 12345)):
+                with self.subTest(peer=peer):
+                    writer = Writer(peer)
+                    await self.service.handle(reader(), writer)
+                    self.assertTrue(writer.closed)
+            self.service.active = relay.MAX_CONNECTIONS
+            writer = Writer((PEER, 12345))
+            await self.service.handle(reader(), writer)
+            self.assertTrue(writer.closed)
+            self.assertEqual(self.service.active, relay.MAX_CONNECTIONS)
+            connect.assert_not_awaited()
+
+    async def test_admitted_transport_copies_bytes_without_interpreting_them(self):
+        client_payload = b"\x16\x03\x03synthetic encrypted bytes"
+        provider_payload = b"\x17\x03\x03synthetic response bytes"
+        downstream, upstream = Writer((PEER, 12345)), Writer()
+        with patch.object(relay, "connect_google", new_callable=AsyncMock,
+                          return_value=(reader(provider_payload), upstream)) as connect:
+            await self.service.handle(reader(client_payload), downstream)
+            connect.assert_awaited_once_with()
+        self.assertEqual(upstream.data, client_payload)
+        self.assertEqual(downstream.data, provider_payload)
+        self.assertTrue(upstream.eof and downstream.eof and upstream.closed and downstream.closed)
+        self.assertEqual(self.service.active, 0)
+
+    async def test_unavailable_provider_closes_and_releases_the_slot(self):
+        downstream = Writer((PEER, 12345))
+        with patch.object(relay, "connect_google", new_callable=AsyncMock,
+                          side_effect=OSError("synthetic unavailable provider")):
+            await self.service.handle(reader(), downstream)
+        self.assertTrue(downstream.closed)
+        self.assertEqual(downstream.data, b"")
+        self.assertEqual(self.service.active, 0)
+
+    async def test_only_fixed_google_destination_and_validated_numeric_result_are_used(self):
+        # Synthetic resolver results; the connector is mocked and cannot open a network socket.
+        answers = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))]
+        loop = asyncio.get_running_loop()
+        with patch.object(loop, "getaddrinfo", new_callable=AsyncMock, return_value=answers) as resolve, \
+                patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock,
+                             return_value=(object(), object())) as connect:
+            await relay.connect_google()
+            resolve.assert_awaited_once_with(relay.GOOGLE_HOST, 443, type=socket.SOCK_STREAM,
+                                             proto=socket.IPPROTO_TCP)
+            connect.assert_awaited_once_with("8.8.8.8", 443, family=socket.AF_INET,
+                                             flags=socket.AI_NUMERICHOST)
+
+    async def test_unusable_provider_resolution_never_connects(self):
+        loop = asyncio.get_running_loop()
+        good = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))
+        for address in ("127.0.0.1", "10.42.0.1", "169.254.1.1", "224.0.0.1", "192.0.2.1"):
+            bad = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, 443))
+            with self.subTest(address=address), \
+                    patch.object(loop, "getaddrinfo", new_callable=AsyncMock, return_value=[good, bad]), \
+                    patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock) as connect:
+                with self.assertRaisesRegex(OSError, "usable public address"):
+                    await relay.connect_google()
+                connect.assert_not_awaited()
+        with patch.object(loop, "getaddrinfo", new_callable=AsyncMock, side_effect=OSError("synthetic DNS failure")), \
+                patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock) as connect:
+            with self.assertRaises(OSError):
+                await relay.connect_google()
+            connect.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()
