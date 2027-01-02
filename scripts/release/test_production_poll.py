@@ -15,7 +15,7 @@ from urllib.error import URLError
 from zipfile import ZipFile
 
 import production_poll
-from production_poll import HOSTS, ApplyFailed, Refused, SshServers, alert, poll, published_releases
+from production_poll import HOSTS, ApplyFailed, PrivateCandidate, Refused, SshServers, alert, poll, published_releases
 from testing_poll import REPO_ID, REPOSITORY
 
 COMMIT, MAIN, DEPLOYED = "a" * 40, "b" * 40, "0" * 40
@@ -32,7 +32,7 @@ def release(tag, **changes):
 
 
 class API:
-    """GitHub as the controller sees it: releases, their build runs, and the verified candidates."""
+    """GitHub metadata plus fixtures for a separately supplied private source."""
 
     def __init__(self, *tags):
         self.releases = [release(tag) for tag in tags]
@@ -42,6 +42,7 @@ class API:
         self.files = {}
         self.reruns = 0
         self.downloads = []
+        self.archive_bytes = {}
 
     def data(self, endpoint):
         if endpoint.startswith("/releases?"):
@@ -49,7 +50,8 @@ class API:
         if endpoint.startswith("/actions/runs/90"):
             return {"id": int(endpoint.rpartition("/")[2]), "path": ".github/workflows/production-approval.yml",
                     "event": "workflow_run", "head_branch": "main", "head_sha": MAIN, "status": "completed",
-                    "conclusion": "success", "repository": REPO, "head_repository": REPO} | self.producer_changes
+                    "conclusion": "success", "repository": REPO, "head_repository": REPO,
+                    "run_attempt": 1} | self.producer_changes
         raise AssertionError(endpoint)
 
     def release_runs(self, tag):
@@ -67,14 +69,17 @@ class API:
     def ancestor(self, base, head):
         return (base, head) in self.descends
 
-    def candidates(self, name):
-        assert name == "production-image-7-1", name
-        return [{"id": number, "name": name, "expired": False, "digest": DIGEST,
-                 "workflow_run": {"id": 900 + number}} | self.artifact_changes
-                for number in range(self.reruns + 1)] if self.verified else []
+    def private_receipts(self, run_id, attempt):
+        assert (run_id, attempt) == (7, 1), (run_id, attempt)
+        if not self.verified or self.artifact_changes.get("expired"):
+            return []
+        archive = self.archive()
+        digest = "sha256:" + hashlib.sha256(archive).hexdigest()
+        self.archive_bytes[digest] = archive
+        return [PrivateCandidate(run_id, attempt, 900 + number, DIGEST, digest, len(archive))._replace(
+            **self.artifact_changes) for number in range(self.reruns + 1)]
 
-    def download(self, artifact, dest):
-        self.downloads.append((self.tag, artifact["id"]))
+    def archive(self):
         component, _, version = self.tag.partition("/")
         record = {"component": component, "version": version, "commit": COMMIT, "digest": DIGEST,
                   "image": f"ghcr.io/isys3462-squad10hn/customer-{component}", "tag": self.tag}
@@ -83,10 +88,35 @@ class API:
                  f"evidence/{name}.manifest": MANIFEST, f"evidence/{name}.jsonl": b"attestation",
                  f"evidence/{name}.approval.json": b"approval",
                  **{f"image/{digest[7:]}": data for digest, data in BLOBS.items()}, **self.files}
-        with ZipFile(dest, "x") as out:
+        output = io.BytesIO()
+        with ZipFile(output, "w") as out:
             for path, data in files.items():
                 if data is not None:
                     out.writestr(path, data)
+        return output.getvalue()
+
+    def stage_candidate(self, receipt, dest):
+        self.downloads.append((self.tag, receipt.approval_run - 900))
+        dest.write_bytes(self.archive_bytes[receipt.archive_digest])
+        dest.chmod(0o600)
+
+    def download(self, *_):
+        raise AssertionError("public download must not be used")
+
+    def candidates(self, *_):
+        raise AssertionError("public candidate discovery must not be used")
+
+
+class PrivateSource:
+    """Local source test double, intentionally separate from GitHub."""
+    def __init__(self, fixtures):
+        self.fixtures = fixtures
+
+    def candidates(self, run, attempt):
+        return self.fixtures.private_receipts(run, attempt)
+
+    def stage(self, receipt, destination):
+        return self.fixtures.stage_candidate(receipt, destination)
 
 
 class Servers:
@@ -141,7 +171,8 @@ class ProductionPoll(unittest.TestCase):
     def tick(self, api, servers, **options):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
-        result = poll(api, servers, self.state, Path("key"), sign, options.pop("public_check", lambda: None), **options)
+        result = poll(api, servers, self.state, Path("key"), sign, options.pop("public_check", lambda: None),
+                      private_source=PrivateSource(api), **options)
         self.assertEqual([], list(self.state.glob("release-*")), "downloads must be cleaned up")
         return result
 
@@ -160,7 +191,7 @@ class ProductionPoll(unittest.TestCase):
         for _ in range(5):
             messages, healthy = self.tick(api, servers, public_check=fail)
             self.assertFalse(healthy)
-            self.assertIn("before deployment candidate download", " ".join(messages))
+            self.assertIn("before deployment candidate staging", " ".join(messages))
             self.assertNotIn("private password", str(messages))
         self.assertEqual([], api.downloads)
         self.assertEqual([], servers.applied)
@@ -389,7 +420,7 @@ class ProductionPoll(unittest.TestCase):
                 raise OSError("private signer error")
             signature.write_bytes(b"signed")
 
-        messages, healthy = poll(api, servers, self.state, Path("key"), sign, lambda: None)
+        messages, healthy = poll(api, servers, self.state, Path("key"), sign, lambda: None, private_source=PrivateSource(api))
         self.assertFalse(healthy)
         self.assertNotIn("private signer error", str(messages))
         self.assertEqual([("backend-a", "identity-service", "v0.0.3")], servers.applied)
@@ -445,9 +476,9 @@ class ProductionPoll(unittest.TestCase):
         self.assertEqual([], self.tick(API("web/v0.0.3"), servers)[0])
         self.assertEqual([("web", "web", "v0.0.4")], servers.applied)
 
-    def test_github_failure_while_downloading_changes_nothing(self):
+    def test_private_staging_failure_changes_nothing(self):
         api, servers = API("web/v0.0.3"), Servers()
-        api.download = lambda *_: (_ for _ in ()).throw(URLError("https://storage.example/?sig=secret"))
+        api.stage_candidate = lambda *_: (_ for _ in ()).throw(URLError("https://storage.example/?sig=secret"))
         messages, healthy = self.tick(api, servers)
         self.assertFalse(healthy)
         self.assertNotIn("secret", messages[0])
@@ -499,7 +530,7 @@ class ProductionPoll(unittest.TestCase):
         api.verified = False
         messages, healthy = self.tick(api, servers)
         self.assertTrue(healthy)
-        self.assertIn("approved", messages[0])
+        self.assertIn("authorized private candidate", messages[0])
         self.assertEqual([], servers.applied)
 
     def test_approval_that_a_person_asked_for_again_counts(self):
@@ -516,7 +547,8 @@ class ProductionPoll(unittest.TestCase):
 
     def test_candidate_from_another_workflow_is_refused(self):
         for change in ({"path": ".github/workflows/ci.yml"}, {"path": ".github/workflows/production-candidate.yml"},
-                       {"event": "pull_request"}, {"event": "push"}, {"head_branch": "feature"},
+                       {"event": "pull_request"}, {"event": "push"}, {"head_branch": "feature"}, {"run_attempt": 2},
+                       {"status": "in_progress"}, {"id": 901},
                        {"conclusion": "failure"}, {"head_sha": "d" * 40},
                        {"head_repository": {"id": 1, "full_name": "x/y"}}):
             with self.subTest(change):
@@ -530,6 +562,128 @@ class ProductionPoll(unittest.TestCase):
         api.artifact_changes = {"expired": True}
         self.assertTrue(self.tick(api, servers)[1])
         self.assertEqual([], servers.applied)
+
+    def test_receipt_must_bind_exact_release_attempt_and_image_digest(self):
+        for change in ({"release_run": 8}, {"release_attempt": 2}, {"image_digest": "sha256:" + "1" * 64},
+                       {"archive_size": 1}, {"archive_digest": "sha256:" + "2" * 64}):
+            with self.subTest(change=change):
+                api, servers = API("web/v0.0.3"), Servers()
+                api.artifact_changes = change
+                self.tick(api, servers)
+                self.assertEqual([], servers.applied)
+
+    def test_modified_bytes_or_unprotected_file_never_reach_a_guest(self):
+        for change in ("checksum", "mode", "symlink", "hardlink"):
+            with self.subTest(change=change):
+                api, servers = API("web/v0.0.3"), Servers()
+                stage = api.stage_candidate
+                def damage(receipt, dest):
+                    stage(receipt, dest)
+                    if change == "checksum":
+                        content = dest.read_bytes()
+                        dest.write_bytes(bytes([content[0] ^ 1]) + content[1:])
+                    elif change == "mode":
+                        dest.chmod(0o644)
+                    else:
+                        alias = dest.with_name("alias")
+                        dest.rename(alias)
+                        if change == "symlink":
+                            dest.symlink_to(alias)
+                        else:
+                            os.link(alias, dest)
+                api.stage_candidate = damage
+                messages, healthy = self.tick(api, servers)
+                self.assertFalse(healthy)
+                self.assertEqual([], servers.applied)
+
+    def test_snapshot_is_not_changed_by_a_retained_same_inode_writer(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        stage = api.stage_candidate
+        writers = []
+        observed = []
+
+        def stage_with_open_writer(receipt, dest):
+            stage(receipt, dest)
+            writer = dest.open("r+b")
+            self.addCleanup(writer.close)
+            writers.append(writer)
+
+        def mutate_source_then_parse(snapshot):
+            writer = writers[0]
+            source_info = os.fstat(writer.fileno())
+            snapshot_info = os.fstat(snapshot.fileno())
+            self.assertNotEqual((source_info.st_dev, source_info.st_ino),
+                                (snapshot_info.st_dev, snapshot_info.st_ino))
+            self.assertEqual(0, snapshot_info.st_nlink)
+            writer.seek(0)
+            writer.write(b"overwritten after verification")
+            writer.flush()
+            writer.seek(0)
+            observed.append(writer.read(30))
+            return ZipFile(snapshot)
+
+        api.stage_candidate = stage_with_open_writer
+        with patch.object(production_poll, "ZipFile", side_effect=mutate_source_then_parse):
+            self.assertTrue(self.tick(api, servers)[1])
+        self.assertEqual([b"overwritten after verification"], observed)
+        self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
+
+    def test_partial_source_during_snapshot_copy_is_refused(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        original_stat = os.fstat
+        writers = []
+        stage = api.stage_candidate
+
+        def stage_with_open_writer(receipt, dest):
+            stage(receipt, dest)
+            writer = dest.open("r+b")
+            self.addCleanup(writer.close)
+            writers.append(writer)
+
+        def truncate_after_initial_stat(fd):
+            info = original_stat(fd)
+            if writers and not writers[0].closed:
+                writer = writers[0]
+                source_info = original_stat(writer.fileno())
+                if (source_info.st_dev, source_info.st_ino) == (info.st_dev, info.st_ino):
+                    writer.truncate(info.st_size // 2)
+                    writer.close()
+            return info
+
+        api.stage_candidate = stage_with_open_writer
+        with patch.object(production_poll.os, "fstat", side_effect=truncate_after_initial_stat):
+            messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("private candidate archive checksum mismatch", " ".join(messages))
+        self.assertEqual([], servers.applied)
+
+    def test_production_cannot_use_the_inherited_public_download(self):
+        with patch.object(production_poll.Github, "download") as inherited:
+            with self.assertRaisesRegex(Refused, "public deployment archive download is forbidden"):
+                production_poll.ReleaseGithub("not-a-real-token").download({}, Path("unused"))
+        inherited.assert_not_called()
+
+    def test_conflicting_receipts_with_same_approval_run_are_refused(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        def duplicates(run, attempt):
+            receipt = original(run, attempt)[0]
+            return [receipt, receipt._replace(image_digest="sha256:" + "1" * 64)]
+        original = api.private_receipts
+        api.private_receipts = duplicates
+        messages, healthy = self.tick(api, servers)
+        self.assertFalse(healthy)
+        self.assertIn("conflicting private receipts", " ".join(messages))
+        self.assertEqual(([], []), (servers.applied, api.downloads))
+
+    def test_no_receipt_means_no_public_fallback(self):
+        api, servers = API("web/v0.0.3"), Servers()
+        api.private_receipts = Mock(return_value=[])
+        api.candidates = Mock(side_effect=AssertionError("public discovery"))
+        api.download = Mock(side_effect=AssertionError("public download"))
+        self.tick(api, servers)
+        self.assertEqual([], servers.applied)
+        api.candidates.assert_not_called()
+        api.download.assert_not_called()
 
     def test_candidate_must_match_the_tag_and_commit(self):
         for change in ({"component": "api-gateway"}, {"version": "v0.0.4"}, {"commit": "c" * 40},
@@ -564,14 +718,14 @@ class ProductionPoll(unittest.TestCase):
         servers.service("web", "web")["commit"] = COMMIT
         self.assertTrue(self.tick(api, servers)[1])
 
-    def test_damaged_download_does_not_block_the_others(self):
+    def test_damaged_private_archive_does_not_block_the_others(self):
         api, servers = API("commerce-service/v0.0.3", "web/v0.0.3"), Servers()
-        original = api.download
+        original = api.stage_candidate
         def damage_commerce(artifact, dest):
             original(artifact, dest)
             if "commerce" in api.tag:
                 dest.write_bytes(b"not a zip")
-        api.download = damage_commerce
+        api.stage_candidate = damage_commerce
         self.assertFalse(self.tick(api, servers)[1])
         self.assertEqual([("web", "web", "v0.0.3")], servers.applied)
 
@@ -746,7 +900,7 @@ class Alerts(unittest.TestCase):
         def sign(_key, _data, signature):
             signature.write_bytes(b"signed")
         api = API("commerce-service/v0.0.3")
-        first, second, third = (poll(api, servers, self.state, Path("key"), sign, lambda: None)[0]
+        first, second, third = (poll(api, servers, self.state, Path("key"), sign, lambda: None, private_source=PrivateSource(api))[0]
                                 for _ in range(3))
         self.assertIn("local recovery needs operator verification", str(first))
         self.assertEqual(second, third)
@@ -789,6 +943,7 @@ class Command(unittest.TestCase):
             item = real_fstat(fd)
             return metadata(item, "opened", 0o640)
 
+        changes.setdefault("private_candidate_source", Mock(return_value=Mock()))
         arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
         if only is not None:
             arguments += ["--only", only]
@@ -814,11 +969,25 @@ class Command(unittest.TestCase):
                         patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
                         patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
                         patch("production_poll.sign_manifest") as sign, \
-                        patch("production_poll.require_rollout_scope") as scope:
+                        patch("production_poll.require_rollout_scope") as scope, \
+                        patch("production_poll.private_candidate_source") as source:
                     self.assertEqual(production_poll.main(), 1)
                 self.assertIn("is switched off", str(output.call_args))
-                for mock in (github, ssh, state_lock, sign, scope):
+                for mock in (github, ssh, state_lock, sign, scope, source):
                     mock.assert_not_called()
+
+    def test_uncommissioned_private_source_refuses_before_credentials_api_ssh_or_state(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+            with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
+                    patch("production_poll.require_automatic_authorization"), patch("production_poll.require_rollout_scope"), \
+                    patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
+                    patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock:
+                self.assertEqual(production_poll.main(), 1)
+            self.assertIn("not commissioned", str(output.call_args))
+            for operation in (github, ssh, state_lock):
+                operation.assert_not_called()
 
     def test_unscoped_controller_cannot_run_before_the_operator_verified_rollback(self):
         with TemporaryDirectory() as directory:
@@ -1002,7 +1171,7 @@ class Command(unittest.TestCase):
                     self.assertEqual(self.alerts, [])
 
     def test_github_outage_is_reported_without_details(self):
-        def outage(*_):
+        def outage(*_, **__):
             raise URLError("secret")
         with TemporaryDirectory() as state:
             code, output = self.run_main(Path(state), poll=outage)
@@ -1013,7 +1182,7 @@ class Command(unittest.TestCase):
 
     def test_overlapping_check_waits(self):
         with TemporaryDirectory() as state, production_poll.locked(Path(state) / "production.lock"):
-            code, output = self.run_main(Path(state), poll=lambda *_: self.fail("must not run"))
+            code, output = self.run_main(Path(state), poll=lambda *_, **__: self.fail("must not run"))
         self.assertEqual(0, code)
         self.assertIn("still running", output)
 
@@ -1022,7 +1191,7 @@ class Command(unittest.TestCase):
             left_over = Path(state) / "release-old"
             left_over.mkdir()
             (left_over / "image.zip").write_text("x")
-            code, output = self.run_main(Path(state), poll=lambda *_: ([], True))
+            code, output = self.run_main(Path(state), poll=lambda *_, **__: ([], True))
             self.assertFalse(left_over.exists())
         self.assertEqual((0, "every service runs its newest release"), (code, output))
 
