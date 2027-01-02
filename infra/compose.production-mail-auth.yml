@@ -1,4 +1,4 @@
-# Ordinary Production Identity only. Never combine with compose.production-sandbox.yml.
+# Ordinary Production Identity operations only. Never combine with compose.production-sandbox.yml.
 services:
   identity-service:
     environment:

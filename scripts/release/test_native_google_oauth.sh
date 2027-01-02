@@ -8,7 +8,7 @@ ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
 cd "$ROOMSCANNER_DEPLOY_ROOT"
 mkdir infra bin
-touch infra/compose.{dev,deploy,vm,ingress,production-sandbox,production-google-oauth,production-mail-auth}.yml
+touch infra/compose.{dev,deploy,vm,ingress,production-sandbox,production-google-oauth}.yml
 for pair in REGISTRY:1 DATA_ADMIN:2 IDENTITY:3 DISCOVERY:4 COMMERCE:5 EVENT:6 NOTIFICATION:7 REVIEW:8; do
   printf '%s_PASSWORD=%048d\n' "${pair%:*}" "${pair#*:}"
 done > base-env
@@ -34,7 +34,7 @@ for arg in "$@"; do
 done
 case "$operation" in
   config) touch config-contacted; exit 1 ;;
-  up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" && "$mail_auth" == "$((1 - EXPECT_SANDBOX))" ]]; touch up-contacted ;;
+  up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" && "$mail_auth" == 0 ]]; touch up-contacted ;;
   *) exit 1 ;;
 esac
 STUB
@@ -71,6 +71,12 @@ for role in backend-a backend-b; do
     ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
   run
   [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  # Even when installed, this Identity release-only overlay cannot reach store setup.
+  touch infra/compose.production-mail-auth.yml
+  prepare "$role" ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
+  run
+  [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  rm infra/compose.production-mail-auth.yml
   prepare "$role" ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true \
     ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
   run 1
@@ -113,4 +119,4 @@ for role in infra web; do
   reject_before_compose
 done
 printf '%s\n' 'Production Google overlay and SSO are staged only; ordinary native release cannot select them before reviewed configuration recovery.'
-printf '%s\n' 'Native SMTP authentication is selected only for ordinary backends, never for the temporary sandbox.'
+printf '%s\n' 'Store initialization never selects or requires the separate ordinary Identity SMTP overlay.'

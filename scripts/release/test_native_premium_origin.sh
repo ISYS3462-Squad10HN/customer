@@ -9,7 +9,7 @@ ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
 cd "$ROOMSCANNER_DEPLOY_ROOT"
 mkdir infra bin
-touch infra/compose.{dev,deploy,vm,production-sandbox,production-mail-auth}.yml
+touch infra/compose.{dev,deploy,vm,production-sandbox}.yml
 printf '%s\n' backend-a > vm-role
 for pair in REGISTRY:1 DATA_ADMIN:2 IDENTITY:3 DISCOVERY:4 COMMERCE:5 EVENT:6 NOTIFICATION:7 REVIEW:8; do
   printf '%s_PASSWORD=%048d\n' "${pair%:*}" "${pair#*:}"

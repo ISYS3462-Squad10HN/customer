@@ -109,9 +109,6 @@ if (( sandbox_enabled )) && [[ "$role" == backend-a || "$role" == backend-b || "
     ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD \
     ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD \
     ROOMSCANNER_IDENTITY_REDIS_HOST ROOMSCANNER_SANDBOX_MAIL_ENABLED COMMERCE_CHECKOUT_ENABLED
-elif [[ "$role" == backend-a || "$role" == backend-b ]]; then
-  # Only ordinary backend releases can receive the protected SMTP authentication pair.
-  overlays+=(compose.production-mail-auth.yml)
 fi
 for overlay in "${overlays[@]}"; do
   [[ -f "$compose_root/infra/$overlay" ]] || { echo 'A required VM Compose file is missing.' >&2; exit 1; }
@@ -198,6 +195,14 @@ case "$role:$COMPONENT" in
   infra:api-gateway|infra:service-registry|web:web) ;;
   *) echo 'This component is outside the configured VM role.' >&2; exit 1 ;;
 esac
+
+# Only a validated ordinary Identity release needs the authentication overlay.
+# Prerequisites, forward application and rollback all use this same Compose array.
+if (( ! sandbox_enabled )) && [[ "$COMPONENT" == identity-service ]]; then
+  mail_auth_overlay="$compose_root/infra/compose.production-mail-auth.yml"
+  [[ -f "$mail_auth_overlay" ]] || { echo 'Ordinary Identity SMTP Compose file is missing.' >&2; exit 1; }
+  compose+=(-f "$mail_auth_overlay")
+fi
 
 case "$COMPONENT" in
   identity-service) port=8081 ;;

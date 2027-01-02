@@ -9,7 +9,7 @@ ROOMSCANNER_DEPLOY_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$ROOMSCANNER_DEPLOY_ROOT"' EXIT
 cd "$ROOMSCANNER_DEPLOY_ROOT"
 mkdir infra bin
-touch infra/compose.{dev,deploy,vm,production-mail-auth}.yml
+touch infra/compose.{dev,deploy,vm}.yml
 printf '%s\n' backend-a > vm-role
 printf 'REGISTRY_PASSWORD=%048d\nCOMMERCE_PASSWORD=%048d\n' 1 2 > .env.vm
 
