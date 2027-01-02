@@ -461,6 +461,13 @@ class Stack:
         cmd = self.cmd + (("-f", str(self.overlay)) if overlay else ())
         return run(*cmd, *args, timeout=timeout)
 
+    def rehearsal_hashes(self, overlay):
+        """Render an independently derived pair model without altering the active overlay."""
+        with tempfile.TemporaryDirectory(prefix=".rehearsal-model-", dir=self.overlay.parent) as temporary:
+            model = Path(temporary) / "images.json"
+            model.write_text(json.dumps(overlay), encoding="utf-8")
+            return run(*self.cmd, "-f", str(model), "config", "--hash", "*")
+
     def config(self):
         config = json.loads(self.compose("config", "--format", "json"))
         need(config.get("name") == PROJECT and set(config["services"]) == set(PORTS) | {

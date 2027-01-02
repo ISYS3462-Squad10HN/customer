@@ -203,58 +203,75 @@ class GuestRuntime:
         self._candidate_bundle = bundle
         return observed
 
-    def _verify_effective_configuration(self, checkpoint, config):
+    def _overlay(self):
         self.require_exclusive()
         self.api.secure(self.stack.overlay, os.geteuid())
-        overlay = json.loads(self.stack.overlay.read_text(), object_pairs_hook=store.unique_fields)
-        expected_overlay = self.stack.image_overlay(checkpoint["images"], checkpoint["fixture"])
-        store.need(overlay == expected_overlay, "running rehearsal image/profile overlay is not the approved one")
+        return json.loads(self.stack.overlay.read_text(encoding="utf-8"), object_pairs_hook=store.unique_fields)
+
+    def _hashes(self, checkpoint, config, *, current=True):
         expected_units = set(config["services"])
         if checkpoint["fixture"]:
             expected_units.add(self.api.PROVIDER)
-        # Compose's own service config hash binds the rendered effective model
-        # (including image refs, environment, command and mount definitions) to
-        # its current containers. Never assume healthy images alone establish it.
+        output = (self.stack.compose("config", "--hash", "*", overlay=True) if current else
+                  self.stack.rehearsal_hashes(self.stack.image_overlay(checkpoint["images"], checkpoint["fixture"])))
         hashes = {}
-        for line in self.stack.compose("config", "--hash", "*", overlay=True).splitlines():
+        for line in output.splitlines():
             fields = line.split()
             store.need(len(fields) == 2 and fields[0] not in hashes and
                        store.valid_text(store.DIGEST, fields[1]), "invalid effective Compose service hash")
             hashes[fields[0]] = fields[1]
         store.need(set(hashes) == expected_units, "incomplete effective Compose service hashes")
+        return hashes
+
+    def _configuration_unit(self, checkpoint, config, unit, expected, data, *, allow_stopped=False):
+        labels = data["Config"]["Labels"] or {}
+        store.need(labels.get("com.docker.compose.config-hash") == expected,
+                   "running service configuration differs from enrolled revision")
+        mapped_unit = self.api.DISCOVERY if unit == self.api.PROVIDER else unit
+        state = data["State"]
+        if mapped_unit in checkpoint["images"]:
+            store.need(data["Image"] == checkpoint["images"][mapped_unit] and
+                       labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
+                       labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
+                       (allow_stopped or (state["Running"] is True and state["OOMKilled"] is False and
+                       data["RestartCount"] == 0)),
+                       "running rehearsal image, provenance or state changed during configuration verification")
+        # A service config hash binds mount paths, not the bytes inside a
+        # bind-mounted file. Compare controlled file mounts and, when running,
+        # their contents without exposing values.
+        if unit in ("kafka-tls", "kafka-init") and state["Status"] == "exited":
+            return  # Existing verification checks completion; owner verifies data compatibility.
+        for volume in config["services"].get(unit, {}).get("volumes", []):
+            source, destination = volume.get("source"), volume.get("target")
+            if volume.get("type") != "bind" or source not in self._controlled_files:
+                continue
+            matches = [row for row in data.get("Mounts", []) if row.get("Destination") == destination]
+            store.need(len(matches) == 1 and matches[0].get("Type") == "bind" and
+                       matches[0].get("Source") == source and matches[0].get("RW") is False and
+                       volume.get("read_only") is True and store.valid_text(store.DIGEST, data.get("Id")),
+                       "running controlled configuration mount differs")
+            if allow_stopped and state["Running"] is False:
+                # The approved failed replacement may not be executable.
+                # Mounted source must still have the enrolled host digest;
+                # the complete restored runtime will recheck content.
+                continue
+            result = self.api.run(*self.api.DOCKER, "exec", data["Id"], "sha256sum", destination).splitlines()
+            fields = result[0].split(maxsplit=1) if len(result) == 1 else []
+            store.need(len(fields) == 2 and fields[0] == self._controlled_files[source],
+                       "running controlled configuration content differs")
+
+    def _verify_effective_configuration(self, checkpoint, config):
+        self.require_exclusive()
+        expected_overlay = self.stack.image_overlay(checkpoint["images"], checkpoint["fixture"])
+        store.need(self._overlay() == expected_overlay, "running rehearsal image/profile overlay is not the approved one")
+        # Compose's own service config hash binds the rendered effective model
+        # (including image refs, environment, command and mount definitions) to
+        # its current containers. Never assume healthy images alone establish it.
+        hashes = self._hashes(checkpoint, config)
         for unit, expected in hashes.items():
             data = self.stack.inspect(unit)
-            labels = data["Config"]["Labels"] or {}
-            store.need(labels.get("com.docker.compose.config-hash") == expected,
-                       "running service configuration differs from enrolled revision")
-            mapped_unit = self.api.DISCOVERY if unit == self.api.PROVIDER else unit
-            if mapped_unit in checkpoint["images"]:
-                state = data["State"]
-                store.need(data["Image"] == checkpoint["images"][mapped_unit] and
-                           labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
-                           labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
-                           state["Running"] is True and state["OOMKilled"] is False and
-                           data["RestartCount"] == 0,
-                           "running rehearsal image, provenance or state changed during configuration verification")
-            # A service config hash binds mount paths, not the bytes inside a
-            # bind-mounted file. Independently compare controlled direct file
-            # mounts on running services without exposing their contents.
-            if unit in ("kafka-tls", "kafka-init") and data["State"]["Status"] == "exited":
-                continue  # Existing verification checks completion; owner verifies data compatibility.
-            for volume in config["services"].get(unit, {}).get("volumes", []):
-                source, destination = volume.get("source"), volume.get("target")
-                if volume.get("type") != "bind" or source not in self._controlled_files:
-                    continue
-                matches = [row for row in data.get("Mounts", []) if row.get("Destination") == destination]
-                store.need(len(matches) == 1 and matches[0].get("Type") == "bind" and
-                           matches[0].get("Source") == source and matches[0].get("RW") is False and
-                           volume.get("read_only") is True and store.valid_text(store.DIGEST, data.get("Id")),
-                           "running controlled configuration mount differs")
-                result = self.api.run(*self.api.DOCKER, "exec", data["Id"], "sha256sum", destination).splitlines()
-                fields = result[0].split(maxsplit=1) if len(result) == 1 else []
-                store.need(len(fields) == 2 and fields[0] == self._controlled_files[source],
-                           "running controlled configuration content differs")
-        store.need(json.loads(self.stack.overlay.read_text(), object_pairs_hook=store.unique_fields) == expected_overlay,
+            self._configuration_unit(checkpoint, config, unit, expected, data)
+        store.need(self._overlay() == expected_overlay,
                    "running rehearsal image/profile overlay changed during verification")
 
     def healthy_runtime(self):
@@ -301,32 +318,73 @@ class GuestRuntime:
 
     def restore_baseline(self, pair, units):
         self.require_exclusive()
-        store.need(pair == self.pair and set(units) == set(store.replacements(pair)) and
-                   self.active_checkpoint() == pair["baseline"], "unverified baseline restoration")
-        baseline = pair["baseline"]
-        all_baseline = True
+        record = self.enrollment.ledger.pending()
+        store.need(record is not None and record["pair"] == pair == self.pair and
+                   record["stage"] in ("failed", "candidate-verified") and
+                   record["replacement_units"] == units == caller._scope(pair) and
+                   self.verified_pair() == pair, "unverified baseline restoration")
+        baseline, candidate = pair["baseline"], pair["candidate"]
+        config = self._configuration()
+        overlay = self._overlay()
+        baseline_overlay = self.stack.image_overlay(baseline["images"], baseline["fixture"])
+        candidate_overlay = self.stack.image_overlay(candidate["images"], candidate["fixture"])
+        store.need(overlay in (baseline_overlay, candidate_overlay), "unrelated rehearsal overlay; recovery held")
+        current_is_baseline = overlay == baseline_overlay
+        base_hashes = self._hashes(baseline, config, current=current_is_baseline)
+        candidate_hashes = self._hashes(candidate, config, current=not current_is_baseline)
+        changed = []
         for unit, image in baseline["images"].items():
-            self._image(image, unit, baseline)
             data = self.stack.inspect(unit, allow_absent=unit in units)
             if data is None:
                 store.need(unit in units, "missing runtime outside rehearsal scope")
-                all_baseline = False
+                changed.append(unit)
                 continue
             actual = data["Image"]
-            if unit not in units:
-                store.need(actual == image, "runtime drift outside rehearsal scope")
+            if actual == image:
+                self._configuration_unit(baseline, config, unit, base_hashes[unit], data)
             else:
-                store.need(actual in (image, pair["candidate"]["images"][unit]),
+                store.need(unit in units and actual == candidate["images"][unit],
                            "runtime image outside approved rehearsal pair")
-            all_baseline &= actual == image
-        if all_baseline:
-            # A pre-replacement failure may discover stale effective config
-            # while every baseline image is still running. Do not recreate it
-            # under different settings just to make a successful observation.
+                self._configuration_unit(candidate, config, unit, candidate_hashes[unit], data, allow_stopped=True)
+                changed.append(unit)
+        # Compose persists the new overlay and may recreate the fixture before
+        # the first client replacement. The still-active application IDs alone
+        # do not prove this interrupted state is a verified baseline.
+        fixture_changed = False
+        if baseline["fixture"]:
+            fixture = self.stack.inspect(self.api.PROVIDER, allow_absent=True)
+            if fixture is None:
+                # The exact candidate overlay or changed clients establish a
+                # transaction-owned replacement window. Otherwise an absent
+                # baseline fixture alone is not enough to infer one.
+                store.need(not current_is_baseline or changed,
+                           "baseline fixture absent without an observed rehearsal replacement")
+                fixture_changed = True
+            elif fixture["Image"] == baseline["images"][self.api.DISCOVERY]:
+                self._configuration_unit(baseline, config, self.api.PROVIDER, base_hashes[self.api.PROVIDER], fixture)
+            else:
+                store.need(fixture["Image"] == candidate["images"][self.api.DISCOVERY],
+                           "fixture image outside approved rehearsal pair")
+                self._configuration_unit(candidate, config, self.api.PROVIDER, candidate_hashes[self.api.PROVIDER],
+                                         fixture, allow_stopped=True)
+                fixture_changed = True
+        else:
+            self.stack.verify_restored_mode(baseline["images"], False)
+        for unit in set(base_hashes) - set(baseline["images"]) - {self.api.PROVIDER}:
+            data = self.stack.inspect(unit)
+            self._configuration_unit(baseline, config, unit, base_hashes[unit], data)
+        store.need(self._overlay() == overlay and self._configuration() == config and
+                   self.active_checkpoint() == baseline and self.enrollment.ledger.pending() == record,
+                   "rehearsal recovery configuration or durable intent changed before restoration")
+        if current_is_baseline and not changed and not fixture_changed:
+            # Do not recreate a stale or unhealthy, otherwise unchanged baseline.
             store.need(self.healthy_runtime() == baseline, "unchanged baseline recovery is not verified")
             return
-        self._configuration()
-        self.stack.use_images(baseline["images"], units, baseline["fixture"])
+        # Restore only the observed pair intermediate, never unrelated drift.
+        # Even with zero changed clients the approved baseline overlay/fixture
+        # may need restoration. Caller must still verify the complete baseline
+        # and require explicit disposition of the unsuccessful rehearsal.
+        self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"])
 
 
 def run_operator(operation, api, stack, target, state_file, journal_file, enrollment, require_exclusive):

@@ -1,6 +1,7 @@
 """Synthetic tests of proposed guest maintenance dispatch; no live Docker or guest."""
 from contextlib import ExitStack, redirect_stdout
 from copy import deepcopy
+import hashlib
 import io
 import json
 import os
@@ -16,8 +17,89 @@ import apply as deploy
 import rehearsal_caller as caller
 import rehearsal_guest as guest
 import rehearsal_ledger as store
-from test_rehearsal_caller import A, C, PAIR, SCOPE, FakeRuntime
+from test_rehearsal_caller import A, C, PAIR, SCOPE, FakeRuntime, Interrupted
 import time
+
+
+STACK_IMPL = deploy.Stack
+
+
+class RecoveryModel:
+    """Pure synthetic Compose state with the real overlay builder and update ordering."""
+    def __init__(self, stack, directory, state_dir, *, current="baseline", running="baseline"):
+        self.stack = stack
+        real = STACK_IMPL(directory, state_dir, engagement=False)
+        stack.overlay = state_dir / "images.json"
+        stack.image_overlay.side_effect = real.image_overlay
+        self.config = {"services": {unit: {} for unit in set(deploy.PORTS) | {"nginx"}}}
+        self.overlays = {side: real.image_overlay(PAIR[side]["images"], True) for side in ("baseline", "candidate")}
+        self.containers = {}
+        self.updates = []
+        self.interrupt = None
+        self.write_overlay(stack.overlay, self.overlays[current])
+        for unit in set(deploy.PORTS) | {deploy.PROVIDER, "nginx"}:
+            self.set_container(unit, running)
+        stack.inspect.side_effect = self.inspect
+        stack.compose.side_effect = self.compose
+        stack.rehearsal_hashes.side_effect = self.render
+        stack.use_images.side_effect = lambda *args: STACK_IMPL.use_images(stack, *args)
+        stack.verify_provider.side_effect = lambda images: self.verify_fixture(images)
+        stack.verify_restored_mode.side_effect = lambda images, provider: self.verify_fixture(images)
+
+    def digest(self, overlay, unit):
+        model = overlay["services"].get(unit, {})
+        return hashlib.sha256(json.dumps(model, sort_keys=True).encode()).hexdigest()
+
+    def render(self, overlay):
+        units = set(self.config["services"]) | {deploy.PROVIDER}
+        return "\n".join(f"{unit} {self.digest(overlay, unit)}" for unit in sorted(units))
+
+    def set_container(self, unit, side):
+        data = {"Id": "b" * 64, "Config": {"Labels": {
+            "com.docker.compose.config-hash": self.digest(self.overlays[side], unit)}},
+            "State": {"Status": "running", "Running": True, "OOMKilled": False},
+            "RestartCount": 0, "Mounts": []}
+        mapped = deploy.DISCOVERY if unit == deploy.PROVIDER else unit
+        if mapped in PAIR[side]["images"]:
+            data["Image"] = PAIR[side]["images"][mapped]
+            data["Config"]["Labels"].update({
+                "org.opencontainers.image.source": deploy.REPOSITORY,
+                "org.opencontainers.image.revision": PAIR[side]["source_revisions"][mapped]})
+        self.containers[unit] = data
+
+    def inspect(self, unit, *, allow_absent=False):
+        if unit not in self.containers:
+            if allow_absent:
+                return None
+            raise AssertionError(f"missing synthetic container: {unit}")
+        return deepcopy(self.containers[unit])
+
+    def write_overlay(self, path, value):
+        path.write_text(json.dumps(value), encoding="utf-8")
+        if self.interrupt == "overlay" and value == self.overlays["candidate"]:
+            self.interrupt = None
+            raise Interrupted()
+
+    def compose(self, *args, overlay=False, timeout=60):
+        present = json.loads(self.stack.overlay.read_text(encoding="utf-8"))
+        if args == ("config", "--hash", "*") and overlay:
+            return self.render(present)
+        if args[:6] == ("up", "-d", "--no-deps", "--no-build", "--pull", "never") and overlay:
+            unit = args[6]
+            side = "candidate" if present == self.overlays["candidate"] else "baseline"
+            self.updates.append((unit, side))
+            self.set_container(unit, side)
+            if self.interrupt == "fixture" and unit == deploy.PROVIDER and side == "candidate":
+                self.interrupt = None
+                raise Interrupted()
+            return ""
+        raise AssertionError(f"unexpected synthetic Compose action: {args}")
+
+    def verify_fixture(self, images):
+        if self.containers[deploy.PROVIDER]["Image"] != images[deploy.DISCOVERY]:
+            raise store.Held("synthetic fixture mismatch")
+
+
 
 
 class EntryTests(unittest.TestCase):
@@ -210,6 +292,107 @@ class EntryTests(unittest.TestCase):
         self.transact.assert_not_called()
 
 
+    def exercise_interrupted_overlay(self, interruption, *, drift=None):
+        ledger = store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        request = {"decision": A, "pair": deepcopy(PAIR), "replacement_units": SCOPE.copy(),
+                   "expires_at": int(time.time()) + 300, "rollback_compatible": True}
+        disposition = {"decision": A, "pair": deepcopy(PAIR), "terminal": "unsuccessful", "disposition": C,
+                       "restored_baseline": deepcopy(PAIR["baseline"])}
+        self.request.write_text("synthetic fixture", encoding="utf-8")
+        self.disposition.write_text("synthetic fixture", encoding="utf-8")
+        self.read_record.side_effect = lambda path: deepcopy(request if path == self.request else disposition)
+        active = self.state / "active.json"
+        active.write_text(json.dumps({"revision": PAIR["baseline"]["revision"],
+                                     "images": PAIR["baseline"]["images"],
+                                     "source_revisions": PAIR["baseline"]["source_revisions"],
+                                     "provider": True}), encoding="utf-8")
+        original = active.read_bytes()
+        model = RecoveryModel(self.stack, self.config, self.state)
+        model.interrupt = interruption
+        baseline_bundle = {"revision": "a" * 40, "digest": "a" * 64, "images": {}}
+        candidate_bundle = {"revision": "b" * 40, "base": "a" * 40, "digest": "b" * 64, "images": {
+            unit: (self.root / (unit + ".tar.gz"), "tag-" + unit, PAIR["candidate"]["images"][unit], "b" * 40)
+            for unit in SCOPE}, "specs": {unit: {"sha256": "d" * 64} for unit in SCOPE}}
+        with (patch.object(guest.GuestRuntime, "_configuration", return_value=model.config),
+              patch.object(guest.GuestRuntime, "_retained",
+                           side_effect=lambda rev: baseline_bundle if rev == "a" * 40 else candidate_bundle),
+              patch.object(guest.GuestRuntime, "_unchanged_manifest"),
+              patch.object(guest.GuestRuntime, "_image"), patch.object(deploy, "sha", return_value="d" * 64),
+              patch.object(deploy, "run"), patch.object(deploy, "atomic_json", side_effect=model.write_overlay),
+              patch.object(deploy, "verify_recovery")):
+            with self.assertRaises(Interrupted):
+                self.command(["--rehearsal", "begin"], operator=True)
+            self.assertEqual(ledger.pending()["stage"], "consumed")
+            self.assertEqual(active.read_bytes(), original)
+            for unit in deploy.PORTS:
+                self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
+            self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["candidate"])
+            expected_fixture = "candidate" if interruption == "fixture" else "baseline"
+            self.assertEqual(model.containers[deploy.PROVIDER]["Image"], PAIR[expected_fixture]["images"][deploy.DISCOVERY])
+            with self.assertRaises(store.Held):
+                self.command(["--current"])
+            if drift == "overlay":
+                wrong = deepcopy(model.overlays["candidate"])
+                wrong["services"]["api-gateway"]["environment"]["SYNTHETIC"] = "stale"
+                model.write_overlay(self.stack.overlay, wrong)
+            elif drift == "baseline-hash":
+                model.containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
+            elif drift == "fixture-hash":
+                model.containers[deploy.PROVIDER]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
+            if drift is not None:
+                before = deepcopy(model.updates)
+                with self.assertRaises(store.Held):
+                    self.command(["--rehearsal", "recover"], operator=True)
+                self.assertEqual(model.updates, before)
+                self.stack.use_images.assert_called_once()  # Only the interrupted candidate.
+                self.assertEqual(ledger.pending()["stage"], "failed")
+                with self.assertRaises(store.Held):
+                    self.command(["--rehearsal", "dispose"], operator=True)
+                with self.assertRaises(store.Held):
+                    self.command(["--current"])
+                return
+            # A new invocation must reconstruct authority from the original
+            # protected request and a matching durable consumed decision, not
+            # the lost process's in-memory candidate or a guessed overlay.
+            output = self.command(["--rehearsal", "recover"], operator=True)
+            self.assertIn("not an active deployment", output)
+            self.assertEqual(ledger.pending()["stage"], "unsuccessful")
+            self.assertEqual(active.read_bytes(), original)
+            self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["baseline"])
+            self.assertEqual(model.containers[deploy.PROVIDER]["Image"], PAIR["baseline"]["images"][deploy.DISCOVERY])
+            self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], [], True)
+            self.assertTrue(all(unit == deploy.PROVIDER for unit, _ in model.updates))
+            for unit in deploy.PORTS:
+                self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
+            with self.assertRaises(store.Held):
+                self.command(["--current"])
+            self.assertIn("not an active deployment", self.command(["--rehearsal", "dispose"], operator=True))
+            ledger.require_settled()
+            # Removal of the source test records is operator-owned and cannot
+            # happen through the actual ordinary entry point.
+            with self.assertRaises(store.Held):
+                self.command(["--current"])
+            self.request.unlink()
+            self.disposition.unlink()
+            self.assertEqual(self.command(["--current"]).strip(), "a" * 40)
+            self.transact.assert_not_called()
+
+    def test_entry_recovers_after_candidate_overlay_before_first_client(self):
+        self.exercise_interrupted_overlay("overlay")
+
+    def test_entry_recovers_after_candidate_fixture_before_first_client(self):
+        self.exercise_interrupted_overlay("fixture")
+
+    def test_entry_interrupted_recovery_refuses_unrelated_overlay(self):
+        self.exercise_interrupted_overlay("overlay", drift="overlay")
+
+    def test_entry_interrupted_recovery_refuses_stale_baseline_client_configuration(self):
+        self.exercise_interrupted_overlay("overlay", drift="baseline-hash")
+
+    def test_entry_interrupted_recovery_refuses_stale_candidate_fixture_configuration(self):
+        self.exercise_interrupted_overlay("fixture", drift="fixture-hash")
+
+
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -227,7 +410,10 @@ class RuntimeTests(unittest.TestCase):
                                    verify_recovery=Mock(), sha=Mock(return_value="d" * 64))
         self.stack = Mock()
         self.pair = deepcopy(PAIR)
-        self.enrollment = SimpleNamespace(settings={"configuration_revision": "f" * 40})
+        self.enrollment = SimpleNamespace(settings={"configuration_revision": "f" * 40},
+                                          ledger=Mock())
+        self.enrollment.ledger.pending.return_value = {
+            "pair": deepcopy(PAIR), "replacement_units": SCOPE.copy(), "stage": "failed"}
         self.runtime = guest.GuestRuntime(self.api, self.stack, {}, self.state, self.root / "pending.json",
                                          self.enrollment, self.pair, Mock())
         self.runtime._configuration = Mock(return_value={})
@@ -311,19 +497,27 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.healthy_runtime()
         self.assertEqual(self.api.verify_recovery.call_count, 1)
 
+    def restoration_model(self, *, current="baseline", running="baseline"):
+        model = RecoveryModel(self.stack, self.root, self.root, current=current, running=running)
+        self.runtime._configuration.return_value = model.config
+        # Actual Stack.use_images is covered explicitly at the entry-point
+        # crash boundary; compare its planned invocation only in these cases.
+        self.stack.use_images.side_effect = None
+        return model
+
     def test_baseline_restore_does_not_touch_unrelated_units_or_active_checkpoint(self):
-        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": PAIR["candidate"]["images"][unit]}
+        model = self.restoration_model(current="candidate", running="candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
         self.assertEqual(self.state.read_bytes(), self.original)
         self.stack.use_images.reset_mock()
-        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": "sha256:" + "e" * 64}
+        model.containers["commerce-service"]["Image"] = "sha256:" + "e" * 64
         with self.assertRaises(store.Held):
             self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_not_called()
 
     def test_pre_replacement_failure_with_all_baseline_images_must_not_recreate_stale_config(self):
-        self.stack.inspect.side_effect = lambda unit, **kwargs: {"Image": PAIR["baseline"]["images"][unit]}
+        self.restoration_model()
         self.runtime.healthy_runtime = Mock(side_effect=store.Held("stale effective configuration"))
         with self.assertRaises(store.Held):
             self.runtime.restore_baseline(PAIR, SCOPE)
@@ -334,14 +528,10 @@ class RuntimeTests(unittest.TestCase):
         self.stack.use_images.assert_not_called()
 
     def test_only_demonstrably_missing_authorized_unit_can_be_restored(self):
-        def absent(unit, *, allow_absent):
-            if unit == "discovery-service":
-                self.assertTrue(allow_absent)
-                return None
-            return {"Image": PAIR["baseline"]["images"][unit]}
-        self.stack.inspect.side_effect = absent
+        model = self.restoration_model(current="candidate")
+        del model.containers["discovery-service"]
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True)
         self.stack.use_images.reset_mock()
         real_stack = deploy.Stack(self.root, self.root, engagement=False)
         real_stack.compose = Mock(return_value="")
@@ -351,6 +541,73 @@ class RuntimeTests(unittest.TestCase):
         real_stack.compose.return_value = "a" * 64 + "\n" + "b" * 64
         with self.assertRaises(RuntimeError):
             real_stack.inspect("discovery-service", allow_absent=True)
+
+    def test_unrelated_overlay_or_runtime_configuration_prevents_even_partial_recovery(self):
+        model = self.restoration_model(current="candidate")
+        model.set_container("commerce-service", "candidate")
+        stale = deepcopy(model.overlays["candidate"])
+        stale["services"]["discovery-service"]["environment"]["SYNTHETIC"] = "unexpected"
+        model.write_overlay(self.stack.overlay, stale)
+        with self.assertRaisesRegex(store.Held, "unrelated rehearsal overlay"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        model.write_overlay(self.stack.overlay, model.overlays["candidate"])
+        for unit in ("identity-service", "commerce-service", "nginx", deploy.PROVIDER):
+            with self.subTest(unit=unit):
+                labels = model.containers[unit]["Config"]["Labels"]
+                original = labels["com.docker.compose.config-hash"]
+                labels["com.docker.compose.config-hash"] = "c" * 64
+                with self.assertRaisesRegex(store.Held, "running service configuration"):
+                    self.runtime.restore_baseline(PAIR, SCOPE)
+                labels["com.docker.compose.config-hash"] = original
+                self.stack.use_images.assert_not_called()
+        model.containers[deploy.PROVIDER]["Image"] = "sha256:" + "e" * 64
+        with self.assertRaisesRegex(store.Held, "fixture image outside approved"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        model.set_container(deploy.PROVIDER, "baseline")
+        self.enrollment.ledger.pending.return_value = None
+        with self.assertRaisesRegex(store.Held, "unverified baseline restoration"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+
+    def test_baseline_overlay_candidate_fixture_is_recoverable_without_recreating_clients(self):
+        model = self.restoration_model(current="baseline")
+        model.set_container(deploy.PROVIDER, "candidate")
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True)
+
+    def test_missing_or_changed_durable_intent_after_recovery_preflight_prevents_restoration(self):
+        self.restoration_model(current="candidate")
+        record = self.enrollment.ledger.pending.return_value
+        self.enrollment.ledger.pending.side_effect = [record, None]
+        with self.assertRaisesRegex(store.Held, "durable intent changed"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+
+    def test_alternate_overlay_render_is_read_only_with_fixed_compose_model(self):
+        concrete = STACK_IMPL(self.root, self.root, engagement=False)
+        active = concrete.image_overlay(PAIR["candidate"]["images"], True)
+        previous = concrete.image_overlay(PAIR["baseline"]["images"], True)
+        concrete.overlay.write_text(json.dumps(active), encoding="utf-8")
+        original = concrete.overlay.read_bytes()
+        paths = []
+        def render(*args):
+            self.assertEqual(args[:-5], concrete.cmd)
+            self.assertEqual(args[-5], "-f")
+            self.assertEqual(args[-3:], ("config", "--hash", "*"))
+            temporary = Path(args[-4])
+            self.assertEqual(temporary.parent.parent, self.root)
+            self.assertNotEqual(temporary, concrete.overlay)
+            self.assertEqual(json.loads(temporary.read_text(encoding="utf-8")), previous)
+            self.assertEqual(concrete.overlay.read_bytes(), original)
+            paths.append(temporary)
+            return "synthetic hashes"
+        with patch.object(deploy, "run", side_effect=render) as call:
+            self.assertEqual(concrete.rehearsal_hashes(previous), "synthetic hashes")
+        call.assert_called_once()
+        self.assertEqual(concrete.overlay.read_bytes(), original)
+        self.assertFalse(paths[0].exists())
 
     def test_stale_effective_overlay_or_running_configuration_rejected_even_if_images_healthy(self):
         # Actual adapter's configuration comparison, with no Compose/Docker calls.
