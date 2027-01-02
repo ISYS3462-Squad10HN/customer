@@ -1,7 +1,21 @@
+/// <reference types="vite/client" />
+import snapshot from '../discovery/fixtures/markets.tsv?raw';
 import type { EventMarket } from './eventWrite';
 
-// Only these markets have a dated suggestion route. Discovery registration alone is insufficient.
-export const markets: readonly EventMarket[] = [
-  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
-  { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO', timeZone: 'Asia/Tokyo' },
-];
+// Provider's registered JP/KR cities support dated requests, including valid empty results.
+// Shared Discovery registrations do not supply an Event suggestion route.
+export const markets: readonly EventMarket[] = snapshot
+  .trim()
+  .split(/\r?\n/)
+  .map((row) => {
+    const [cityCode, city] = row.split('\t');
+    if (!cityCode || !/^(JP|KR)-[A-Z]{3}$/.test(cityCode) || !city)
+      throw new Error('Invalid regional event market');
+    const country = cityCode.slice(0, 2);
+    return {
+      cityCode,
+      city,
+      country,
+      timeZone: country === 'JP' ? 'Asia/Tokyo' : 'Asia/Seoul',
+    };
+  });

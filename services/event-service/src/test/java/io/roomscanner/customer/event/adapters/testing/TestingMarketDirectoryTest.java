@@ -37,7 +37,7 @@ class TestingMarketDirectoryTest {
             .isEqualTo(ZoneId.of("Asia/Tokyo"));
         assertThat(markets.resolve("Paris", "FR", "FR-PAR").isPresent()).isEqualTo(configured);
         assertThat(markets.resolve("Hanoi", "VN", "VN-HAN")).isEmpty();
-        assertThat(markets.resolve("Kyoto", "JP", "JP-KYO")).isEmpty();
+        assertThat(markets.resolve("Kyoto", "JP", "JP-KYO")).isPresent();
       }
     }
   }

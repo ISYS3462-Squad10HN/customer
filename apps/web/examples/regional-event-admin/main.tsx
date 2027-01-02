@@ -20,40 +20,12 @@ import type {
 } from '../../src/features/regional-events/eventWrite';
 import { StayPreview } from '../StayPreview';
 
-const markets = [
-  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
-  { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO', timeZone: 'Asia/Tokyo' },
-  // These four shared-market examples are local preview data, not registrations.
-  {
-    city: 'Hanoi',
-    country: 'VN',
-    cityCode: 'VN-HAN',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  },
-  {
-    city: 'Bangkok',
-    country: 'TH',
-    cityCode: 'TH-BKK',
-    timeZone: 'Asia/Bangkok',
-  },
-  {
-    city: 'Paris',
-    country: 'FR',
-    cityCode: 'FR-PAR',
-    timeZone: 'Europe/Paris',
-  },
-  {
-    city: 'Berlin',
-    country: 'DE',
-    cityCode: 'DE-BER',
-    timeZone: 'Europe/Berlin',
-  },
-] as const;
+import { markets } from '../../src/features/regional-events/eventMarkets';
 type SavedEvent = EventWrite & { eventId: string; revision: number };
 const initial: SavedEvent = {
   eventId: 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003',
   revision: 1,
-  ...markets[0],
+  ...markets.find((m) => m.cityCode === 'KR-SEL')!,
   name: 'Seoul Spring Festival',
   description: 'Spring festival with a lantern parade.',
   startDate: '2027-04-12',

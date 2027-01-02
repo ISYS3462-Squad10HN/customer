@@ -29,8 +29,7 @@ public final class JdbcSuggestionJobs implements Jobs {
       JOIN regional_event_favourite f ON f.favourite_id = j.favourite_id
       JOIN regional_event e ON e.event_id = f.event_id
       WHERE f.active AND NOT f.planning_pending AND e.deleted_at IS NULL
-        AND ((e.country='JP' AND e.city_code='JP-TYO' AND e.city='Tokyo' AND e.time_zone='Asia/Tokyo')
-          OR (e.country='KR' AND e.city_code='KR-SEL' AND e.city='Seoul' AND e.time_zone='Asia/Seoul'))
+        AND e.country IN ('JP','KR')
         AND j.schedule_version = e.schedule_version
         AND j.status IN ('SCHEDULED','SENT')
       """;
@@ -95,7 +94,8 @@ public final class JdbcSuggestionJobs implements Jobs {
             .optional();
     if (row.isEmpty()) return null;
     var c = row.get();
-    if (FavouriteSuggestionSchedule.plan(c.event(), now).isEmpty()) {
+    if (!c.event().details().market().supportsLocalSuggestions()
+        || FavouriteSuggestionSchedule.plan(c.event(), now).isEmpty()) {
       sql.sql("UPDATE regional_event_suggestion_job SET status='CANCELLED' WHERE favourite_id=:id")
           .param("id", c.favourite())
           .update();
@@ -158,6 +158,7 @@ public final class JdbcSuggestionJobs implements Jobs {
         .param("customer", customer)
         .query((r, i) -> JdbcEventStore.readEvent(r))
         .optional()
+        .filter(e -> e.details().market().supportsLocalSuggestions())
         .flatMap(e -> FavouriteSuggestionSchedule.plan(e, clock.instant()))
         .isPresent();
   }
@@ -166,14 +167,18 @@ public final class JdbcSuggestionJobs implements Jobs {
   public Optional<RequestPayload> awaitingReply(UUID id) {
     var status =
         sql.sql(
-                "SELECT j.status "
+                "SELECT e.*, j.status "
                     + CURRENT
                     + """
                     AND j.correlation_id=:id AND EXISTS (SELECT 1 FROM regional_event_exchange x
                       WHERE x.correlation_id=j.correlation_id AND x.completed_at IS NULL)
                     """)
             .param("id", id)
-            .query(String.class)
+            .query(
+                (r, i) ->
+                    JdbcEventStore.readEvent(r).details().market().supportsLocalSuggestions()
+                        ? r.getString("status")
+                        : "")
             .optional();
     if (status.isEmpty() || !status.get().equals("SENT")) return Optional.empty();
     return Optional.of(read(id).payload());

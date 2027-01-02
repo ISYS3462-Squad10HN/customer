@@ -160,7 +160,7 @@ export function EventAdminForm({
               </option>
               {markets.map(({ cityCode, city, country, timeZone }) => (
                 <option key={cityCode} value={cityCode}>
-                  {city}, {country} · {timeZone}
+                  {city}, {country} · {timeZone} · {cityCode}
                 </option>
               ))}
             </select>

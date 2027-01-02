@@ -64,7 +64,7 @@ test('Discovery registration cannot enable an event without a dated suggestion r
     vi.resetModules();
     expect(
       (await import('./eventMarkets')).markets.map((m) => m.cityCode),
-    ).toEqual(['KR-SEL', 'JP-TYO']);
+    ).toEqual(expect.arrayContaining(['KR-SEL', 'JP-TYO', 'JP-OSA', 'KR-PUS']));
     vi.stubEnv(
       'VITE_PMS_MARKETS',
       JSON.stringify([
@@ -84,8 +84,17 @@ test('Discovery registration cannot enable an event without a dated suggestion r
     fields.set('name', 'Festival');
     fields.set('startDate', '2027-03-28');
     fields.set('endDate', '2027-03-29');
+    expect(new Set(markets.map((m) => m.cityCode)).size).toBe(1978);
+    for (const code of ['JP-OSA', 'KR-PUS']) {
+      fields.set('cityCode', code);
+      expect(readEventForm(fields, markets)).toMatchObject({
+        event: { cityCode: code },
+      });
+    }
     fields.set('cityCode', 'FR-PAR');
-    expect(markets.map((m) => m.cityCode)).toEqual(['KR-SEL', 'JP-TYO']);
+    expect(markets.map((m) => m.cityCode)).toEqual(
+      expect.arrayContaining(['KR-SEL', 'JP-TYO', 'JP-OSA', 'KR-PUS']),
+    );
     expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
     fields.set('cityCode', 'VN-HAN');
     expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });

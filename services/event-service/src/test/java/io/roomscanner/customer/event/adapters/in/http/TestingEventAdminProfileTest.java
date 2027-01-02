@@ -90,7 +90,7 @@ class TestingEventAdminProfileTest {
                     .andExpect(status().isForbidden());
                 for (String invalid :
                     new String[] {
-                      TOKYO.replace("Tokyo", "Osaka").replace("JP-TYO", "JP-OSA"),
+                      TOKYO.replace("Tokyo", "Osaka"),
                       TOKYO.replace("JP-TYO", "KR-SEL"),
                       TOKYO.replace("Asia/Tokyo", "Asia/Seoul")
                     }) {
@@ -99,6 +99,21 @@ class TestingEventAdminProfileTest {
                               post("/events").contentType("application/json").content(invalid),
                               "ADMIN"))
                       .andExpect(status().isBadRequest());
+                }
+                for (String valid :
+                    new String[] {
+                      TOKYO.replace("\"Tokyo\"", "\"Osaka\"").replace("JP-TYO", "JP-OSA"),
+                      TOKYO
+                          .replace("\"Tokyo\"", "\"Busan\"")
+                          .replace("JP-TYO", "KR-PUS")
+                          .replace("Asia/Tokyo", "Asia/Seoul")
+                          .replace("JP", "KR")
+                    }) {
+                  app.perform(
+                          hop(
+                              post("/events").contentType("application/json").content(valid),
+                              "ADMIN"))
+                      .andExpect(status().isCreated());
                 }
                 var response =
                     app.perform(

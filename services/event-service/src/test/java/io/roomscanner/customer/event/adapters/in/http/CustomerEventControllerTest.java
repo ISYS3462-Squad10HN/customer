@@ -162,7 +162,7 @@ class CustomerEventControllerTest {
     assertThat(markets.resolve(null, "JP", null)).isEmpty();
     assertThat(markets.resolve(null, null, "KR-SEL")).contains(seoul);
     assertThat(markets.resolve("Seoul", "JP", null)).isEmpty();
-    assertThat(markets.resolve("Osaka", "JP", "JP-OSA")).isEmpty();
+    assertThat(markets.resolve("Osaka", "JP", "JP-OSA")).isPresent();
     var admin =
         new EventAdminController(new EventAdminConfiguration().eventAdministration(db, markets));
     var app =

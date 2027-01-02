@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Local Provider stock plus reviewed PMS city registrations for catalogue reads. */
 @Component
 public final class RegisteredMarketDirectory implements MarketDirectory {
-  private static final List<Market> LOCAL = List.of(Market.SEOUL, Market.TOKYO);
+  private static final List<Market> LOCAL = List.copyOf(Market.localMarkets().values());
 
   private static final Map<String, String> OWNERS =
       Map.of("VN", "SQUAD-9", "TH", "SQUAD-9", "FR", "SQUAD-4", "DE", "SQUAD-4");
@@ -66,9 +66,8 @@ public final class RegisteredMarketDirectory implements MarketDirectory {
   }
 
   public static boolean localDestination(String city, String country, String code) {
-    return LOCAL.stream()
-        .anyMatch(
-            m -> m.cityCode().equals(code) && m.country().equals(country) && m.city().equals(city));
+    var market = code == null ? null : Market.localMarkets().get(code);
+    return market != null && market.country().equals(country) && market.city().equals(city);
   }
 
   @Override
