@@ -12,6 +12,10 @@
     <artifactId>notification-service</artifactId>
     <dependencies>
         <dependency>
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>jakarta.mail</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.roomscanner.customer</groupId>
             <artifactId>engagement-mtls</artifactId>
             <version>${project.version}</version>

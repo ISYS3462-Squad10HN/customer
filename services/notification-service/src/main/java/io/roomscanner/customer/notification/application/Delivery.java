@@ -146,6 +146,12 @@ public final class Delivery {
     FAILED
   }
 
+  /** Trusted private lookup only. Empty means no verified address. Throw on temporary outage. */
+  @FunctionalInterface
+  public interface VerifiedMailbox {
+    java.util.Optional<String> resolve(UUID recipient);
+  }
+
   public interface Relay {
     /** Resolve contact and sealed activation material privately at delivery time. */
     MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId);
