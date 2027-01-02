@@ -840,6 +840,50 @@ class Locks(unittest.TestCase):
             pass
 
 
+class IdentityReadinessAddress(unittest.TestCase):
+    def setUp(self):
+        self.docker = apply.Docker("synthetic-env", {})
+        self.primary = f"{apply.PROJECT}_vm-link"
+        self.gmail = f"{apply.PROJECT}_gmail-smtp-production"
+        self.oauth = f"{apply.PROJECT}_google-oauth-production"
+        self.synthetic = f"{apply.PROJECT}_rs508-prod-mail"
+
+    def response(self, networks):
+        return {"NetworkSettings": {"Networks": networks}}
+
+    def test_identity_readiness_uses_vm_link_not_the_first_private_network(self):
+        primary = (self.primary, {"IPAddress": "192.0.2.22"})
+        private = [(self.gmail, {"IPAddress": "192.0.2.21"}),
+                   (self.oauth, {"IPAddress": "192.0.2.23"}),
+                   (self.synthetic, {"IPAddress": "192.0.2.24"})]
+        for entries in ([primary], [*private, primary], [private[0], primary, *private[1:]],
+                        [primary, *private]):
+            with self.subTest(entries=entries), \
+                    patch.object(self.docker, "container", return_value=self.response(dict(entries))), \
+                    patch.object(apply, "fetch", return_value=b'{"status":"UP"}') as fetch:
+                self.assertTrue(self.docker.responds("identity-service"))
+                fetch.assert_called_once_with("http://192.0.2.22:8081/actuator/health/readiness")
+
+    def test_missing_or_unusable_vm_link_never_falls_back_to_egress(self):
+        for primary in (None, {}, {"IPAddress": ""}, {"IPAddress": None},
+                        {"IPAddress": "bad"}, {"IPAddress": "::1"}, {"IPAddress": "0.0.0.0"},
+                        {"IPAddress": "127.0.0.1"}, {"IPAddress": "224.0.0.1"}, {"IPAddress": 1234}):
+            networks = {self.gmail: {"IPAddress": "192.0.2.21"}}
+            if primary is not None:
+                networks[self.primary] = primary
+            with self.subTest(primary=primary), \
+                    patch.object(self.docker, "container", return_value=self.response(networks)), \
+                    patch.object(apply, "fetch", return_value=b'{"status":"UP"}') as fetch:
+                self.assertFalse(self.docker.responds("identity-service"))
+                fetch.assert_not_called()
+
+    def test_other_component_keeps_existing_readiness_address_behavior(self):
+        networks = {f"{apply.PROJECT}_edge": {"IPAddress": "192.0.2.25"}}
+        with patch.object(self.docker, "container", return_value=self.response(networks)), \
+                patch.object(apply, "fetch", return_value=b"ok\n") as fetch:
+            self.assertTrue(self.docker.responds("web"))
+            fetch.assert_called_once_with("http://192.0.2.25:8080/healthz")
+
 class LoadedImage(unittest.TestCase):
     def test_labels_must_name_the_released_source(self):
         good = {"org.opencontainers.image.revision": COMMIT, "org.opencontainers.image.source": apply.SOURCE}
