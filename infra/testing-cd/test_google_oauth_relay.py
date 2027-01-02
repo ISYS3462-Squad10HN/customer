@@ -80,6 +80,36 @@ class BindingTest(unittest.TestCase):
         listener.setblocking.assert_not_called()
 
 
+class GmailSubmissionBindingTest(unittest.TestCase):
+    def test_only_exact_gmail_submission_socket_and_identity_peer(self):
+        with patch.object(relay, "interface_index", return_value=7), \
+                patch.object(relay, "require_device") as device:
+            binding = relay.GmailSubmissionBinding.approved(BIND, PEER, "fixture-bridge")
+            self.assertTrue(binding.accepts((PEER, 12345)))
+            self.assertFalse(binding.accepts((BIND, 12345)))
+            listener = Mock(family=socket.AF_INET, type=socket.SOCK_STREAM)
+            listener.getsockopt.return_value = 1
+            listener.getsockname.return_value = (BIND, 587)
+            binding.validate_listener(listener)
+            device.assert_called_once_with(listener, "fixture-bridge")
+            for address, port in ((BIND, 443), (BIND, 465), (BIND, 25), (PEER, 587), ("0.0.0.0", 587)):
+                with self.subTest(endpoint=(address, port)), self.assertRaises(ValueError):
+                    listener.getsockname.return_value = (address, port)
+                    binding.validate_listener(listener)
+
+    def test_existing_oauth_entry_point_cannot_select_gmail_submission(self):
+        for argv in (("relay", "gmail-smtp"),
+                     ("relay", "egress", "--link-interface", "fixture-link", "--link-local", "fe80::1",
+                      "--link-peer", "fe80::2", "--link-port", "9443", "--provider", "gmail-smtp")):
+            with self.subTest(argv=argv), patch.object(sys, "argv", argv), \
+                    patch.object(relay, "inherited_listener") as listener, \
+                    patch.object(relay, "connect_gmail_submission", new_callable=AsyncMock) as connect:
+                with self.assertRaises(SystemExit):
+                    asyncio.run(relay.main())
+                listener.assert_not_called()
+                connect.assert_not_awaited()
+
+
 class DeviceTest(unittest.TestCase):
     def test_device_must_be_the_exact_managed_interface(self):
         listener = Mock()
@@ -271,6 +301,56 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 await relay.connect_google()
             connect.assert_not_awaited()
+
+
+class GmailSubmissionRelayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_fixed_submission_destination_is_never_selected_by_input(self):
+        loop = asyncio.get_running_loop()
+        good = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 587))
+        with patch.object(loop, "getaddrinfo", new_callable=AsyncMock, return_value=[good]) as resolve, \
+                patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock,
+                             return_value=(object(), object())) as opened:
+            await relay.connect_gmail_submission()
+            resolve.assert_awaited_once_with("smtp.gmail.com", 587, type=socket.SOCK_STREAM,
+                                             proto=socket.IPPROTO_TCP)
+            opened.assert_awaited_once_with("8.8.8.8", 587, family=socket.AF_INET,
+                                             flags=socket.AI_NUMERICHOST)
+            with self.assertRaises(ValueError):
+                await relay._connect_google_service(("example.invalid", 25))
+            self.assertEqual(resolve.await_count, 1)
+            self.assertEqual(opened.await_count, 1)
+
+    async def test_private_or_wrong_port_answers_fail_closed_before_connection(self):
+        loop = asyncio.get_running_loop()
+        good = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 587))
+        for address, port in ((BIND, 587), ("127.0.0.1", 587), ("192.0.2.1", 587), ("8.8.8.8", 443)):
+            bad = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))
+            with self.subTest(answer=(address, port)), \
+                    patch.object(loop, "getaddrinfo", new_callable=AsyncMock, return_value=[good, bad]), \
+                    patch.object(relay.asyncio, "open_connection", new_callable=AsyncMock) as opened:
+                with self.assertRaises(OSError):
+                    await relay.connect_gmail_submission()
+                opened.assert_not_awaited()
+
+    async def test_unapproved_source_never_opens_submission_and_tls_negotiation_is_opaque(self):
+        with patch.object(relay, "interface_index", return_value=7):
+            binding = relay.GmailSubmissionBinding.approved(BIND, PEER, "fixture-bridge")
+        # Synthetic pre-upgrade greeting and opaque TLS bytes; no SMTP credentials or real sockets.
+        peer_payload = b"220 synthetic greeting\r\n220 Ready to start TLS\r\n\x16\x03\x03response"
+        customer_payload = b"EHLO synthetic.invalid\r\nSTARTTLS\r\n\x16\x03\x03hello"
+        downstream, upstream = Writer((PEER, 12345)), Writer()
+        with patch.object(relay, "connect_gmail_submission", new_callable=AsyncMock,
+                          return_value=(reader(peer_payload), upstream)) as connect:
+            service = relay.GoogleRelay(binding, lambda: relay.connect_gmail_submission())
+            rejected = Writer((BIND, 12345))
+            await service.handle(reader(), rejected)
+            self.assertTrue(rejected.closed)
+            connect.assert_not_awaited()
+            await service.handle(reader(customer_payload), downstream)
+            connect.assert_awaited_once_with()
+        self.assertEqual(upstream.data, customer_payload)
+        self.assertEqual(downstream.data, peer_payload)
+        self.assertTrue(upstream.closed and downstream.closed)
 
 
 if __name__ == "__main__":
