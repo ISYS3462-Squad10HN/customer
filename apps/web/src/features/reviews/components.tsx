@@ -530,7 +530,7 @@ export function ReviewBody({
   options,
 }: {
   review: Review;
-  options: FeedbackOptions;
+  options?: FeedbackOptions;
 }) {
   return (
     <article className="review-panel">
@@ -549,8 +549,7 @@ export function ReviewBody({
             </dd>
             {(review.feedback[c] ?? []).map((code) => (
               <dd key={code}>
-                {Object.values(options[c])
-                  .flat()
+                {(options ? Object.values(options[c]).flat() : [])
                   .find((option) => option.optionCode === code)?.label ??
                   'Feedback option unavailable'}
               </dd>

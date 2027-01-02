@@ -13,6 +13,7 @@ import {
 import { reviewPages, ReviewsRoute } from './pages';
 import { ReviewsProvider, useReviews } from './runtime';
 import type { ReviewChange } from './runtime';
+import { ReviewFailure } from './service';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -122,4 +123,52 @@ test('an archived review slides out before the list drops it', async () => {
     row.dispatchEvent(new Event('animationend'));
   });
   expect(row.isConnected).toBe(false);
+});
+
+test('owned detail stays available during a feedback-catalogue outage and retries labels only', async () => {
+  const readReview = vi.spyOn(fixture.service, 'get');
+  const options = fixture.service.options;
+  let optionsUnavailable = true;
+  const readOptions = vi
+    .spyOn(fixture.service, 'options')
+    .mockImplementation((signal) =>
+      optionsUnavailable
+        ? Promise.reject(new ReviewFailure('unavailable'))
+        : options(signal),
+    );
+  await show(`/account/reviews/${sampleReview.reviewId}`);
+  expect(host.textContent).toContain('Overall: 5/5');
+  expect(host.textContent).toContain(
+    'Feedback labels are temporarily unavailable',
+  );
+  expect(host.textContent).toContain('Remove review');
+  expect(host.textContent).not.toContain('SERVICE_FOOD_DELICIOUS');
+  const calls = readReview.mock.calls.length;
+  const retry = Array.from(host.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Retry feedback labels',
+  )!;
+  optionsUnavailable = false;
+  await act(async () => retry.click());
+  expect(readReview.mock.calls).toHaveLength(calls);
+  expect(readOptions.mock.calls.length).toBeGreaterThan(1);
+  expect(host.textContent).toContain('Overall: 5/5');
+  expect(host.textContent).toContain('The food is delicious');
+});
+
+test('a stalled label catalogue does not hold the owned detail or its actions', async () => {
+  fixture.service.options = vi.fn(() => new Promise<never>(() => {}));
+  await show(`/account/reviews/${sampleReview.reviewId}`);
+  expect(host.textContent).toContain('Loading feedback labels');
+  expect(host.textContent).toContain('Overall: 5/5');
+  expect(host.textContent).toContain('Remove review');
+});
+
+test('a failed owned detail never exposes a review from a successful public catalogue', async () => {
+  fixture.service.get = vi.fn(async () => {
+    throw new ReviewFailure('not-found');
+  });
+  await show(`/account/reviews/${sampleReview.reviewId}`);
+  expect(host.textContent).toContain('not available to your account');
+  expect(host.textContent).not.toContain('Overall: 5/5');
+  expect(host.textContent).not.toContain('Remove review');
 });
