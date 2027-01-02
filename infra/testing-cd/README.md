@@ -290,6 +290,16 @@ the existing stack and requires the fixture probe before advancing the guest
 receipt. Pending or failed checks never deploy. The manual CI smoke is not a
 deployment.
 
+### Proposed rehearsal preparation only (#229/#388)
+
+This is the controller half of [ADR-006](../../docs/decisions/ADR-006-testing-rollback-rehearsal.md), for source review only. It does not authorize installation, a transfer, rehearsal or disposal of any hold. The current delivery account, key, signed protected-main CI proof and SSH operations remain unchanged.
+
+The proposal uses the existing root-owned `poll.env` to select `ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY=true` for one reviewed maintenance invocation, with the ordinary timer stopped and idle. Absent or `false` is the normal delivery mode; an invalid value refuses. With the existing controller lock and credentials, preparation queries the accepted revision and verifies the usual exact-main source and artifact chain. It requires an active (not bootstrap) baseline and candidate artifacts for all seven registry clients. The guest still has to establish the exact baseline manifest, all actual changed image IDs and the common compatible configuration. Artifact selection alone does not prove actual replacement.
+
+Preparation writes a separate hold in the existing private controller StateDirectory before signing or materializing the candidate. It retains the signed bundle and nonsecret proof identities locally, never calling ordinary transport submission. `prepared.json` records the exact candidate/base, manifest and signature SHA-256, and selected artifact identities once the retained bytes have been synchronized. A successful preparation is not a deployment receipt; the accepted guest revision remains unchanged. Neither normal polling nor another preparation can proceed while a complete, partial or unknown hold exists. No automatic path replaces, retries, deletes or disposes of that hold. An interrupted or uncertain result stays held.
+
+The prepared record is neither operator approval nor guest verification. A separately reviewed handoff must establish the protected guest request/disposition, exact-pair and all-seven checks before any transfer; no new transfer, signer or intake authority is provided here. Reverify freshness and the exact retained bytes before the operator chooses the candidate. Do not disable the preparation setting, resume the timer or release the controller hold until the existing authorized operator has separately reconciled the guest-side terminal/disposition (or a verified absence of guest enactment), and reviewed how to retain the record and resume ordinary delivery. If authority or state is uncertain, keep both sides held. Actual signed Testing evidence and the #389 decision remain open; #477 is still deferred.
+
 ## Provisioning checklist (do not activate during PR review)
 
 1. Merge after review and run the disposable integration rehearsal with fake
