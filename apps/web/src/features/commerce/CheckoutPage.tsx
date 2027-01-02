@@ -134,15 +134,19 @@ export function PaymentRecovery({
 }) {
   const { busy, error, run } = useAsyncAction();
   const [order, setOrder] = useState<Booking>();
+  const heading = useRef<HTMLHeadingElement>(null);
   const online = useOnline();
   const paymentConfig = usePaymentConfig(demo);
   const publishableKey = paymentConfig.key;
-  useEffect(() => {
+  const checkOrder = useCallback(() => {
     void run(async (signal) => {
       const current = await service.detail(bookingId, signal);
       if (!signal.aborted) setOrder(current);
     });
   }, [bookingId, service, run]);
+  useEffect(() => {
+    if (online && !busy && !order && error === undefined) checkOrder();
+  }, [online, busy, order, error, checkOrder]);
   function confirm() {
     const id = order?.paymentId;
     if (
@@ -163,20 +167,28 @@ export function PaymentRecovery({
         );
         if (status !== 'CAPTURED' && status !== 'FAILED')
           throw paymentPending();
-      } else if (demo)
-        await api('demo/payments/' + id + '/confirm', signal, {
-          purpose: 'BOOKING',
-        });
+      } else if (demo) {
+        try {
+          await api('demo/payments/' + id + '/confirm', signal, {
+            purpose: 'BOOKING',
+          });
+        } catch (cause) {
+          // The simulator may have confirmed the payment before the reply was lost.
+          if (!signal.aborted) setOrder(undefined);
+          throw cause;
+        }
+      }
       signal.throwIfAborted();
       navigate(orderLink(bookingId), true);
     });
   }
   return (
     <section className="rs-stay purchase-page">
-      <h1>
+      <h1 ref={heading} tabIndex={-1}>
         Check your <em>payment</em>
       </h1>
       {busy && <p role="status">Checking your original payment…</p>}
+      {!online && <OfflineState>Reconnect to check your payment.</OfflineState>}
       {order && (
         <p>
           {order.roomName} ·{' '}
@@ -211,13 +223,25 @@ export function PaymentRecovery({
         ) : (
           <p>This order no longer needs payment confirmation.</p>
         ))}
-      {error !== undefined && (
-        <p role="alert">
-          {error ||
-            'We couldn’t check the original order. Return to Trips and try again.'}
-        </p>
+      {error !== undefined && order && <p role="alert">{error}</p>}
+      {error !== undefined && !order && (
+        <div className="purchase-actions">
+          <p role="alert">
+            We couldn’t verify your payment status. Check the original order
+            again before taking another action.
+          </p>
+          <button
+            type="button"
+            className="rs-button rs-button--primary"
+            disabled={!online}
+            onClick={checkOrder}
+          >
+            Check order status
+          </button>
+        </div>
       )}
       <a href={orderLink(bookingId)}>Return to Trips</a>
+      <KeepFocus fallback={() => heading.current} />
     </section>
   );
 }
@@ -936,6 +960,9 @@ function QuoteReview({
             <QuoteCountdown key={quote.expiresAt} expiresAt={quote.expiresAt} />
           )}
           {!mustRefresh && refresh}
+          {mustRefresh && !online && (
+            <OfflineState>Reconnect to refresh your quote.</OfflineState>
+          )}
         </PriceSummary>
       )}
       {/* Not busy: the payment messages inside must be read while a request runs. */}

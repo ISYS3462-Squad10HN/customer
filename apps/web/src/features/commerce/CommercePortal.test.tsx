@@ -765,6 +765,10 @@ test('refresh sends nothing while offline', async () => {
   await act(async () => window.dispatchEvent(new Event('offline')));
   await click('Refresh quote');
   expect(calls('booking-quotes')).toHaveLength(1);
+  await act(async () => vi.advanceTimersByTime(600_000));
+  expect(host.textContent).toContain('Reconnect to refresh your quote.');
+  await click('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(1);
 });
 
 test('a failed quote refresh keeps focus in the payment step', async () => {
@@ -1384,6 +1388,60 @@ test('Trips links to Checkout and only Checkout confirms the original pending pa
   expect(calls('demo/payments/' + paymentId + '/confirm')).toHaveLength(1);
   expect(calls('bookings')).toHaveLength(0);
   expect(host.textContent).toContain('Awaiting provider approval');
+});
+
+test('a lost confirmation requires a fresh order read before another payment action', async () => {
+  const base = request.getMockImplementation()!;
+  const detailPath = 'bookings/' + bookingId;
+  const confirmPath = 'demo/payments/' + paymentId + '/confirm';
+  let settled = false;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/' + confirmPath) {
+      settled = true;
+      throw new Error('Response lost');
+    }
+    if (url === '/api/' + detailPath && !settled)
+      return json({
+        ...booking,
+        status: 'RECONCILING_PAYMENT',
+        paymentStatus: 'PROCESSING',
+      });
+    return base(url, init);
+  });
+  await mount('/checkout?reconcile=' + bookingId);
+  button('Confirm test payment').focus();
+  await click('Confirm test payment');
+  expect(host.textContent).not.toContain('Confirm test payment');
+  expect(host.textContent).toContain('couldn’t verify your payment status');
+  expect(document.activeElement).toBe(host.querySelector('h1'));
+  button('Check order status').focus();
+  await click('Check order status');
+  expect(document.activeElement).toBe(host.querySelector('h1'));
+  expect(host.textContent).toContain('no longer needs');
+  expect(calls(detailPath)).toHaveLength(2);
+  expect(calls(confirmPath)).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('an offline recovery waits for reconnect and retries only the order read', async () => {
+  const path = 'bookings/' + bookingId;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/' + path && calls(path).length === 1)
+      return json({}, 503);
+    return base(url, init);
+  });
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  await mount('/checkout?reconcile=' + bookingId);
+  expect(host.textContent).toContain('Reconnect to check your payment');
+  expect(calls(path)).toHaveLength(0);
+  online.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event('online')));
+  expect(calls(path)).toHaveLength(1);
+  await click('Check order status');
+  expect(calls(path)).toHaveLength(2);
+  expect(host.textContent).toContain('no longer needs');
+  expect(calls('bookings')).toHaveLength(0);
 });
 
 test('a resolved order in Checkout cannot be confirmed again', async () => {
