@@ -157,6 +157,78 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(result.stdout, "", result)
         self.assertIn(evidence, result.stderr)
 
+    def first_plan(self):
+        old = "d" * 40
+        releases = {name: {**self.policy["components"][name], "commit": SHA}
+                    for name in ("identity-service", "api-gateway", "web")}
+        # The approved ordinary scope is coordinated and may contain different source commits.
+        gateway = releases["api-gateway"]
+        gateway["commit"] = OTHER_SHA
+        tag = "api-gateway/" + gateway["version"]
+        record = {"component": "api-gateway", "version": gateway["version"], "commit": OTHER_SHA,
+                  "image": f"ghcr.io/{REPO.lower()}-api-gateway", "digest": gateway["digest"]}
+        self.api[self.key("git/ref/tags/" + tag)]["object"]["sha"] = OTHER_SHA
+        self.api[self.key(f"actions/runs/{gateway['run_id']}")]["head_sha"] = OTHER_SHA
+        self.api[self.key(f"actions/artifacts/{gateway['artifact_id']}")]["workflow_run"]["head_sha"] = OTHER_SHA
+        self.archive(gateway["artifact_id"], "component-release.json", record)
+        self.provenance[f"oci://{record['image']}@{record['digest']}"][-3] = OTHER_SHA
+        self.api[self.key(f"compare/{OTHER_SHA}...main?per_page=1")] = {
+            "status": "ahead", "merge_base_commit": {"sha": OTHER_SHA}}
+        for commit in (SHA, OTHER_SHA):
+            self.api[self.key(f"compare/{old}...{commit}?per_page=1")] = {
+                "status": "ahead", "merge_base_commit": {"sha": old}}
+        roles = {"backend-a": "identity-service", "backend-b": "identity-service",
+                 "infra": "api-gateway", "web": "web"}
+        self.policy = {"schema": 1, "repository": REPO, "baseline": "sign-in-route-absent",
+                       "expires_at": self.policy["expires_at"], "review": {
+                           "owner": "release-owner", "reviewer": "independent-reviewer",
+                           "reference": f"https://github.com/{REPO}/issues/207#issuecomment-1"},
+                       "releases": releases, "prior": {
+                           role: {"component": component, "version": "v0.0.1", "commit": old,
+                                  "image": f"ghcr.io/{REPO.lower()}-{component}",
+                                  "digest": "sha256:" + "f" * 64}
+                           for role, component in roles.items()}}
+        return ["--first-sign-in-plan", str(self.policy_file)]
+
+    def test_first_sign_in_plan_is_source_evidence_not_apply_or_review_authority(self):
+        flags = self.first_plan()
+        result = self.run_cli(flags=flags)
+        self.assertEqual(result.returncode, 0, result)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt, {"schema": 1, "kind": "first-sign-in-plan-source-evidence",
+                                   "repository": REPO, "plan_sha256": hashlib.sha256(
+                                       self.policy_file.read_bytes()).hexdigest(), "verified_releases": 3,
+                                   "approval_verified": False, "prior_state_verified": False,
+                                   "apply_authorized": False})
+        self.assertEqual(len(self.trace.read_text().splitlines()), 3)
+
+    def test_first_sign_in_plan_refuses_wrong_scope_or_pins_before_provenance(self):
+        flags = self.first_plan()
+        original = json.dumps(self.policy)
+        cases = [
+            ("mature baseline", lambda p: p.update(baseline="authenticated"), "scope"),
+            ("same reviewer", lambda p: p["review"].update(reviewer="RELEASE-OWNER"), "review"),
+            ("missing target", lambda p: p["prior"].pop("backend-b"), "exactly"),
+            ("wrong role", lambda p: p["prior"]["infra"].update(component="identity-service"), "prior"),
+            ("mismatched prior replicas", lambda p: p["prior"]["backend-b"].update(digest="sha256:" + "e"*64),
+             "mismatched prior Identity"),
+            ("duplicate release pin", lambda p: p["releases"]["web"].update(
+                run_id=p["releases"]["identity-service"]["run_id"]), "duplicate"),
+        ]
+        for label, change, reason in cases:
+            with self.subTest(label=label):
+                self.policy = json.loads(original)
+                change(self.policy)
+                self.refused(reason, flags=flags)
+                self.assertFalse(self.trace.exists())
+
+    def test_first_sign_in_plan_refuses_unsafe_policy_and_failed_provenance(self):
+        flags = self.first_plan()
+        self.refused("owner-only", flags=flags, mode=0o644)
+        pin = self.policy["releases"]["web"]
+        del self.provenance[f"oci://ghcr.io/{REPO.lower()}-web@{pin['digest']}"]
+        self.refused("OCI provenance check", flags=flags)
+
     def test_complete_annotated_and_lightweight_set(self):
         tag = "service-registry/v0.0.2"
         tag_sha = "c" * 40
