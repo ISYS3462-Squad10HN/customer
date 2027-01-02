@@ -110,19 +110,26 @@ Only the Testing operator should load these synthetic examples after the signed 
 BEGIN;
 SET LOCAL roomscanner.testing_event_catalogue = 'roomscanner-testing';
 \i engagement-catalogue.sql
-SELECT city_code, name, time_zone, start_date, end_date,
-       (statement_timestamp() AT TIME ZONE time_zone)::date AS local_today,
+WITH event_days AS (
+  SELECT event_id, city_code, name, time_zone, start_date, end_date,
+         statement_timestamp() AT TIME ZONE time_zone AS local_now
+  FROM regional_event
+  WHERE event_id BETWEEN '50800000-0000-4000-8000-000000000001' AND '50800000-0000-4000-8000-000000000006'
+    AND deleted_at IS NULL
+)
+SELECT city_code, name, time_zone, start_date, end_date, local_now::date AS local_today,
        (start_date - interval '2 months' - interval '1 day') AS cutoff_local,
-       end_date + 1 AS fixture_checkout,
        CASE
-         WHEN (statement_timestamp() AT TIME ZONE time_zone)::date > end_date THEN 'ended'
-         WHEN (statement_timestamp() AT TIME ZONE time_zone) <
-              start_date - interval '2 months' - interval '1 day' THEN 'deferred'
+         WHEN local_now::date > end_date THEN NULL
+         WHEN greatest(local_now::date, start_date) = end_date THEN end_date + 1
+         ELSE end_date
+       END AS fixture_checkout,
+       CASE
+         WHEN local_now::date > end_date THEN 'ended'
+         WHEN local_now < start_date - interval '2 months' - interval '1 day' THEN 'deferred'
          ELSE 'due now'
        END AS timing
-FROM regional_event
-WHERE event_id BETWEEN '50800000-0000-4000-8000-000000000001' AND '50800000-0000-4000-8000-000000000006'
-AND deleted_at IS NULL
+FROM event_days
 ORDER BY event_id;
 -- Review six nondeleted examples before choosing COMMIT or ROLLBACK.
 ```
@@ -131,7 +138,7 @@ The original Seoul control stays intact. Repeating the script preserves dates an
 
 Repeat the SELECT at rehearsal time immediately before favouriting. Six nondeleted rows prove catalogue replay only. Compare each event with its city-local clock, using the [scheduler](../../services/event-service/src/main/java/io/roomscanner/customer/event/domain/FavouriteSuggestionSchedule.java) and the [Testing provider](provider/FixtureEventSuggestions.java).
 
-- Use the Tokyo walk as ongoing only while local_today falls between start_date and end_date inclusive. Check the Seoul market has equal start and end dates and has not ended. The Testing provider includes the end night. For a future Tokyo printmaking event on 24–26 January the fixture checks three nights with checkout on 27 January.
+- Use the Tokyo walk as ongoing only while local_today falls between start_date and end_date inclusive. Check the Seoul market has equal start and end dates and has not ended. For future Tokyo printmaking on 24–26 January, the fixture checks two nights with checkout on 26 January. If first requested on the last event day (or for a one-day event), the fixture checks one night and checks out the following day. An ended event has no stay. These are local fixture checks, not paired Provider Portal evidence.
 - Only expect a deferred jazz or garden alert before local midnight one day before the start date minus two calendar months. From that cutoff through the end date an eligible favourite can trigger immediately. After the end date no new suggestion is due. A 3 January 2027 seed puts the jazz cutoff at 23 January 00:00 in Seoul. On 12 January the walk and one-day market have already ended.
 - Stop a required scenario if its dates no longer apply. Request a separately approved fresh fixture. Preserve existing IDs, dates, schedules and favourites. Do not reset the catalogue.
 

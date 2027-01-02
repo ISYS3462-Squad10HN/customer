@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -70,6 +71,34 @@ class FixtureEventSuggestionsTest {
     assertStatus("Parade", "JP", "JP-TYO", START, START, "SUCCESS");
     var today = START.minusDays(30);
     assertStatus("Expo", "JP", "JP-TYO", today.minusDays(3), today.plusDays(3), "SUCCESS");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "2027-01-24,2027-01-26,2027-01-23,2027-01-24,2027-01-26",
+    "2027-01-24,2027-01-26,2027-01-25,2027-01-25,2027-01-26",
+    "2027-01-24,2027-01-26,2027-01-26,2027-01-26,2027-01-27",
+    "2027-01-24,2027-01-24,2027-01-23,2027-01-24,2027-01-25"
+  })
+  void checkoutFollowsTheProviderRule(
+      LocalDate start, LocalDate end, LocalDate today, LocalDate arrival, LocalDate checkout) {
+    assertThat(FixtureEventSuggestions.stayFor(start, end, today))
+        .isEqualTo(new FixtureEventSuggestions.Stay(arrival, checkout));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"Tokyo,JP,JP-TYO", "Seoul,KR,KR-SEL"})
+  void anEndedEventReturnsNoProvidersAfterCityMidnight(String city, String country, String code) {
+    var end = LocalDate.of(2027, 1, 26);
+    var request =
+        new FixtureEventSuggestions.Request(
+            favourite, event, "Printmaking", city, country, code, end.minusDays(2), end);
+    var midnight = Instant.parse("2027-01-26T15:00:00Z");
+    var before = FixtureEventSuggestions.reply(request, code::equals, midnight.minusSeconds(1));
+    assertThat(before).containsEntry("status", "SUCCESS");
+    var after = FixtureEventSuggestions.reply(request, code::equals, midnight);
+    assertThat(after).containsEntry("status", "NO_AVAILABLE_PROVIDERS");
+    assertThat(after.get("topProviders")).isEqualTo(List.of());
   }
 
   @Test
