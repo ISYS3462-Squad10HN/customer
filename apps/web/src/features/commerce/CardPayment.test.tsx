@@ -432,6 +432,136 @@ test.each(['PRICE_CHANGED', 'QUOTE_EXPIRED'])(
 );
 
 test.each([
+  [502, 'PRICE_CHANGED'],
+  [504, 'QUOTE_EXPIRED'],
+  [429, 'OWNER_UNAVAILABLE'],
+  [503, 'OWNER_UNAVAILABLE'],
+  [409, 'OWNER_UNAVAILABLE'],
+  [422, 'PRICE_CHANGED'],
+])(
+  'a contradictory checkout answer (%s %s) keeps the original payment pending',
+  async (status, code) => {
+    await acceptQuote(true);
+    routes['/api/bookings'] = () =>
+      json({ code, message: 'Request a new price' }, status as number);
+    await click('Pay');
+
+    expect(host.textContent).toContain(
+      'Check the original order before trying again.',
+    );
+    expect(host.textContent).toContain('Payment may still be processing');
+    expect(host.textContent).not.toContain('Refresh quote');
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+
+    // Only the stored original quote may resolve the uncertain attempt.
+    routes[recovery] = () => json({ bookingId, paymentStatus: 'CAPTURED' });
+    await click('Recover original order');
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(1);
+    expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+  },
+);
+
+test('an unavailable checkout is recovered before any new price or payment', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () =>
+    json({ code: 'SERVICE_UNAVAILABLE', message: 'Checkout unavailable' }, 503);
+  await click('Pay');
+  expect(host.textContent).toContain('Checkout unavailable');
+  expect(host.textContent).toContain('Recover original order');
+  expect(host.textContent).not.toContain('Refresh quote');
+
+  routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+  await click('Recover original order');
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('booking-quotes')).toHaveLength(1);
+});
+
+test.each([
+  [400, 'VALIDATION_FAILED'],
+  [422, 'ROOM_UNAVAILABLE'],
+])(
+  'a declared validation refusal (%s %s) permits a manually refreshed original intent',
+  async (status, code) => {
+    await acceptQuote(true);
+    routes['/api/bookings'] = () =>
+      json({ code, message: 'Check your stay' }, status as number);
+    await click('Pay');
+
+    expect(host.textContent).toContain('Check your stay');
+    expect(host.textContent).not.toContain('Recover original order');
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+
+    const replacement = { ...quote, quoteId: crypto.randomUUID() };
+    routes[recovery] = () => json({ code: 'NOT_FOUND' }, 404);
+    routes['/api/booking-quotes'] = () => json(replacement);
+    await click('Refresh quote');
+    expect(sent('booking-quotes')[1].refreshOf).toBe(quoteId);
+    expect(button('Pay').getAttribute('aria-disabled')).toBe('true');
+    expect(calls('bookings')).toHaveLength(1);
+  },
+);
+
+test.each([
+  [400, null],
+  [422, null],
+  [402, null],
+  [404, null],
+  [400, 'ROOM_UNAVAILABLE'],
+  [422, 'VALIDATION_FAILED'],
+  [402, 'VALIDATION_FAILED'],
+  [404, 'QUOTE_NOT_FOUND'],
+])(
+  'an unknown checkout refusal (%s %s) never releases recovery',
+  async (status, code) => {
+    await acceptQuote(true);
+    routes['/api/bookings'] = () =>
+      code === null
+        ? new Response(null, { status: status as number })
+        : json({ code }, status as number);
+    await click('Pay');
+    expect(host.textContent).toContain('Recover original order');
+    expect(host.textContent).toContain(
+      'Check the original order before trying again.',
+    );
+    expect(host.textContent).not.toContain('Refresh quote');
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(0);
+
+    routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+    await click('Recover original order');
+    expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+  },
+);
+
+test('a typed checkout rate limit explains the wait without replaying payment', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () =>
+    new Response(JSON.stringify({ code: 'RATE_LIMITED', message: 'Limit' }), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'Retry-After': '25' },
+    });
+  await click('Pay');
+  expect(host.textContent).toContain(
+    'Too many attempts. Try again in 25 seconds.',
+  );
+  expect(host.textContent).toContain('Recover original order');
+  await act(async () => vi.advanceTimersByTime(30_000));
+  expect(calls('bookings')).toHaveLength(1);
+  expect(calls('booking-quotes')).toHaveLength(1);
+
+  routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+  await click('Recover original order');
+  expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
+  expect(calls('bookings')).toHaveLength(1);
+});
+
+test.each([
   json({}, 404),
   json({ bookingId, paymentStatus: 'unknown' }),
   json({}, 503),
