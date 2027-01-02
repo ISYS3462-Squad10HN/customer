@@ -93,6 +93,10 @@ const mount = async (path: string, signed = false) => {
       ),
     ),
   );
+  if (host.querySelector('#checkout-stay:not([hidden])')) {
+    await click('Continue to guests');
+    await click('Confirm guests and continue');
+  }
 };
 const card = {
   token: vi.fn<Card['token']>(),
@@ -639,6 +643,7 @@ test('checkout shows Stripe card fields instead of the simulator when a test key
     expect.any(HTMLElement),
     25950,
     'USD',
+    'checkout',
   );
   await click('Pay');
   expect(sent('bookings')[0]).toMatchObject({
@@ -738,7 +743,11 @@ test.each([false, true])(
       }),
     );
     await mount(checkout);
-    expect(document.activeElement).toBe(document.body);
+    expect(
+      document
+        .querySelector('#checkout-payment')
+        ?.contains(document.activeElement),
+    ).toBe(true);
     const retry = button('Load card form again');
     retry.focus();
     await click('Load card form again');
@@ -782,6 +791,7 @@ test('Premium pays the USD 100 order with the card form', async () => {
     expect.any(HTMLElement),
     10000,
     'USD',
+    undefined,
   );
   routes['/api/memberships/me'] = () =>
     json({

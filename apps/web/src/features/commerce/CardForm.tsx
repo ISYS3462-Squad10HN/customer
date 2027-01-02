@@ -135,11 +135,13 @@ export function CardForm({
   amountMinor,
   currency,
   onCard,
+  presentation,
 }: {
   publishableKey: string;
   amountMinor: number;
   currency: string;
   onCard: (card: Card | undefined) => void;
+  presentation?: 'checkout';
 }) {
   const field = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -147,7 +149,13 @@ export function CardForm({
   useEffect(() => {
     let current: Card | undefined;
     let active = true;
-    mountCard(publishableKey, field.current!, amountMinor, currency).then(
+    mountCard(
+      publishableKey,
+      field.current!,
+      amountMinor,
+      currency,
+      presentation,
+    ).then(
       (card) => {
         if (!active) return card.destroy();
         current = card;
@@ -161,7 +169,7 @@ export function CardForm({
       current?.destroy();
       onCard(undefined);
     };
-  }, [publishableKey, amountMinor, currency, onCard, attempt]);
+  }, [publishableKey, amountMinor, currency, onCard, presentation, attempt]);
   // The skeleton marks its own rows busy, so its label is read at once.
   return (
     <fieldset className="card-form">

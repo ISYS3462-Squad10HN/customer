@@ -13,6 +13,7 @@ import {
   type RoomDetailOutcome,
   type RoomSelection,
 } from '../discovery/roomList';
+import { searchHref } from '../discovery/searchCriteria';
 import { formatBookingMoney } from '../trips/model/bookingMoney';
 import type { Quote } from './commerceService';
 
@@ -23,19 +24,78 @@ const date = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 });
 
-export function CheckoutProgress() {
+export type CheckoutStep = 0 | 1 | 2;
+
+export function QuoteCountdown({ expiresAt }: { expiresAt: string }) {
+  const deadline = Date.parse(expiresAt);
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= deadline) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [deadline]);
+
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
   return (
-    <ol className="checkout-steps" aria-label="Booking progress">
-      <li>
-        <span aria-hidden="true">✓</span>Your selection
-      </li>
-      <li>
-        <span aria-hidden="true">✓</span>Your details
-      </li>
-      <li aria-current="step">
-        <span aria-hidden="true">3</span>Payment
-      </li>
-    </ol>
+    <p className="checkout-countdown">
+      <span>Price expires in</span>{' '}
+      <span role="timer" aria-label="Time left on this quote">
+        <span aria-hidden="true">
+          {minutes}:{String(remainder).padStart(2, '0')}
+        </span>
+        <span className="rs-visually-hidden">
+          {minutes} minutes and {remainder} seconds
+        </span>
+      </span>
+      <span className="checkout-countdown__note">
+        Your room is not reserved yet.
+      </span>
+    </p>
+  );
+}
+
+const checkoutSteps = [
+  { step: 0, label: 'Stay', id: 'checkout-stay' },
+  { step: 1, label: 'Guests', id: 'checkout-guests' },
+  { step: 2, label: 'Payment', id: 'checkout-payment' },
+] as const;
+
+export function CheckoutProgress({
+  current,
+  reached,
+  locked,
+  onStep,
+}: {
+  current: CheckoutStep;
+  reached: CheckoutStep;
+  locked: boolean;
+  onStep: (step: CheckoutStep) => void;
+}) {
+  return (
+    <nav aria-label="Checkout progress">
+      <ol className="checkout-steps">
+        {checkoutSteps.map(({ step, label, id }) => (
+          <li key={id}>
+            <button
+              type="button"
+              aria-current={current === step ? 'step' : undefined}
+              aria-controls={id}
+              disabled={locked || step > reached}
+              onClick={() => onStep(step)}
+            >
+              <span aria-hidden="true">{step + 1}</span>
+              {label}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
   );
 }
 
@@ -71,6 +131,9 @@ export function StayOverview({
   const nights = (Date.parse(end) - Date.parse(start)) / 86_400_000;
   return (
     <section className="checkout-stay" aria-label="Your selection">
+      <h2 className="checkout-section-title" tabIndex={-1}>
+        Review your stay
+      </h2>
       <div className="checkout-property">
         {photo && !photoFailed ? (
           <img
@@ -85,7 +148,7 @@ export function StayOverview({
           </span>
         )}
         <div>
-          <h2>{name || city}</h2>
+          <h3>{name || city}</h3>
           <p>
             {name && `${city}, `}
             {countryName(criteria.country)}
@@ -112,8 +175,11 @@ export function StayOverview({
           {nights} {nights === 1 ? 'night' : 'nights'} · {criteria.roomQuantity}{' '}
           {criteria.roomQuantity === 1 ? 'room' : 'rooms'}
         </strong>
-        <a href={roomDetailHref(providerId, roomId, criteria, branchId)}>
-          Review room details
+        <a
+          className="rs-button checkout-secondary"
+          href={roomDetailHref(providerId, roomId, criteria, branchId)}
+        >
+          Edit stay
         </a>
       </div>
     </section>
@@ -121,19 +187,31 @@ export function StayOverview({
 }
 
 export function GuestDetails({ selection }: { selection: RoomSelection }) {
-  const { adults, children } = selection.criteria;
+  const { criteria } = selection;
+  const { adults, children, roomQuantity } = criteria;
   return (
-    <section className="checkout-guests" aria-label="Your details">
-      <div>
-        <h2>Your details</h2>
-        <p>You’re signed in. You can track this booking in Trips.</p>
-      </div>
-      <strong>
-        {adults} {adults === 1 ? 'adult' : 'adults'}
-        {children
-          ? ` · ${children} ${children === 1 ? 'child' : 'children'}`
-          : ''}
-      </strong>
+    <section className="checkout-guests" aria-label="Guest details">
+      <h2 className="checkout-section-title" tabIndex={-1}>
+        Confirm your guests
+      </h2>
+      <dl className="checkout-guest-list">
+        <div>
+          <dt>Adults</dt>
+          <dd>{adults}</dd>
+        </div>
+        <div>
+          <dt>Children</dt>
+          <dd>{children}</dd>
+        </div>
+        <div>
+          <dt>Rooms</dt>
+          <dd>{roomQuantity}</dd>
+        </div>
+      </dl>
+      <p>Check that these counts match everyone travelling.</p>
+      <a className="rs-button checkout-secondary" href={searchHref(criteria)}>
+        Edit guests and rooms
+      </a>
     </section>
   );
 }
@@ -151,18 +229,21 @@ export function PriceSummary({
 }) {
   const { currency, amountMinor, discountAmountMinor } = quote;
   const beforeDiscount = amountMinor + discountAmountMinor;
+  const change =
+    previous &&
+    (previous.amountMinor !== amountMinor || previous.currency !== currency)
+      ? previous
+      : undefined;
   return (
     <section className="checkout-price" aria-label="Price summary">
       <h2 tabIndex={-1} ref={heading}>
-        {previous ? 'Review the new total' : 'Price summary'}
+        {change ? 'Review the new total' : 'Price summary'}
       </h2>
       <dl className="purchase-prices">
-        {previous && (
+        {change && (
           <div>
             <dt>Previous total</dt>
-            <dd>
-              {formatBookingMoney(previous.currency, previous.amountMinor)}
-            </dd>
+            <dd>{formatBookingMoney(change.currency, change.amountMinor)}</dd>
           </div>
         )}
         {discountAmountMinor > 0 && (

@@ -138,13 +138,21 @@ const signOutOf = async () => {
   await act(async () => navigate('/account'));
   await click('Sign out');
 };
-const mount = async (path: string) => {
+async function advanceCheckout() {
+  await click('Continue to guests');
+  await click('Confirm guests and continue');
+}
+
+const mount = async (path: string, advance = true) => {
   history.replaceState(null, '', path);
   await act(async () =>
     root.render(
       <CommercePortal pages={{ favourites: () => <h1>Saved events</h1> }} />,
     ),
   );
+  if (advance && host.querySelector('#checkout-stay:not([hidden])')) {
+    await advanceCheckout();
+  }
 };
 beforeEach(() => {
   document.body.append(host);
@@ -432,6 +440,7 @@ test('a signed-out stay returns through the shell and only its explicitly accept
   await mount('/sign-in?returnTo=' + encodeURIComponent(checkout));
   await signInThroughForm('guest-a');
   expect(location.pathname).toBe('/checkout');
+  await advanceCheckout();
   expect(JSON.parse(calls('booking-quotes')[0]!.body as string)).toEqual(stay);
   expect(host.textContent).toMatch(/USD\s259.50/);
   await click('Pay');
@@ -609,7 +618,9 @@ test('a dropped 202 recovers the same booking even if Discovery is down on reloa
   expect(host.textContent).toContain('Payment may still be processing');
   expect(host.textContent).not.toContain('Your order');
   expect(host.querySelector('select')).toBeNull();
-  expect(host.textContent).toContain('2 adults');
+  expect(host.querySelector('#checkout-guests')?.textContent).toMatch(
+    /Adults2/,
+  );
   expect(Object.values(sessionStorage)).toEqual([quoteId]);
 
   act(() => root.unmount());
@@ -698,16 +709,25 @@ test.each([
     expect(document.activeElement?.textContent).toBe('Payment');
     button('Refresh quote').focus();
     await click('Refresh quote');
-    expect(document.activeElement?.textContent).toBe('Review the new total');
+    expect(document.activeElement?.textContent).toBe('Price summary');
   },
 );
 
 test('a quote that expires moves focus only when it removes the focused control', async () => {
   const minutes = 10 * 60 * 1000;
   await mount(checkout);
+  const timer = host.querySelector('[role="timer"]');
+  expect(timer?.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+    '10:00',
+  );
+  await act(async () => vi.advanceTimersByTime(1500));
+  expect(timer?.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+    '9:59',
+  );
   host.querySelector<HTMLInputElement>('[type=checkbox]')!.focus();
-  await act(async () => vi.advanceTimersByTime(minutes));
+  await act(async () => vi.advanceTimersByTime(minutes - 1500));
   expect(host.textContent).toContain('This quote expired.');
+  expect(host.querySelector('[role="timer"]')).toBeNull();
   expect(document.activeElement?.textContent).toBe('Payment');
 
   act(() => root.unmount());
@@ -734,7 +754,8 @@ test('a refreshed quote does not take focus from another control', async () => {
   await act(async () =>
     answer(json({ ...quote, quoteId: crypto.randomUUID() })),
   );
-  expect(host.textContent).toContain('Review the new total');
+  expect(host.textContent).toContain('Price summary');
+  expect(host.textContent).not.toContain('Previous total');
   expect(document.activeElement).toBe(trips);
 });
 
@@ -1268,6 +1289,7 @@ test('a session change clears the previous user’s delayed order and offline pr
   );
   await signInThroughForm('guest-b');
   expect(location.pathname).toBe('/checkout');
+  await advanceCheckout();
   await accept();
   vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
   act(() => {
@@ -1355,11 +1377,17 @@ test('invalid stay rejected locally and a malformed quote cannot be accepted', a
   await mount(checkout + '&children=-1');
   expect(host.textContent).toContain('Choose valid dates');
   expect(calls('booking-quotes')).toHaveLength(0);
-  request
-    .mockResolvedValueOnce(json({}))
-    .mockResolvedValueOnce(json({}))
-    .mockResolvedValueOnce(json({ ...quote, amountMinor: -1 }));
+  let malformed = true;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/booking-quotes' && malformed) {
+      malformed = false;
+      return json({ ...quote, amountMinor: -1 });
+    }
+    return base(url, init);
+  });
   await act(async () => navigate(checkout));
+  await advanceCheckout();
   expect(host.textContent).toContain('The price could not be verified');
   await click('Retry quote');
   expect(host.querySelector('[type=checkbox]')).not.toBeNull();
@@ -1411,6 +1439,7 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
   await act(async () =>
     navigate(checkout + '&branchId=' + branch + '&retry=1'),
   );
+  await advanceCheckout();
   expect(host.textContent).toContain('We couldn’t confirm this room right now');
   expect(calls('booking-quotes')).toHaveLength(0);
 
@@ -1509,12 +1538,37 @@ test('a retry that finds the room moved leaves focus on the way out', async () =
   expect(document.activeElement?.textContent).toBe('Find a room');
 });
 
-test('one-page checkout shows stay, quoted savings and payment in reading order without collecting identity again', async () => {
-  await mount(checkout);
+test('checkout reviews the stay and confirms guests before showing the quote', async () => {
+  await mount(checkout, false);
   const page = host.querySelector('.stay-checkout')!;
-  expect(page.querySelector('[aria-current="step"]')?.textContent).toContain(
-    'Payment',
-  );
+  const progress = page.querySelector('[aria-label="Checkout progress"]')!;
+  const section = (id: string) =>
+    page.querySelector<HTMLElement>('#checkout-' + id)!;
+  expect(section('stay').hidden).toBe(false);
+  expect(section('guests').hidden).toBe(true);
+  expect(section('payment').hidden).toBe(true);
+  expect(calls('booking-quotes')).toHaveLength(0);
+  await click('Continue to guests');
+  expect(document.activeElement?.textContent).toBe('Confirm your guests');
+  expect(calls('booking-quotes')).toHaveLength(0);
+  await click('Confirm guests and continue');
+  expect(section('guests').hidden).toBe(true);
+  expect(section('payment').hidden).toBe(false);
+  expect(calls('booking-quotes')).toHaveLength(1);
+  for (const [name, id] of [
+    ['Stay', 'stay'],
+    ['Guests', 'guests'],
+    ['Payment', 'payment'],
+  ] as const) {
+    const control = progress.querySelector<HTMLButtonElement>(
+      `button[aria-controls="checkout-${id}"]`,
+    )!;
+    await act(async () => control.click());
+    expect(control.textContent).toContain(name);
+    expect(section(id).hidden).toBe(false);
+    expect(control.getAttribute('aria-current')).toBe('step');
+  }
+  expect(calls('booking-quotes')).toHaveLength(1);
   const selection = page.querySelector('[aria-label="Your selection"]')!;
   expect(selection.textContent).toContain('Check-in');
   expect(selection.textContent).toContain('Check-out');
@@ -1522,7 +1576,8 @@ test('one-page checkout shows stay, quoted savings and payment in reading order 
   expect(selection.querySelectorAll('time')).toHaveLength(2);
   const price = page.querySelector('[aria-label="Price summary"]')!;
   expect(price.textContent).toMatch(/USD\s269\.50.*−USD\s10\.00.*USD\s259\.50/);
-  expect(page.textContent).toContain('2 adults');
+  const guestDetails = page.querySelector('[aria-label="Guest details"]')!;
+  expect(guestDetails.textContent).toMatch(/Adults2Children0Rooms1/);
   expect(page.textContent).toContain('Payment does not guarantee confirmation');
   expect(page.textContent).not.toContain('guest-a');
   expect(page.querySelector('input:not([type=checkbox])')).toBeNull();
