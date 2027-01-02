@@ -1,5 +1,26 @@
-import type { Stripe } from '@stripe/stripe-js';
+import type { Stripe, StripeElementsOptionsMode } from '@stripe/stripe-js';
 import { loadStripe } from '@stripe/stripe-js/pure';
+
+const checkoutPresentation = {
+  locale: 'en',
+  appearance: {
+    theme: 'stripe',
+    variables: {
+      colorPrimary: '#09564f',
+      colorText: '#132f32',
+      colorTextSecondary: '#516669',
+      colorBackground: '#ffffff',
+      fontFamily: 'system-ui, sans-serif',
+      fontSizeBase: '16px',
+      borderRadius: '12px',
+      spacingUnit: '4px',
+    },
+    rules: {
+      '.Input': { borderColor: '#93aaa6', boxShadow: 'none' },
+      '.Label': { fontWeight: '600' },
+    },
+  },
+} satisfies Pick<StripeElementsOptionsMode, 'locale' | 'appearance'>;
 
 /** Stripe's hosted card fields. Card numbers stay inside Stripe's frames, never in this app. */
 export type Card = {
@@ -15,6 +36,7 @@ export async function mountCard(
   field: HTMLElement,
   amountMinor: number,
   currency: string,
+  presentation?: 'checkout',
 ): Promise<Card> {
   const stripe = await load(publishableKey);
   // The amount only drives the form's display; the server charges the order's stored total.
@@ -24,6 +46,7 @@ export async function mountCard(
     currency: currency.toLowerCase(),
     // StripePaymentAdapter must allow the same types, or Stripe refuses the token.
     allowedPaymentMethodTypes: ['card'],
+    ...(presentation === 'checkout' ? checkoutPresentation : undefined),
   });
   const element = elements.create('payment');
   element.mount(field);

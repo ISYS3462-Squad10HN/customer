@@ -138,13 +138,21 @@ const signOutOf = async () => {
   await act(async () => navigate('/account'));
   await click('Sign out');
 };
-const mount = async (path: string) => {
+async function advanceCheckout() {
+  await click('Continue to guests');
+  await click('Confirm guests and continue');
+}
+
+const mount = async (path: string, advance = true) => {
   history.replaceState(null, '', path);
   await act(async () =>
     root.render(
       <CommercePortal pages={{ favourites: () => <h1>Saved events</h1> }} />,
     ),
   );
+  if (advance && host.querySelector('#checkout-stay:not([hidden])')) {
+    await advanceCheckout();
+  }
 };
 beforeEach(() => {
   document.body.append(host);
@@ -432,6 +440,7 @@ test('a signed-out stay returns through the shell and only its explicitly accept
   await mount('/sign-in?returnTo=' + encodeURIComponent(checkout));
   await signInThroughForm('guest-a');
   expect(location.pathname).toBe('/checkout');
+  await advanceCheckout();
   expect(JSON.parse(calls('booking-quotes')[0]!.body as string)).toEqual(stay);
   expect(host.textContent).toMatch(/USD\s259.50/);
   await click('Pay');
@@ -609,7 +618,9 @@ test('a dropped 202 recovers the same booking even if Discovery is down on reloa
   expect(host.textContent).toContain('Payment may still be processing');
   expect(host.textContent).not.toContain('Your order');
   expect(host.querySelector('select')).toBeNull();
-  expect(host.textContent).toContain('2 adults');
+  expect(host.querySelector('#checkout-guests')?.textContent).toMatch(
+    /Adults2/,
+  );
   expect(Object.values(sessionStorage)).toEqual([quoteId]);
 
   act(() => root.unmount());
@@ -698,16 +709,25 @@ test.each([
     expect(document.activeElement?.textContent).toBe('Payment');
     button('Refresh quote').focus();
     await click('Refresh quote');
-    expect(document.activeElement?.textContent).toBe('Review the new total');
+    expect(document.activeElement?.textContent).toBe('Price summary');
   },
 );
 
 test('a quote that expires moves focus only when it removes the focused control', async () => {
   const minutes = 10 * 60 * 1000;
   await mount(checkout);
+  const timer = host.querySelector('[role="timer"]');
+  expect(timer?.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+    '10:00',
+  );
+  await act(async () => vi.advanceTimersByTime(1500));
+  expect(timer?.querySelector('[aria-hidden="true"]')?.textContent).toBe(
+    '9:59',
+  );
   host.querySelector<HTMLInputElement>('[type=checkbox]')!.focus();
-  await act(async () => vi.advanceTimersByTime(minutes));
+  await act(async () => vi.advanceTimersByTime(minutes - 1500));
   expect(host.textContent).toContain('This quote expired.');
+  expect(host.querySelector('[role="timer"]')).toBeNull();
   expect(document.activeElement?.textContent).toBe('Payment');
 
   act(() => root.unmount());
@@ -734,7 +754,8 @@ test('a refreshed quote does not take focus from another control', async () => {
   await act(async () =>
     answer(json({ ...quote, quoteId: crypto.randomUUID() })),
   );
-  expect(host.textContent).toContain('Review the new total');
+  expect(host.textContent).toContain('Price summary');
+  expect(host.textContent).not.toContain('Previous total');
   expect(document.activeElement).toBe(trips);
 });
 
@@ -836,6 +857,42 @@ test('refresh recovers a checkout already claimed in another tab', async () => {
   expect(host.querySelector('a[href="' + order + '"]')).not.toBeNull();
   expect(calls('bookings')).toHaveLength(0);
   expect(Object.values(sessionStorage)).toEqual([quoteId]);
+});
+
+test('a concurrent claim takes the customer out of an open editor and back to the original order', async () => {
+  await mount(checkout);
+  let reply!: (response: Response) => void;
+  request
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(json(receipt));
+  await click('Refresh quote');
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-controls="checkout-guests"]',
+      )!
+      .click(),
+  );
+  checkoutDialog('#checkout-guests dialog');
+  await click('Edit guests and rooms');
+  expect(host.querySelector('dialog[open]')).not.toBeNull();
+  await act(async () => reply(json({ code: 'CHECKOUT_IN_PROGRESS' }, 409)));
+  expect(host.querySelector('dialog[open]')).toBeNull();
+  expect(
+    host
+      .querySelector('#checkout-payment:not([hidden]) a')
+      ?.getAttribute('href'),
+  ).toBe(order);
+  expect(
+    host.querySelector('#checkout-payment')?.contains(document.activeElement),
+  ).toBe(true);
+  expect(calls('demo/recover?quoteId=' + quoteId)).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(0);
 });
 
 test('a pending 202 opens the original payment in Trips without resubmission', async () => {
@@ -1268,6 +1325,7 @@ test('a session change clears the previous user’s delayed order and offline pr
   );
   await signInThroughForm('guest-b');
   expect(location.pathname).toBe('/checkout');
+  await advanceCheckout();
   await accept();
   vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
   act(() => {
@@ -1355,11 +1413,17 @@ test('invalid stay rejected locally and a malformed quote cannot be accepted', a
   await mount(checkout + '&children=-1');
   expect(host.textContent).toContain('Choose valid dates');
   expect(calls('booking-quotes')).toHaveLength(0);
-  request
-    .mockResolvedValueOnce(json({}))
-    .mockResolvedValueOnce(json({}))
-    .mockResolvedValueOnce(json({ ...quote, amountMinor: -1 }));
+  let malformed = true;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/booking-quotes' && malformed) {
+      malformed = false;
+      return json({ ...quote, amountMinor: -1 });
+    }
+    return base(url, init);
+  });
   await act(async () => navigate(checkout));
+  await advanceCheckout();
   expect(host.textContent).toContain('The price could not be verified');
   await click('Retry quote');
   expect(host.querySelector('[type=checkbox]')).not.toBeNull();
@@ -1411,6 +1475,7 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
   await act(async () =>
     navigate(checkout + '&branchId=' + branch + '&retry=1'),
   );
+  await advanceCheckout();
   expect(host.textContent).toContain('We couldn’t confirm this room right now');
   expect(calls('booking-quotes')).toHaveLength(0);
 
@@ -1509,12 +1574,37 @@ test('a retry that finds the room moved leaves focus on the way out', async () =
   expect(document.activeElement?.textContent).toBe('Find a room');
 });
 
-test('one-page checkout shows stay, quoted savings and payment in reading order without collecting identity again', async () => {
-  await mount(checkout);
+test('checkout reviews the stay and confirms guests before showing the quote', async () => {
+  await mount(checkout, false);
   const page = host.querySelector('.stay-checkout')!;
-  expect(page.querySelector('[aria-current="step"]')?.textContent).toContain(
-    'Payment',
-  );
+  const progress = page.querySelector('[aria-label="Checkout progress"]')!;
+  const section = (id: string) =>
+    page.querySelector<HTMLElement>('#checkout-' + id)!;
+  expect(section('stay').hidden).toBe(false);
+  expect(section('guests').hidden).toBe(true);
+  expect(section('payment').hidden).toBe(true);
+  expect(calls('booking-quotes')).toHaveLength(0);
+  await click('Continue to guests');
+  expect(document.activeElement?.textContent).toBe('Confirm your guests');
+  expect(calls('booking-quotes')).toHaveLength(0);
+  await click('Confirm guests and continue');
+  expect(section('guests').hidden).toBe(true);
+  expect(section('payment').hidden).toBe(false);
+  expect(calls('booking-quotes')).toHaveLength(1);
+  for (const [name, id] of [
+    ['Stay', 'stay'],
+    ['Guests', 'guests'],
+    ['Payment', 'payment'],
+  ] as const) {
+    const control = progress.querySelector<HTMLButtonElement>(
+      `button[aria-controls="checkout-${id}"]`,
+    )!;
+    await act(async () => control.click());
+    expect(control.textContent).toContain(name);
+    expect(section(id).hidden).toBe(false);
+    expect(control.getAttribute('aria-current')).toBe('step');
+  }
+  expect(calls('booking-quotes')).toHaveLength(1);
   const selection = page.querySelector('[aria-label="Your selection"]')!;
   expect(selection.textContent).toContain('Check-in');
   expect(selection.textContent).toContain('Check-out');
@@ -1522,7 +1612,8 @@ test('one-page checkout shows stay, quoted savings and payment in reading order 
   expect(selection.querySelectorAll('time')).toHaveLength(2);
   const price = page.querySelector('[aria-label="Price summary"]')!;
   expect(price.textContent).toMatch(/USD\s269\.50.*−USD\s10\.00.*USD\s259\.50/);
-  expect(page.textContent).toContain('2 adults');
+  const guestDetails = page.querySelector('[aria-label="Guest details"]')!;
+  expect(guestDetails.textContent).toMatch(/Adults2Children0Rooms1/);
   expect(page.textContent).toContain('Payment does not guarantee confirmation');
   expect(page.textContent).not.toContain('guest-a');
   expect(page.querySelector('input:not([type=checkbox])')).toBeNull();
@@ -1797,4 +1888,141 @@ test('a refused booking stays in recovery after Identity renews the session with
   expect(calls('bookings')).toHaveLength(1);
   expect(button('Recover original order').disabled).toBe(false);
   expect(host.textContent).not.toContain('Your session ended');
+});
+
+function checkoutDialog(selector: string) {
+  const dialog = host.querySelector<HTMLDialogElement>(selector)!;
+  dialog.showModal = () => dialog.setAttribute('open', '');
+  dialog.close = () => {
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+  };
+  return dialog;
+}
+
+test('changing stay dates never leaves the selected hotel, room or branch and replaces the stale quote', async () => {
+  const branchId = '01a1f640-bc00-7aaa-8aaa-0c2ace5710e9';
+  const path = checkout + '&branchId=' + branchId;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (url, init) => {
+    if (url.startsWith('/api/providers/') && url.includes('/rooms/'))
+      return json({
+        providerId: stay.providerId,
+        roomId: stay.roomId,
+        branchId,
+        roomName: 'Double',
+        roomType: 'DOUBLE_BED',
+        stockBasis: 'STAY_AVAILABILITY',
+        discountPolicy: null,
+        images: [],
+        amenities: [],
+        pricePerNight: 95,
+        availableQuantity: 3,
+      });
+    return base(url, init);
+  });
+  await mount(path);
+  await accept();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-controls="checkout-stay"]',
+      )!
+      .click(),
+  );
+  const dialog = checkoutDialog('#checkout-stay dialog');
+  await click('Change dates');
+  await act(async () =>
+    dialog
+      .querySelector<HTMLButtonElement>('[data-date="2027-01-13"]')!
+      .click(),
+  );
+  await act(async () =>
+    dialog
+      .querySelector<HTMLButtonElement>('[data-date="2027-01-16"]')!
+      .click(),
+  );
+  await click('Save dates');
+  const query = new URLSearchParams(location.search);
+  expect(location.pathname).toBe('/checkout');
+  for (const [key, value] of Object.entries({
+    ...stay,
+    checkInDate: '2027-01-13',
+    checkOutDate: '2027-01-16',
+    branchId,
+  }))
+    expect(query.get(key)).toBe(String(value));
+  expect(document.activeElement?.textContent).toBe('Review your stay');
+  expect(calls('booking-quotes')).toHaveLength(1);
+  await advanceCheckout();
+  expect(JSON.parse(String(calls('booking-quotes')[1]!.body))).toMatchObject({
+    ...stay,
+    checkInDate: '2027-01-13',
+    checkOutDate: '2027-01-16',
+  });
+  expect(
+    host.querySelector<HTMLInputElement>('[type="checkbox"]')?.checked,
+  ).toBe(false);
+  expect(calls('bookings')).toHaveLength(0);
+});
+
+test('party edits are explicit: cancel and no-op preserve terms, invalid counts keep the draft, saving reprices the same room', async () => {
+  await mount(checkout);
+  await accept();
+  const nav = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `button[aria-controls="checkout-${id}"]`,
+    )!;
+  await act(async () => nav('guests').click());
+  const dialog = checkoutDialog('#checkout-guests dialog');
+  const field = (name: string) =>
+    dialog.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  await click('Edit guests and rooms');
+  expect(document.activeElement).toBe(field('adults'));
+  field('adults').value = '5';
+  await act(async () =>
+    dialog.querySelector<HTMLButtonElement>('button[type=button]')!.click(),
+  );
+  await click('Edit guests and rooms');
+  expect(field('adults').value).toBe('2');
+  const before = location.href;
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  expect(location.href).toBe(before);
+  await act(async () => nav('payment').click());
+  expect(host.querySelector<HTMLInputElement>('[type=checkbox]')!.checked).toBe(
+    true,
+  );
+  await act(async () => nav('guests').click());
+  await click('Edit guests and rooms');
+  field('roomQuantity').value = '5';
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  expect(dialog.open).toBe(true);
+  expect(document.activeElement).toBe(field('roomQuantity'));
+  expect(field('roomQuantity').getAttribute('aria-invalid')).toBe('true');
+  field('adults').value = '3';
+  field('children').value = '1';
+  field('roomQuantity').value = '2';
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  const query = new URLSearchParams(location.search);
+  for (const [key, value] of Object.entries({
+    ...stay,
+    adults: 3,
+    children: 1,
+    roomQuantity: 2,
+  }))
+    expect(query.get(key)).toBe(String(value));
+  expect(location.pathname).toBe('/checkout');
+  expect(document.activeElement?.textContent).toBe('Confirm your guests');
+  expect(calls('booking-quotes')).toHaveLength(1);
+  await click('Confirm guests and continue');
+  expect(JSON.parse(String(calls('booking-quotes')[1]!.body))).toMatchObject({
+    ...stay,
+    adults: 3,
+    children: 1,
+    roomQuantity: 2,
+  });
+  expect(host.querySelector<HTMLInputElement>('[type=checkbox]')?.checked).toBe(
+    false,
+  );
+  expect(calls('bookings')).toHaveLength(0);
 });

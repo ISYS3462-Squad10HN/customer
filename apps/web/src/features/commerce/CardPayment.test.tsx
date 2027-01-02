@@ -93,6 +93,10 @@ const mount = async (path: string, signed = false) => {
       ),
     ),
   );
+  if (host.querySelector('#checkout-stay:not([hidden])')) {
+    await click('Continue to guests');
+    await click('Confirm guests and continue');
+  }
 };
 const card = {
   token: vi.fn<Card['token']>(),
@@ -639,6 +643,7 @@ test('checkout shows Stripe card fields instead of the simulator when a test key
     expect.any(HTMLElement),
     25950,
     'USD',
+    'checkout',
   );
   await click('Pay');
   expect(sent('bookings')[0]).toMatchObject({
@@ -738,7 +743,11 @@ test.each([false, true])(
       }),
     );
     await mount(checkout);
-    expect(document.activeElement).toBe(document.body);
+    expect(
+      document
+        .querySelector('#checkout-payment')
+        ?.contains(document.activeElement),
+    ).toBe(true);
     const retry = button('Load card form again');
     retry.focus();
     await click('Load card form again');
@@ -782,6 +791,7 @@ test('Premium pays the USD 100 order with the card form', async () => {
     expect.any(HTMLElement),
     10000,
     'USD',
+    undefined,
   );
   routes['/api/memberships/me'] = () =>
     json({
@@ -1159,4 +1169,62 @@ test('opening an already declined Premium payment does not move focus', async ()
   await settle();
   expect(host.textContent).toContain('The payment was declined.');
   expect(document.activeElement).not.toBe(button('Buy Premium'));
+});
+
+test('offline remount keeps the original order on Payment through reconnection and explicit recovery', async () => {
+  await acceptQuote(true);
+  routes['/api/bookings'] = () => {
+    throw new Error('lost');
+  };
+  await click('Pay');
+  const connection = vi
+    .spyOn(navigator, 'onLine', 'get')
+    .mockReturnValue(false);
+  try {
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await mount(checkout, true);
+    const progress = (id: string) =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-controls="checkout-${id}"]`,
+      )!;
+    expect(progress('stay').disabled).toBe(true);
+    expect(progress('guests').disabled).toBe(true);
+    expect(progress('payment').disabled).toBe(false);
+    await act(async () => {
+      progress('guests').click();
+      progress('stay').click();
+    });
+    expect(host.querySelector<HTMLElement>('#checkout-payment')?.hidden).toBe(
+      false,
+    );
+    expect(host.textContent).toContain(
+      'Reconnect to check your original order.',
+    );
+    expect(button('Recover original order').getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(0);
+    routes[recovery] = () => json({ code: 'UNAVAILABLE' }, 503);
+    connection.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(progress('payment').getAttribute('aria-current')).toBe('step');
+    expect(button('Recover original order').closest('[hidden]')).toBeNull();
+    expect(button('Recover original order').getAttribute('aria-disabled')).toBe(
+      'false',
+    );
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(1);
+    routes[recovery] = () => json({ bookingId, paymentStatus: 'PROCESSING' });
+    await click('Recover original order');
+    expect(
+      host.querySelector('a[href="' + order + '"]')?.closest('[hidden]'),
+    ).toBeNull();
+    expect(calls('bookings/recovery?quoteId=' + quoteId)).toHaveLength(2);
+    expect(calls('bookings')).toHaveLength(1);
+    expect(calls('booking-quotes')).toHaveLength(1);
+  } finally {
+    connection.mockRestore();
+  }
 });

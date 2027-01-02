@@ -42,6 +42,19 @@ test('returns a one-time confirmation token for valid card details', async () =>
   expect(stripe.createConfirmationToken).toHaveBeenCalledWith({ elements });
 });
 
+test('styles hosted checkout fields and matches the checkout language', async () => {
+  await mountCard('pk_test_1', field, 100, 'USD', 'checkout');
+  expect(stripe.elements).toHaveBeenCalledWith(
+    expect.objectContaining({
+      locale: 'en',
+      allowedPaymentMethodTypes: ['card'],
+      appearance: expect.objectContaining({
+        variables: expect.objectContaining({ colorPrimary: '#09564f' }),
+      }),
+    }),
+  );
+});
+
 test('reports invalid card details without creating a token', async () => {
   elements.submit.mockResolvedValue({ error: { message: 'Card incomplete.' } });
   const card = await mountCard('pk_test_1', field, 100, 'USD');
