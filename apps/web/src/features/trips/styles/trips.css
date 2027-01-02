@@ -198,3 +198,28 @@
 .trips-page :is(button, a, [tabindex]) {
   scroll-margin-block-start: 8rem;
 }
+
+.trips-cancellation,
+.trips-cancellation-dialog[open] {
+  display: grid;
+  justify-items: start;
+  gap: var(--rs-space-3);
+}
+.trips-cancellation-dialog {
+  inline-size: min(28rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  box-sizing: border-box;
+  padding: var(--rs-space-4);
+  border: 1px solid var(--rs-color-border);
+  border-radius: var(--rs-radius);
+  background: var(--rs-color-surface);
+  color: inherit;
+}
+.trips-cancellation-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.trips-cancellation-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2);
+}

@@ -1,6 +1,7 @@
 import {
   createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -12,8 +13,10 @@ import type { BookingService } from '../services/bookingService';
 import { useBookingRead } from '../hooks/useBookingRead';
 import { formatBookingMoney } from '../model/bookingMoney';
 import { reviewStatus } from '../model/bookingStatus';
+import { OwnedBookingStates } from './OwnedBookingStates';
 import { BookingStates } from './BookingStates';
 import { ReadStatus } from './ReadStatus';
+import { TripCancellation, TripCancellationContext } from './TripCancellation';
 import { LoadingState } from '../../../shared/ui/StateView';
 import { flyTo } from '../../../shared/headless/motion';
 import { setBadge } from '../../../shared/headless/navBadges';
@@ -27,6 +30,10 @@ export type TripActionProps = {
 export const TripActions = createContext<ComponentType<TripActionProps> | null>(
   null,
 );
+
+// A normal portal supplies payment recovery separately; demo actions replace both.
+export const TripPaymentAction =
+  createContext<ComponentType<TripActionProps> | null>(null);
 
 // Focus the persistent heading before the read removes a refresh or retry button.
 export function focusBeforeRefresh(
@@ -71,6 +78,8 @@ export function TripDetails({
     booking.pmsBookingId == null &&
     booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
+  const cancellation = useContext(TripCancellationContext);
+  const hasActionOverride = useContext(TripActions) !== null;
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   // Celebrate only a confirmation a read has just shown, never a click or a receipt.
   const lastStatus = useRef<Booking['status']>(undefined);
@@ -92,12 +101,9 @@ export function TripDetails({
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
+  // Only the retained status is busy while a read runs, so the heading stays live.
   return (
-    <section
-      className="trips-panel"
-      aria-label="Order details"
-      aria-busy={loading}
-    >
+    <section className="trips-panel" aria-label="Order details">
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
           Order details
@@ -106,10 +112,13 @@ export function TripDetails({
           Close details
         </button>
       </div>
-      {loading && <LoadingState label="Checking latest order status…" />}
+      <LoadingState loading={loading} label="Checking latest order status…" />
       {error && <ReadStatus error={error} retry={refresh} />}
       {retainedValue && (
-        <div className="trips-retained-details">
+        <div
+          className="trips-retained-details"
+          aria-busy={loading || undefined}
+        >
           <p>Showing the last valid order status.</p>
           <h3>{retainedValue.providerName || 'Accommodation'}</h3>
           <BookingStates booking={retainedValue} />
@@ -124,7 +133,10 @@ export function TripDetails({
       {booking && (
         <>
           <h3>{booking.providerName || 'Accommodation'}</h3>
-          <BookingStates booking={booking} />
+          <OwnedBookingStates
+            booking={booking}
+            request={hasActionOverride ? undefined : cancellation?.request}
+          />
           <dl className="trips-detail-grid">
             <div>
               <dt>CP order ID</dt>
@@ -180,8 +192,34 @@ export function TripDetails({
       )}
       <TripActions.Consumer>
         {(Actions) =>
-          Actions && (
+          Actions ? (
             <Actions booking={booking} refresh={refresh} retry={retry} />
+          ) : (
+            <>
+              <TripPaymentAction.Consumer>
+                {(PaymentAction) =>
+                  PaymentAction && (
+                    <PaymentAction
+                      booking={booking}
+                      refresh={refresh}
+                      retry={retry}
+                    />
+                  )
+                }
+              </TripPaymentAction.Consumer>
+              {cancellation && (
+                <TripCancellation
+                  id={id}
+                  access={cancellation}
+                  booking={booking}
+                  retained={retainedValue}
+                  blocked={Boolean(error && !retainedValue)}
+                  refresh={refresh}
+                  retry={retry}
+                  focusHeading={() => heading.current?.focus()}
+                />
+              )}
+            </>
           )
         }
       </TripActions.Consumer>

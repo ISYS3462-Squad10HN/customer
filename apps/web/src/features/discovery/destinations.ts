@@ -148,6 +148,11 @@ export function sharedMarketOwner(code: string) {
   const country = marketFor(code)?.country;
   return country === undefined ? undefined : owners[country];
 }
+// The legacy Hanoi link remains readable, but does not advertise live listings.
+export function registeredSharedMarketOwner(code: string) {
+  const market = registeredShared.find((entry) => entry.cityCode === code);
+  return market ? owners[market.country] : undefined;
+}
 export const featuredCities = [
   'JP-TYO',
   'JP-KYO',
@@ -158,6 +163,25 @@ export const featuredCities = [
 ]
   .map(marketFor)
   .filter((city) => city !== undefined);
+
+const featuredMarketCodes = [
+  'JP-TYO',
+  'KR-SEL',
+  'VN-HAN',
+  'TH-BKK',
+  'FR-PAR',
+  'DE-BER',
+];
+
+// Pick one actual city per enabled country. Never promote the older Hanoi-link fallback.
+export const homeCities = featuredMarketCodes.flatMap((code) => {
+  const country = code.slice(0, 2);
+  if (!countryChoices.includes(country)) return [];
+  const city =
+    marketFor(code) ??
+    searchableCities.find((item) => item.country === country);
+  return city ? [city] : [];
+});
 export function countryName(country: string) {
   if (country === 'VN') return 'Vietnam';
   if (country === 'TH') return 'Thailand';
@@ -165,16 +189,6 @@ export function countryName(country: string) {
   if (country === 'DE') return 'Germany';
   return country === 'JP' ? 'Japan' : 'South Korea';
 }
-
-// Only advertise explicitly registered partner destinations. Older Hanoi links
-// remain readable without turning that compatibility fallback into a promise.
-export const sharedSearchRegions = new Intl.ListFormat('en', {
-  type: 'conjunction',
-}).format(
-  [
-    ...new Set(registeredShared.map((city) => countryName(city.country))),
-  ].sort(),
-);
 
 function normalize(text: string) {
   return text

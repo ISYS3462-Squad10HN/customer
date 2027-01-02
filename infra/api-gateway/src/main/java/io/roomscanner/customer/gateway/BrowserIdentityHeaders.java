@@ -20,6 +20,7 @@ final class BrowserIdentityHeaders implements GlobalFilter, Ordered {
           "X-Token-Id",
           "X-Session-Expires-At",
           "X-Commerce-Gateway",
+          PrivateReviewRoutes.CREDENTIAL,
           "X-Event-Gateway",
           "X-Notification-Gateway");
 

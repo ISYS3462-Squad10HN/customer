@@ -107,3 +107,43 @@ The listener retries the full check on its consumer thread before a subsequent p
 at most once a second, even without traffic. Revocation, loss and shutdown cancel the
 retry. A split topic stays unavailable until a complete assignment is verified.
 This does not replace the two-replica broker rehearsal under #113.
+
+## Proposed shared-hotel rating projection (#267)
+
+PMS-API-02 and PMS-API-03 can already return an authoritative combined rating
+for a provider from another squad. Take it from the validated provider reply,
+not the room reply. Do not add Customer's local reviews to it again, make a
+separate rating request during discovery, or forward the local PP ratings feed.
+Source freshness remains determined by PMS. Discovery preserves the original
+`asOf` and never substitutes the lookup time or a guessed count.
+
+This proposed **Customer-only, additive** response extension remains disabled
+unless `discovery.pms.rating-projection-enabled=true` (Spring environment
+variable `DISCOVERY_PMS_RATING_PROJECTION_ENABLED`). It does not itself turn on
+the existing PMS catalogue transport. Confirm the versioned interface, exact PMS
+Part 1/5 adoption, compatible readers and the paired #267/#98 acceptance before
+enabling. No link, listing, price, inventory status or room branch changes.
+
+| Existing GET response | Optional projection after approval |
+| --- | --- |
+| `/api/providers/search` | Each PMS provider item can carry `rating`; the existing optional `overallRating` and `reviewCount` scalars are populated only with complete source coverage and a known value. |
+| `/api/providers/{providerId}/rooms` | The hotel object can carry `rating` from the cold PMS-API-03 provider lookup; the room array stays unchanged. |
+| Individual room details or local JP/KR results | Unchanged. |
+
+The `rating` object has explicit `overallAverage`, `reviewCount`, `asOf` and
+`missingSources` members. Both expected sources missing means null average,
+count and timestamp, and both squad codes in `missingSources`. A count of zero
+has null average and a real source timestamp. It is verified absence of reviews
+only when no source is missing. One missing source yields partial coverage,
+even if the other source reports zero. An absent or malformed rating is omitted
+without discarding validated inventory or selecting another source. Unexpected
+or duplicate missing-source IDs and integers too large for the browser are not
+projected. No raw upstream rating fields are copied.
+
+Verify ordinary shared hotel links through the gateway without earlier search
+state, show both the provider rating and the selected provider's own room
+listings, and keep unfamiliar or disabled data distinct from confirmed zero.
+Verify a foreign provider's PMS rating is never recombined locally. Test
+partial and all-missing coverage, withdrawn providers, legacy PMS replies,
+transport outage, and gate-off rollback. This does not deliver local hotel
+ratings, public review pages, PMS-API-19/20 or paired broker acceptance.

@@ -72,6 +72,22 @@ test('docs still get a required result without starting application jobs', () =>
   });
 });
 
+test('the generated root changelog does not select application jobs', () => {
+  assert.deepEqual(select(['CHANGELOG.md']), {
+    java: [], web: false, webTests: false, audit: false,
+  });
+  checkGate(select(['CHANGELOG.md']), { plan: 'success', java: 'skipped', web: 'skipped', images: 'skipped' });
+  assert.deepEqual(select(['CHANGELOG.md', 'services/commerce-service/pom.xml']), {
+    java: [{ name: 'commerce-service', path: 'services/commerce-service', verify: true }],
+    web: false, webTests: false, audit: false,
+  });
+  assert.deepEqual(select(['CHANGELOG.md', 'apps/web/src/app/App.tsx']), select(['apps/web/src/app/App.tsx']));
+  assert.deepEqual(select(['CHANGELOG.md', '.github/workflows/main-validation.yml']), select(['.github/workflows/main-validation.yml']));
+  assert.equal(select(['unclassified/CHANGELOG.md']).java.length, 8);
+  assert.deepEqual(select(['services/identity-service/CHANGELOG.md']), select(['services/identity-service/pom.xml']));
+  assert.equal(select(['CHANGELOG.md'], 'full').java.length, 8);
+});
+
 test('required gate catches false skips and planner failure', () => {
   const plan = select(['apps/web/src/app/App.tsx']);
   checkGate(plan, { plan: 'success', java: 'skipped', web: 'success', images: 'success' });

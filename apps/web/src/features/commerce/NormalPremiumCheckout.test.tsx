@@ -94,6 +94,19 @@ async function mount(path = page) {
   history.replaceState(null, '', path);
   await act(async () => root.render(<PortalRoot />));
 }
+
+test('announces the secure card form while Stripe is loading', async () => {
+  let finish!: (value: Card) => void;
+  vi.mocked(mountCard).mockReturnValueOnce(
+    new Promise<Card>((resolve) => (finish = resolve)),
+  );
+  await mount();
+  await click('Buy Premium');
+  const status = host.querySelector('fieldset.card-form [role="status"]');
+  expect(status?.textContent).toBe('Loading secure card form…');
+  expect(status?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () => finish(card));
+});
 async function reload() {
   const href = location.pathname + location.search;
   await act(async () => root.unmount());

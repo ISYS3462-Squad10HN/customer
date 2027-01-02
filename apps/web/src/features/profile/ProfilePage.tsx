@@ -83,13 +83,13 @@ function ProfileForm({
           </dd>
         </div>
       </dl>
-      {/* noValidate: our messages name the exact rule, and the server repeats every check. */}
+      {/* noValidate: our messages name the exact rule, and the server repeats every check.
+          Not busy: the pending message below must be read while the request runs. */}
       <form
         className="registration"
         ref={form}
         method="post"
         noValidate
-        aria-busy={saving}
         onInput={flow.edited}
         onSubmit={(event) => {
           event.preventDefault();

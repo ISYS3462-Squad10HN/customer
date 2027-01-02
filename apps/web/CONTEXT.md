@@ -46,6 +46,32 @@ is recorded, including an unchanged market-scoped Provider response and a
 wrong-branch 404 with one owner lookup and no quote. To roll back browser
 sending, rebuild with the flag unset before rolling back compatible handlers.
 
+### Hotel details and shared ratings (#267, #89)
+
+A registered partner search result can open the existing hotel room-list page.
+It stays a read-only catalogue: base price and listed stock are not date-specific
+availability. The page and its room links retain market and original identities. Saved stay
+details remain in navigation, but shared catalogue reads send only the market
+and do not filter on a requested quantity. Shared links never start ordinary
+Checkout. The separate explicit PMS
+demo route and local JP/KR quote flow are unchanged.
+
+The hotel title, listings, and eligible rating are independent of review
+availability. The optional Discovery rating projection is consumed only for
+registered shared markets. An absent or invalid value does not suppress a listing
+or imply zero reviews. A verified empty result, partial data and unavailable
+sources have distinct copy. The source timestamp is shown without recalculating
+freshness against the browser clock.
+
+The Guest reviews section has a typed, optional public reader boundary. The
+standard portal installs no reader, sends no review request, and renders no
+fixture or private My Reviews data. An approved reader must scope each request
+and browser cursor to the selected provider, market and source. Local and partner
+lists load and retry separately; comments and preset labels are plain text.
+Do not wire an HTTP route until the browser contract and partner acceptance are
+approved under #98 and #267. Tests inject a synthetic reader through the same
+hotel route; this is not live review integration.
+
 ### Shared room photos (#89)
 
 The room list and detail use the existing ordered `images` array. Registered
@@ -120,10 +146,12 @@ cannot prove the deployment digest.
 
 ### Discovery calendar and market copy (#91)
 
-The Home heading works across markets. When partner cities are registered, the
-supporting copy names their searchable countries without promising availability.
-The compatibility lookup for older Hanoi links does not advertise an active
-partner or change the lookup or booking gates.
+Home shows one featured city per enabled country. If the preferred city is not
+registered, the card uses a city from that country's configured list. The
+compatibility lookup for older Hanoi links does not appear as a Home shortcut.
+Destination shortcuts use the existing Search route with its availability and
+booking checks. Photo sources and licenses appear in
+[Photo credits](public/discovery/photo-credits.html).
 
 The date picker preserves the native dialog and its keyboard navigation. Its seven
 columns need 308 CSS pixels for seven 44 px day targets; compact layouts spend

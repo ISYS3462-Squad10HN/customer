@@ -73,7 +73,10 @@ test('connects an error message to its field', () => {
 test('keeps the pending button focusable and announces progress', () => {
   const markup = registration({ status: 'submitting' });
   expect(markup).toContain('aria-disabled="true">Creating account…');
-  expect(markup).toContain('role="status">Creating your account.');
+  // After the busy form, so the message is read while the request runs.
+  expect(markup).toContain(
+    '</form><p class="registration__live" role="status">Creating your account.</p>',
+  );
 });
 
 test('says an activation email was sent only when it was', () => {
@@ -131,7 +134,8 @@ test('CP-REG-S03: offers a new link only when the old one cannot be used', () =>
 
 test('links an existing customer to sign-in below the registration form', () => {
   const markup = renderToStaticMarkup(<RegisterPage />);
+  // The pending message follows the busy form, so it is read while the request runs.
   expect(markup).toMatch(
-    /<\/form><hr class="auth__divider"\/><p class="auth__switch">Already have an account\? <a href="\/sign-in">Sign in<\/a>/,
+    /<\/form><p class="registration__live" role="status"><\/p><hr class="auth__divider"\/><p class="auth__switch">Already have an account\? <a href="\/sign-in">Sign in<\/a>/,
   );
 });

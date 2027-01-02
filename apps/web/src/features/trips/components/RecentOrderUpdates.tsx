@@ -21,12 +21,9 @@ export function RecentOrderUpdates({
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
+  // Only the list is busy while a read runs, so the heading stays live.
   return (
-    <section
-      className="trips-panel"
-      aria-label="Recent order updates"
-      aria-busy={loading}
-    >
+    <section className="trips-panel" aria-label="Recent order updates">
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
           Recent order updates
@@ -42,18 +39,24 @@ export function RecentOrderUpdates({
           Fixture only. Recent-order discovery is not connected to Commerce.
         </p>
       )}
+      {/* Standing text, not a status: it would otherwise be announced over the two
+          loading messages each time Trips opens. */}
       {!service.recent && (
-        <p role="status">
+        <p>
           Recent order recovery is not connected yet. Some unresolved orders may
           not appear in the booking groups. If an earlier payment is uncertain,
           do not pay again to recover it.
         </p>
       )}
-      {loading && <LoadingState label="Checking recent updates…" rows={2} />}
+      <LoadingState
+        loading={loading}
+        label="Checking recent updates…"
+        rows={2}
+      />
       {error && <ReadStatus error={error} retry={refresh} />}
       {value &&
         (value.length ? (
-          <TripList bookings={value} onOpen={onOpen} />
+          <TripList bookings={value} onOpen={onOpen} busy={loading} />
         ) : (
           <p role="status">No recent order updates.</p>
         ))}

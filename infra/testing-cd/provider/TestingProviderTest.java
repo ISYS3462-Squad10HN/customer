@@ -154,6 +154,34 @@ class TestingProviderTest {
             });
   }
 
+  @Test
+  void pmsRatingsRequireTheExplicitTestingSwitch() {
+    runner
+        .withPropertyValues(
+            "discovery.catalogue.pms=true", "fixture.pms-kafka-password=" + PASSWORD)
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context).doesNotHaveBean(FixturePmsRatings.class);
+            });
+    runner
+        .withPropertyValues(
+            "discovery.catalogue.pms=true",
+            "fixture.pms-kafka-password=" + PASSWORD,
+            "fixture.pms-ratings=true")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              var listener =
+                  context.getBean(
+                      "fixturePmsRatingsListener", ConcurrentMessageListenerContainer.class);
+              assertThat(listener.getContainerProperties().getTopics())
+                  .containsExactlyInAnyOrder(
+                      "pms.rating.partner-summaries.request", "pms.rating.partner-reviews.request");
+              assertLogin(listener, "pms-fixture");
+            });
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

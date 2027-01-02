@@ -20,10 +20,10 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 /**
- * Accepts at most {@code limit} requests from one source address in any 60 seconds (BE-U04). Beyond
- * that the answer is 429 with {@code Retry-After}; refused requests do not extend the wait. The
- * counters live in this process, so a restart clears them and each further gateway replica allows
- * the same number again.
+ * Accepts at most {@code limit} requests from one source address, or for another key that the
+ * caller chooses, in any 60 seconds (BE-U04). Beyond that the answer is 429 with {@code
+ * Retry-After}; refused requests do not extend the wait. The counters live in this process, so a
+ * restart clears them and each further gateway replica allows the same number again.
  */
 final class SourceRateLimit implements GatewayFilter {
   /** When full, refuse new sources until a whole window expires. */
@@ -57,7 +57,12 @@ final class SourceRateLimit implements GatewayFilter {
 
   @Override
   public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-    long seconds = secondsToWait(source(exchange.getRequest()));
+    return filter(exchange, chain, source(exchange.getRequest()));
+  }
+
+  /** Counts the request for this key instead of its source address. */
+  Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain, String key) {
+    long seconds = secondsToWait(key);
     if (seconds == 0) {
       return chain.filter(exchange);
     }
