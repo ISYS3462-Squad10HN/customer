@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { HotelReviewClient } from './hotelReviews';
+import type { Room } from './roomList';
 
 const providerId = '01a1f640-bc00-7cf6-bcad-121d5cd73071';
 const roomId = '01a1f640-bc00-7f6d-ae9a-0c2ace5710e9';
@@ -25,7 +26,7 @@ const stay = {
   children: 0,
   roomQuantity: 6,
 };
-const room = {
+const room: Room = {
   roomId,
   branchId,
   branchAddress: '1 Test Street',
@@ -63,11 +64,13 @@ afterEach(() => {
   vi.resetModules();
 });
 
-function installCatalogue(rating?: unknown) {
+function installCatalogue(
+  rating?: unknown,
+  loadRoom: () => Response = () => Response.json(room),
+) {
   const fetch = vi.fn(async (url: string) => {
     const request = new URL(url, location.origin);
-    if (request.pathname === '/api' + path + '/' + roomId)
-      return Response.json(room);
+    if (request.pathname === '/api' + path + '/' + roomId) return loadRoom();
     if (request.pathname === '/api' + path)
       return Response.json({
         providerId,
@@ -164,6 +167,142 @@ test('a registered shared hotel links to listings and room detail without starti
     '/api' + path + '/' + roomId + '?cityCode=' + cityCode,
     '/api' + path + '?cityCode=' + cityCode,
   ]);
+});
+
+const partnerStay = {
+  ...stay,
+  checkInDate: '2099-04-12',
+  checkOutDate: '2099-04-15',
+  adults: 5,
+  children: 1,
+};
+
+test('an enabled partner handoff preserves a cold room link without trusting listing prices or counts', async () => {
+  const { RoomDetailsPage } = await import('./RoomDetailsPage');
+  const { checkoutSelection, roomDetailHref } = await import('./roomList');
+  const { afterSignIn, signInHref } = await import('../../app/routes');
+  const fetch = installCatalogue();
+  const canStartPartnerCheckout = vi.fn(() => true);
+  const coldLink = roomDetailHref(providerId, roomId, partnerStay, branchId)!;
+  await act(() =>
+    root.render(
+      <RoomDetailsPage
+        href={coldLink}
+        navigate={vi.fn()}
+        canStartPartnerCheckout={canStartPartnerCheckout}
+      />,
+    ),
+  );
+
+  expect(canStartPartnerCheckout).toHaveBeenCalledWith(cityCode, 'SQUAD-9');
+  const checkout = host.querySelector<HTMLAnchorElement>(
+    'a[href^="/checkout?"]',
+  )!;
+  expect(checkout.textContent).toBe('Check price and availability');
+  const target = checkout.pathname + checkout.search;
+  expect(
+    afterSignIn(signInHref(target), {
+      status: 'signed-in',
+      admin: false,
+      premium: false,
+    }),
+  ).toBe(target);
+  expect(Object.fromEntries(new URL(checkout.href).searchParams)).toEqual({
+    providerId,
+    roomId,
+    branchId,
+    cityCode,
+    checkInDate: partnerStay.checkInDate,
+    checkOutDate: partnerStay.checkOutDate,
+    adults: '5',
+    children: '1',
+    roomQuantity: '6',
+  });
+  expect(checkoutSelection(target)).toBeUndefined();
+  expect(host.textContent).not.toContain('Available for this stay');
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api' + path + '/' + roomId + '?cityCode=' + cityCode,
+    '/api' + path + '?cityCode=' + cityCode,
+  ]);
+});
+
+test('partner links preserve an absent branch and reject conflicting room identity', async () => {
+  const { parseRoomDetailHref, partnerRoomCheckoutHref, roomDetailHref } =
+    await import('./roomList');
+  const branchless = parseRoomDetailHref(
+    roomDetailHref(providerId, roomId, partnerStay)!,
+  )!;
+  const checkout = new URL(
+    partnerRoomCheckoutHref(branchless, room)!,
+    location.origin,
+  );
+  expect(checkout.searchParams.has('branchId')).toBe(false);
+  expect(
+    partnerRoomCheckoutHref({ ...branchless, providerId: 'invalid-id' }, room),
+  ).toBeUndefined();
+  expect(
+    partnerRoomCheckoutHref(branchless, { ...room, roomId: providerId }),
+  ).toBeUndefined();
+  expect(
+    partnerRoomCheckoutHref({ ...branchless, branchId: providerId }, room),
+  ).toBeUndefined();
+});
+
+test.each(['wrong branch', 'withdrawn room'] as const)(
+  'the shared handoff is withheld for a %s',
+  async (failure) => {
+    const { RoomDetailsPage } = await import('./RoomDetailsPage');
+    const { roomDetailHref } = await import('./roomList');
+    installCatalogue(undefined, () =>
+      failure === 'wrong branch'
+        ? Response.json({ ...room, branchId: providerId })
+        : Response.json({ code: 'NOT_FOUND' }, { status: 404 }),
+    );
+    await act(() =>
+      root.render(
+        <RoomDetailsPage
+          href={roomDetailHref(providerId, roomId, partnerStay, branchId)!}
+          navigate={vi.fn()}
+          canStartPartnerCheckout={() => true}
+        />,
+      ),
+    );
+    expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+    if (failure === 'wrong branch') {
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+        'no longer matches the selected branch',
+      );
+    } else {
+      const search = host.querySelector<HTMLAnchorElement>(
+        'a[href^="/search?"]',
+      )!;
+      expect(search.textContent).toBe('Find another room in Search');
+      expect(new URL(search.href).searchParams.get('cityCode')).toBe(cityCode);
+      expect(new URL(search.href).searchParams.get('children')).toBe('1');
+    }
+  },
+);
+
+test('with an enabled partner market, past dates send the customer back to Search', async () => {
+  const { RoomDetailsPage } = await import('./RoomDetailsPage');
+  const { roomDetailHref } = await import('./roomList');
+  installCatalogue();
+  const dated = {
+    ...stay,
+    checkInDate: '2000-01-01',
+    checkOutDate: '2000-01-02',
+  };
+  await act(() =>
+    root.render(
+      <RoomDetailsPage
+        href={roomDetailHref(providerId, roomId, dated, branchId)!}
+        navigate={vi.fn()}
+        canStartPartnerCheckout={() => true}
+      />,
+    ),
+  );
+  expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+  expect(host.textContent).toContain('Edit stay in Search');
 });
 
 describe('fresh hotel links retain room listings for independent rating states', () => {

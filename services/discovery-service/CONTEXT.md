@@ -25,6 +25,17 @@ Run the module with the root Maven reactor, then verify the feature and abnormal
 
 ## Exact provider search
 
+Party-aware local room lookup follows [API #58](https://github.com/ISYS3462-Squad10HN/api-contract/pull/58).
+The optional CP room fields are validated before choosing a catalogue. Discovery
+sends the extended request only when the local route supplies a verified revision
+covering all eligible Provider responders for that request shape. Branch-only
+detail requires its own proof before forwarding and falls back to checking the
+selected branch locally on legacy routes. A branchless quantity-only detail
+requires the agreed exclusive quantity route. Discovery rechecks the same proof
+when the reply arrives. The application currently has no production binding for that
+proof. Keep the Web build setting `VITE_PP_ROOM_PARTY` off until the paired replay
+and rollback checks pass.
+
 The public gateway accepts GET /api/providers/search and passes the query to
 Discovery without browser authorization or cookies. JP and KR use the
 [exact search exchange](https://github.com/ISYS3462-Squad10HN/api-contract/blob/65f71cf8db7390f43c192e1b024e1037ef04a35e/API%20contracts/customer-provider.asyncapi.yaml).
