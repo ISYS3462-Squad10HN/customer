@@ -272,7 +272,8 @@ test('later protected selection enables only the existing mail switch when the c
       const settings = values(scope, approved);
       const ordinary = model(scope, files, settings);
       const disabled = model(scope, [...files, overlay], settings);
-      const enabled = model(scope, [...files, overlay, enableOverride], settings);
+      const selectionFile = scope === 'testing' ? 'infra/testing-cd/compose.gmail-smtp-active.yml' : enableOverride;
+      const enabled = model(scope, [...files, overlay, selectionFile], settings);
       assert.equal(validate(scope, ordinary, disabled, approved).status, 0);
       assert.notEqual(validate(scope, ordinary, enabled, approved).status, 0);
       assert.equal(validateActivation(scope, ordinary, disabled, enabled, approved).status, 0);
@@ -297,7 +298,7 @@ test('missing sender or ambiguous auth stays disabled; active selection cannot i
   writeFileSync(sender, JSON.stringify({ services: { 'identity-service': { environment: complete } } }));
   const ordinary = model(scope, [...base, sender], settings);
   const disabled = model(scope, [...base, sender, overlay], settings);
-  const enabled = model(scope, [...base, sender, overlay, enableOverride], settings);
+  const enabled = model(scope, [...base, sender, overlay, 'infra/testing-cd/compose.gmail-smtp-active.yml'], settings);
   for (const key of Object.keys(complete)) {
     for (const value of [undefined, '', '  ']) {
       const [oldModel, stage, active] = [ordinary, disabled, enabled].map(item => structuredClone(item));

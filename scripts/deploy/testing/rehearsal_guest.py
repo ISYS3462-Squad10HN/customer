@@ -109,6 +109,15 @@ class GuestRuntime:
                           for name in ("event.p12", "notification.p12", "ca.crt")})
         if google_present:
             paths[self.api.GOOGLE_COMPOSE] = google_overlay
+        # A settled selected Gmail configuration can be part of a separately
+        # enrolled same-configuration rehearsal. Preserve the historical digest
+        # for ordinary stacks; never silently accept an old pre-Gmail enrollment.
+        gmail_files = getattr(self.stack, "gmail_files", ())
+        if isinstance(gmail_files, tuple) and gmail_files:
+            paths.update({name: self.stack.directory / name for name in gmail_files})
+            identity_env = self.stack.directory / ".env.testing-identity"
+            if self.api.path_present(identity_env):
+                paths[identity_env.name] = identity_env
         for volume in config["services"]["identity-service"].get("volumes", []):
             if volume.get("target") == "/etc/roomscanner/mail/ca.p12":
                 path = Path(volume["source"])

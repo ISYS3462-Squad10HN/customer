@@ -46,6 +46,8 @@ ENGAGEMENT_COMPOSE = "compose.engagement.yml"
 GOOGLE_COMPOSE = "compose.google-oauth.yml"
 GOOGLE_NETWORK = "google-oauth"
 GOOGLE_HOST = "oauth2.googleapis.com"
+GMAIL_COMPOSE = "compose.gmail-smtp.yml"
+GMAIL_ACTIVE_COMPOSE = "compose.gmail-smtp-active.yml"
 ENGAGEMENT_ROOT = Path("/etc/roomscanner-testing/engagement")
 ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-event",
                    ".env.testing-engagement-notification", ".env.testing-engagement-redis")
@@ -697,7 +699,7 @@ def guard_ingress(config, directory):
 
 
 class Stack:
-    def __init__(self, directory, state_dir, engagement=None):
+    def __init__(self, directory, state_dir, engagement=None, *, gmail_mode="ordinary"):
         self.directory = directory
         self.engagement = os.path.lexists(directory / ENGAGEMENT_COMPOSE) if engagement is None else engagement
         self.google_oauth = os.path.lexists(directory / GOOGLE_COMPOSE)
@@ -710,6 +712,13 @@ class Stack:
         if self.google_oauth:
             self.cmd += ("-f", str(directory / GOOGLE_COMPOSE))
 
+        need(gmail_mode in ("ordinary", "disabled", "enabled"), "invalid selected Gmail configuration")
+        self.gmail_mode = gmail_mode
+        self.gmail_files = (() if gmail_mode == "ordinary" else (GMAIL_COMPOSE,) if gmail_mode == "disabled"
+                            else (GMAIL_COMPOSE, GMAIL_ACTIVE_COMPOSE))
+        for name in self.gmail_files:
+            secure(directory / name, 0)
+            self.cmd += ("-f", str(directory / name))
         self.overlay = state_dir / "images.json"
 
     def compose(self, *args, overlay=False, timeout=60):
@@ -732,6 +741,15 @@ class Stack:
              "unexpected Compose configuration")
         guard_compose(config, self.directory)
         guard_google_oauth(config, self.google_oauth)
+        if self.gmail_mode == "ordinary":
+            need("gmail-smtp" not in config["networks"] and
+                 not any("gmail-smtp" in (service.get("networks") or {}) or
+                         any(entry.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower() == "smtp.gmail.com"
+                             for entry in service.get("extra_hosts", []) or [])
+                         for service in config["services"].values()), "unexpected unselected Gmail path")
+        else:
+            import gmail_smtp_guest
+            gmail_smtp_guest.guard_presence(config, True)
         guard_ingress(config, self.directory)
         return config
 
@@ -872,6 +890,18 @@ class Stack:
              endpoint.get("IPAddress") == address and endpoint.get("IPPrefixLen") == 29,
              "unexpected live Google OAuth network peer")
 
+    def verify_gmail(self, config, identity):
+        if self.gmail_mode == "ordinary":
+            networks = identity.get("NetworkSettings", {}).get("Networks") or {}
+            entries = (identity.get("HostConfig") or {}).get("ExtraHosts") or []
+            need(f"{PROJECT}_gmail-smtp" not in networks and not any(
+                entry.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower() == "smtp.gmail.com"
+                for entry in entries), "unexpected unselected live Gmail path")
+        else:
+            from types import SimpleNamespace
+            import gmail_smtp_guest
+            gmail_smtp_guest.verify_network(SimpleNamespace(PROJECT=PROJECT, DOCKER=DOCKER, run=run),
+                                            self, config, identity)
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
         address = network["IPAddress"]
@@ -894,6 +924,7 @@ class Stack:
                          data["RestartCount"] == 0, f"unexpected runtime state: {unit}")
                     if unit == "identity-service":
                         self.verify_google_oauth(config, data)
+                        self.verify_gmail(config, data)
                 for unit, port in PORTS.items():
                     if unit in ("web", "service-registry"):
                         continue
@@ -1248,8 +1279,10 @@ def current_revision(stack, state_file, journal_file, config=None):
         data = stack.inspect(unit)
         need(data["Image"] == image and data["State"]["Running"] and
              not data["State"]["OOMKilled"], f"runtime drift: {unit}")
-        if unit == "identity-service" and config is not None:
-            stack.verify_google_oauth(config, data)
+        if unit == "identity-service" and (config is not None or getattr(stack, "gmail_mode", "ordinary") != "ordinary"):
+            selected = config if config is not None else stack.config()
+            stack.verify_google_oauth(selected, data)
+            stack.verify_gmail(selected, data)
     return state["revision"]
 
 
@@ -1344,12 +1377,13 @@ def main():
     # choose this selector; a fixed root-only inherited record must authenticate it.
     modes.add_argument("--rehearsal", choices=("begin", "recover", "dispose"))
     modes.add_argument("--retired-trust-preflight", action="store_true")
+    modes.add_argument("--gmail-smtp-config", choices=("apply", "recover"))
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.rehearsal:
+    if args.rehearsal or args.gmail_smtp_config:
         if args.source_sha or args.bundle:
-            parser.error("operator rehearsal does not accept a selected bundle")
+            parser.error("operator configuration does not accept a selected bundle")
     elif args.engagement_config or args.google_oauth_config:
         if args.source_sha or args.bundle:
             parser.error("configuration does not accept a bundle")
@@ -1364,7 +1398,6 @@ def main():
     stack_dir, target = check_target(trust_preflight=args.retired_trust_preflight)
     state_dir = Path(target["state_directory"])
     need(state_dir.resolve(strict=True) == state_dir, "deployment state path not canonical")
-    stack = Stack(stack_dir, state_dir)
     info = state_dir.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
          "deployment state directory not private")
@@ -1386,14 +1419,20 @@ def main():
         google_marker = state_dir / "google-oauth-config.pending"
         need(not path_present(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
              "Google OAuth configuration recovery is required")
+        rehearsal_enrolled = ("rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal)
+        gmail_enrolled = ("gmail_smtp" in target or path_present(state_dir / "gmail-smtp-config.json") or
+                          path_present(TARGET.parent / "gmail-smtp-config-request.json") or args.gmail_smtp_config)
         if args.retired_trust_preflight:
             FAILURE_STAGE = "bundle-signature"
             need(not path_present(marker) and not path_present(google_marker),
                  "configuration recovery blocks trust commissioning")
-            need("rehearsal" not in target and not path_present(state_dir / "rehearsal.sqlite"),
+            need(not rehearsal_enrolled,
                  "rehearsal enrollment requires separately reviewed trust commissioning")
+            need(not gmail_enrolled,
+                 "Gmail configuration enrollment requires separately reviewed trust commissioning")
             verify_migrated_lineage(state_file, target, preflight=True, journal_file=journal_file)
             FAILURE_STAGE = "current-verification"
+            stack = Stack(stack_dir, state_dir)
             need(current_revision(stack, state_file, journal_file, stack.config()) ==
                  target["retired_trust"]["anchor_revision"], "original accepted runtime anchor is not reconciled")
             print("Testing historical trust preflight verified; operator commissioning still required.")
@@ -1401,14 +1440,11 @@ def main():
         if "retired_trust" in target:
             FAILURE_STAGE = "bundle-signature"
             verify_migrated_lineage(state_file, target)
-        if "rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal:
-            # Keep the ordinary uncommissioned path unchanged. The three
-            # root-controlled modules must be installed together before enrollment.
+        if rehearsal_enrolled or gmail_enrolled:
             from types import SimpleNamespace
-            import rehearsal_guest
             api = SimpleNamespace(TARGET=TARGET, KEY=KEY, RETIRED_KEY=RETIRED_KEY,
                                   TRUST_COMMISSIONED=TRUST_COMMISSIONED, root_chain=root_chain, secure=secure,
-                                  path_present=path_present,
+                                  path_present=path_present, atomic_json=atomic_json, PROJECT=PROJECT,
                                   COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
                                   ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
                                   GOOGLE_COMPOSE=GOOGLE_COMPOSE,
@@ -1416,6 +1452,26 @@ def main():
                                   sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
                                   run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
                                   REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
+        mode = "ordinary"
+        def stack_for(selected):
+            # Preserve the existing stack constructor for all unselected actions.
+            return (Stack(stack_dir, state_dir) if selected == "ordinary" else
+                    Stack(stack_dir, state_dir, gmail_mode=selected))
+        if gmail_enrolled:
+            import gmail_smtp_caller
+            import gmail_smtp_guest
+            gmail = gmail_smtp_caller.Enrollment(target, state_dir, TARGET.parent, api)
+            if not args.gmail_smtp_config:
+                record = gmail.ordinary()
+                if record is not None and record.get("mode", "ordinary") != "ordinary":
+                    mode = record["mode"]
+                    snapshots = gmail_smtp_guest.render_pair(api, stack_for, (mode,), gmail.approved)
+                    need(snapshots[mode][1] == record["configuration"], "accepted Gmail protected configuration changed")
+                    need(not (args.google_oauth_config or args.engagement_config),
+                         "selected Gmail configuration requires separate reviewed maintenance coordination")
+        stack = stack_for(mode)
+        if rehearsal_enrolled:
+            import rehearsal_guest
             enrollment = rehearsal_guest.Enrollment(target, state_dir, TARGET.parent, api)
             if not args.rehearsal:
                 enrollment.require_ordinary()
@@ -1442,6 +1498,30 @@ def main():
                 finally:
                     os.close(fd)
                 return
+        if args.gmail_smtp_config:
+            FAILURE_STAGE = "configuration-verification"
+            need(gmail.enabled, "Gmail configuration not commissioned")
+            inbox = Path(target["inbox"])
+            root_chain(inbox.parent)
+            info = inbox.lstat()
+            need(inbox.resolve(strict=True) == inbox and stat.S_ISDIR(info.st_mode) and
+                 info.st_uid == os.geteuid() and not info.st_mode & 0o077, "unsafe testing inbox")
+            fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                def exclusive():
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                exclusive()
+                runtime = gmail_smtp_guest.Runtime(api, stack_for, target, state_file, journal_file, gmail, exclusive)
+                operator = gmail_smtp_caller.Caller(gmail, runtime)
+                if args.gmail_smtp_config == "apply":
+                    operator.apply()
+                else:
+                    operator.recover()
+                print("Testing Gmail configuration verified (not an image deployment or mailbox receipt).")
+            finally:
+                os.close(fd)
+            return
         if args.google_oauth_config:
             FAILURE_STAGE = "configuration-verification"
             google_oauth_config(stack, state_dir, args.google_oauth_config)
