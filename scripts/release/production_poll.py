@@ -453,7 +453,7 @@ def require_automatic_authorization():
 
 def require_rollout_scope(only):
     # Mirror the existing timer and one-off rehearsal policy at the command entry point.
-    # These fixed, operator-controlled records are not created or interpreted as approval here.
+    # These fixed, operator-controlled records are not created here and do not establish approval.
     if only is None:
         name = "rollback-verified"
         reason = "ordinary delivery requires the operator's verified Production rollback record"
@@ -462,11 +462,20 @@ def require_rollout_scope(only):
                "a rehearsal must select one service that runs on exactly one server")
         name = "rehearsal"
         reason = "the operator rehearsal record is missing or unusable"
+    path = OPERATOR_CONFIGURATION / name
     try:
-        record = (OPERATOR_CONFIGURATION / name).lstat()
+        record = path.lstat()
+        insist(stat.S_ISREG(record.st_mode) and record.st_size > 0, reason)
+        if only is not None:
+            expected = f"ONLY=--only={only}".encode("ascii")
+            # Existing EnvironmentFile selection is a single canonical line. Check the actual
+            # record, not an environment variable that a direct invocation could supply itself.
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                insist(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), reason)
+                insist(stream.read(len(expected) + 2) in (expected, expected + b"\n"),
+                       "the operator rehearsal record does not select the requested service")
     except OSError:
         raise Refused(reason) from None
-    insist(stat.S_ISREG(record.st_mode) and record.st_size > 0, reason)
 
 
 def main():

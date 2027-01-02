@@ -834,6 +834,50 @@ class Command(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(poller.call_args.args[-1], "web")
 
+    def test_rehearsal_record_binds_exact_component(self):
+        for record in (b"ONLY=--only=commerce-service\n", b"invalid", b"ONLY=--only=web\nOTHER=x\n",
+                       b"ONLY=--only=web\nONLY=--only=commerce-service\n", b"ONLY=--only=web\n\n",
+                       b"ONLY=--only=web\x00", b"ONLY=--only=web" + b"x" * 1024):
+            with self.subTest(record=record), TemporaryDirectory() as directory:
+                state = Path(directory)
+                operator = state / "operator"
+                operator.mkdir()
+                (operator / "rehearsal").write_bytes(record)
+                poller = Mock(return_value=([], True))
+                with patch.dict("os.environ", {"ONLY": "--only=web"}):
+                    code, output = self.run_main(state, only="web", rollback_verified=False, poll=poller)
+                self.assertEqual(code, 1)
+                self.assertIn("rehearsal", output)
+                poller.assert_not_called()
+
+        # The documented single line is valid with or without its final newline.
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            operator = state / "operator"
+            operator.mkdir()
+            (operator / "rehearsal").write_bytes(b"ONLY=--only=web")
+            poller = Mock(return_value=([], True))
+            code, _ = self.run_main(state, only="web", rollback_verified=False, poll=poller)
+            self.assertEqual(code, 0)
+            self.assertEqual(poller.call_args.args[-1], "web")
+
+    def test_unreadable_rehearsal_record_fails_before_other_operations(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            operator = state / "operator"
+            operator.mkdir()
+            (operator / "rehearsal").write_text("ONLY=--only=web\n")
+            poller = Mock(return_value=([], True))
+            github, ssh, lock = Mock(), Mock(), Mock()
+            with patch("production_poll.os.open", side_effect=PermissionError("private fixture path")):
+                code, output = self.run_main(state, only="web", rollback_verified=False, poll=poller,
+                                             ReleaseGithub=github, SshServers=ssh, locked=lock)
+            self.assertEqual(code, 1)
+            self.assertIn("rehearsal", output)
+            self.assertNotIn("private fixture path", output)
+            for operation in (poller, github, ssh, lock):
+                operation.assert_not_called()
+
     def test_rollout_scope_refusal_precedes_credentials_api_ssh_or_state(self):
         with TemporaryDirectory() as directory:
             state = Path(directory)
