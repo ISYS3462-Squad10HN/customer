@@ -477,6 +477,35 @@ test.each([path, path + '/' + roomId])(
 );
 
 test.each([path, path + '/' + roomId])(
+  'a three-room link without an adult count loads the original selection at %s',
+  async (base) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+    const datedRoom = {
+      ...room,
+      stockBasis: 'STAY_AVAILABILITY',
+      availableQuantity: 3,
+      listedQuantity: undefined,
+    };
+    const request = mockBranch(datedRoom, [datedRoom]);
+    const Page = base === path ? ProviderRoomsPage : RoomDetailsPage;
+    const dates =
+      '?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-02-11';
+    const stay = dates + '&roomQuantity=3';
+    await act(() =>
+      root.render(<Page href={base + stay} navigate={vi.fn()} />),
+    );
+    expect(host.textContent).not.toContain('Update your stay');
+    expect(host.textContent).toContain(room.roomName);
+    expect(
+      request.mock.calls
+        .map(([url]) => url)
+        .filter((url) => url.startsWith('/api' + base + '?')),
+    ).toEqual(['/api' + base + (base === path ? stay : dates)]);
+  },
+);
+
+test.each([path, path + '/' + roomId])(
   'offers a correction before requesting an invalid stay at %s',
   async (base) => {
     vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));

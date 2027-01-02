@@ -596,6 +596,29 @@ test('a failed page keeps its providers, shows a safe reference and retries the 
   expect(host.querySelectorAll('.discovery-provider')).toHaveLength(2);
 });
 
+test('a three-room Search link omits an unspecified party until the form is submitted', async () => {
+  const href = stay.replace(
+    'roomQuantity=2&adults=3&children=1',
+    'roomQuantity=3',
+  );
+  await render(href);
+  expect(host.textContent).toContain('Stays in Tokyo');
+  expect(host.textContent).not.toContain('Choose at least one guest per room');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/providers' + href);
+  expect(input('adults').value).toBe('2');
+  expect(input('children').value).toBe('0');
+
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(host.querySelector('.party-trigger'));
+  expect(host.textContent).toContain('Choose at least one guest per room');
+
+  await click('[aria-label="Increase adults"]');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(href + '&adults=3&children=0');
+});
+
 test('excess rooms focus the party control and can be corrected without losing dates', async () => {
   await render(stay);
   for (let i = 0; i < 3; i++) await click('[aria-label="Increase rooms"]');

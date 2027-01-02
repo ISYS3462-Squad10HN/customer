@@ -16,7 +16,12 @@ export function localStayNightLimit(cityCode?: string) {
 }
 
 export function stayProblem(stay: StayCriteria) {
-  if ((stay.roomQuantity ?? 1) > (stay.adults ?? 2) + (stay.children ?? 0))
+  // Legacy links may omit the party; the search form submits its defaults.
+  if (
+    stay.adults !== undefined &&
+    stay.roomQuantity !== undefined &&
+    stay.roomQuantity > stay.adults + (stay.children ?? 0)
+  )
     return { message: roomsExceedGuests, control: '.party-trigger' };
   const max = localStayNightLimit(stay.cityCode);
   if (
