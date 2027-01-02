@@ -10,8 +10,11 @@ function attributes(tag) {
 export function parseJaCoCo(xml, source) {
   if (!/<report\b/.test(xml)) throw new Error('Invalid JaCoCo report');
   const report = new Map();
-  for (const [, packageTag, packageBody] of xml.matchAll(/<package\b([^>]*)>([\s\S]*?)<\/package>/g)) {
-    for (const [, fileTag, fileBody] of packageBody.matchAll(/<sourcefile\b([^>]*)>([\s\S]*?)<\/sourcefile>/g)) {
+  // JaCoCo can emit a self-closing sourcefile for an interface or other
+  // non-executable source. Match that element on its own rather than
+  // borrowing the next sourcefile's closing tag and coverage lines.
+  for (const [, packageTag, packageBody = ''] of xml.matchAll(/<package\b([^>]*?)(?:\/>|>([\s\S]*?)<\/package>)/g)) {
+    for (const [, fileTag, fileBody = ''] of packageBody.matchAll(/<sourcefile\b([^>]*?)(?:\/>|>([\s\S]*?)<\/sourcefile>)/g)) {
       const lines = new Map();
       for (const entry of fileBody.matchAll(/<line\b([^>]*?)\/>/g)) {
         const { nr, mi, ci } = attributes(entry[1]);
