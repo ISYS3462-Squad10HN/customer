@@ -109,6 +109,20 @@ class ProviderCatalogueTest {
   }
 
   @Test
+  void echoedInvalidRequestIsAValidationFailure() {
+    assertThatThrownBy(
+            () ->
+                search(
+                    """
+        {"matchMode":"EXACT","status":"FAILURE","items":[],"nextCursor":null,"hasMore":false,
+        "error":{"errorCode":"ERR_INVALID_REQUEST","message":"Invalid search request."}}
+        """))
+        .isInstanceOfSatisfying(
+            InvalidSelection.class,
+            failure -> assertThat(failure.reason()).isEqualTo(InvalidSelection.Reason.REQUEST));
+  }
+
+  @Test
   void rankedModeRequiresItsOwnEchoEvenOnEmptyOrFailedPages() throws Exception {
     var adapter =
         new ProviderCatalogue(

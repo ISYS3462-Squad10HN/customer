@@ -33,12 +33,13 @@ class Enrollment:
             "request_path", "disposition_path", "configuration_revision", "configuration_sha256"
         } and store.valid_text(store.REV, settings["configuration_revision"]) and
                    store.valid_text(store.DIGEST, settings["configuration_sha256"]), "invalid protected rehearsal enrollment")
+        reserved = (config_root, api.TARGET, api.KEY, api.RETIRED_KEY, api.TRUST_COMMISSIONED)
         paths = []
         for key in ("request_path", "disposition_path"):
             store.need(isinstance(settings[key], str), "invalid operator record path")
             path = Path(settings[key])
             store.need(path.is_absolute() and ".." not in path.parts and path.is_relative_to(config_root) and
-                       path not in (config_root, api.TARGET, api.KEY), "operator record outside protected configuration")
+                       path not in reserved, "operator record outside protected configuration")
             api.root_chain(path.parent)
             paths.append(path)
         self.request_path, self.disposition_path = paths

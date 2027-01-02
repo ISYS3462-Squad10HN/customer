@@ -144,6 +144,8 @@ class EntryTests(unittest.TestCase):
         self.addCleanup(self.ctx.close)
         self.ctx.enter_context(patch.object(deploy, "TARGET", self.config / "target.json"))
         self.ctx.enter_context(patch.object(deploy, "KEY", self.config / "trust.pub"))
+        self.ctx.enter_context(patch.object(deploy, "RETIRED_KEY", self.config / "handoff-retired.pub"))
+        self.ctx.enter_context(patch.object(deploy, "TRUST_COMMISSIONED", self.config / "handoff-retired-commissioned.json"))
         self.ctx.enter_context(patch.object(deploy, "check_target", return_value=(self.config, self.target)))
         self.ctx.enter_context(patch.object(deploy, "root_chain"))
         self.ctx.enter_context(patch.object(deploy, "secure"))
@@ -241,6 +243,43 @@ class EntryTests(unittest.TestCase):
                 self.command(["--google-oauth-config", action])
         self.google.assert_not_called()
 
+    def test_migrated_trust_lineage_is_verified_before_every_rehearsal_operation(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        self.target["retired_trust"] = {"synthetic": True}
+        with patch.object(deploy, "verify_migrated_lineage", side_effect=RuntimeError("historical trust held")) as trust, \
+             patch.object(guest, "run_operator") as dispatch:
+            for action in ("begin", "recover", "dispose"):
+                with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, "historical trust held"):
+                    self.command(["--rehearsal", action], operator=True)
+                trust.assert_called_with(self.state / "active.json", self.target)
+            self.assertEqual(trust.call_count, 3)
+            dispatch.assert_not_called()
+        self.read_record.assert_not_called()
+        self.assert_no_ordinary_mutation()
+
+    def test_verified_migrated_lineage_precedes_existing_operator_dispatch(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        self.target["retired_trust"] = {"synthetic": True}
+        steps = []
+        with patch.object(deploy, "verify_migrated_lineage", side_effect=lambda *_: steps.append("trust")), \
+             patch.object(guest, "run_operator", side_effect=lambda *_: steps.append("operator") or {}):
+            self.command(["--rehearsal", "begin"], operator=True)
+        self.assertEqual(steps, ["trust", "operator"])
+        self.assert_no_ordinary_mutation()
+
+    def test_trust_preflight_refuses_any_existing_rehearsal_enrollment(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        with patch.object(deploy, "verify_migrated_lineage") as trust, patch.object(guest, "run_operator") as dispatch:
+            for retain_target in (True, False):
+                if not retain_target:
+                    del self.target["rehearsal"]
+                with self.subTest(retain_target=retain_target), self.assertRaisesRegex(RuntimeError, "rehearsal enrollment"):
+                    self.command(["--retired-trust-preflight"])
+            trust.assert_not_called()
+            dispatch.assert_not_called()
+        self.read_record.assert_not_called()
+        self.assert_no_ordinary_mutation()
+
     def test_unreadable_google_pending_marker_fails_closed(self):
         store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
         marker = self.state / "google-oauth-config.pending"
@@ -255,6 +294,27 @@ class EntryTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.command(["--current"])
             dispatch.assert_not_called()
+        self.assert_no_ordinary_mutation()
+
+    def test_enrollment_cannot_select_reserved_historical_trust_paths(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        modes = [["--current"]] + [["--rehearsal", action] for action in ("begin", "recover", "dispose")]
+        with patch.object(guest, "run_operator") as dispatch:
+            for reserved in (deploy.RETIRED_KEY, deploy.TRUST_COMMISSIONED):
+                # Enrollment must refuse even before either protected trust file exists.
+                self.assertFalse(reserved.exists())
+                for field in ("request_path", "disposition_path"):
+                    prior = self.target["rehearsal"][field]
+                    self.target["rehearsal"][field] = str(reserved)
+                    try:
+                        for args in modes:
+                            with self.subTest(reserved=reserved.name, field=field, args=args), self.assertRaisesRegex(
+                                    store.Held, "operator record outside protected configuration"):
+                                self.command(args, operator=True)
+                    finally:
+                        self.target["rehearsal"][field] = prior
+            dispatch.assert_not_called()
+        self.read_record.assert_not_called()
         self.assert_no_ordinary_mutation()
 
     def test_armed_record_blocks_all_ordinary_modes_without_reading_it(self):

@@ -3,7 +3,8 @@ import { sharedMarketOwner } from './destinations';
 import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
-import { ExpiredStay, StayDates } from './StayDates';
+import { UpdateRoomStay, StayDates } from './StayDates';
+import { invalidStayMessage, stayProblem } from './stayFeedback';
 import { Amenities } from './Amenities';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
@@ -77,7 +78,10 @@ export function RoomDetailFeedback({
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">
-          Check the room link and stay dates.{recoveryHint(state)}
+          {invalidStayMessage(state.stayIssue) ??
+            'Check the room link and stay dates.'}
+          {recoveryHint(state)}{' '}
+          <a href={searchHref(selection.criteria)}>Edit stay in Search</a>
         </p>
       );
     case 'branchChanged':
@@ -287,12 +291,15 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
 
 export function RoomDetailsPage({ href }: PortalPageProps) {
   const selection = parseRoomDetailHref(href);
+  const problem = selection && stayProblem(selection.criteria);
+  if (selection && problem)
+    return <UpdateRoomStay {...selection} problem={problem} />;
   if (
     selection?.criteria.checkInDate &&
     !sharedMarketOwner(selection.criteria.cityCode) &&
     selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
-    return <ExpiredStay {...selection} />;
+    return <UpdateRoomStay {...selection} />;
   if (selection) return <RoomDetails key={href} selection={selection} />;
   return (
     <section className="portal-page">
