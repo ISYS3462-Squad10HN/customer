@@ -10,6 +10,8 @@
 
 Use separate test profiles for an admin, a Standard customer who will buy Premium, an expired member and a second active member with no favourite. Keep profile names and payment details out of the recording. Use the approved sandbox and fixture controls. Never edit production data or a shared clock.
 
+The preview and portal use the registered JP/KR directory. Create an Osaka event (JP-OSA), edit it to Busan (KR-PUS) and verify the city, country, zone and Search link. Check that a dated request with no eligible stays completes once with NO_AVAILABLE_PROVIDERS and an outage stays retryable. Verify Hanoi, Bangkok, Paris and Berlin each return 400 for admin POST and PATCH with no local Provider request. Shared event recommendations remain outside M2 under [#595](https://github.com/ISYS3462-Squad10HN/customer/issues/595).
+
 The local examples share **Seoul Spring Festival**, 12–18 April 2027 in Asia/Seoul, market `KR-SEL`. The example event ID is `d2f438bd-b0ed-4a8f-bec0-2ac6e27d0003`. For the deployed immediate case, use a test event already running or inside the notification window. Record the actual generated event ID. Keep a separate later event for the timing demonstration.
 
 ## Live sequence and proof to collect

@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { EventSuggestionInbox } from './EventSuggestionInbox';
 import type { InboxNotification } from './EventSuggestionInbox';
 
@@ -130,4 +130,42 @@ test('encodes display city text in a local search link and omits an unusable log
   );
   expect(markup).not.toContain('<img');
   expect(markup).not.toContain('<time');
+});
+
+test('valid-empty non-demo JP/KR recommendations link to the exact normal search route', async () => {
+  vi.stubEnv('MODE', 'production');
+  vi.stubEnv('DISCOVERY_FIXTURES', undefined);
+  vi.stubEnv('VITE_TESTING_MARKETS', 'false');
+  vi.stubEnv('VITE_PMS_MARKETS', '[]');
+  vi.resetModules();
+  try {
+    const { parseLocalSearchHref } =
+      await import('../discovery/searchCriteria');
+    for (const [city, country, code] of [
+      ['Osaka', 'JP', 'JP-OSA'],
+      ['Busan', 'KR', 'KR-PUS'],
+    ]) {
+      const markup = render([
+        {
+          ...suggestion,
+          event: { ...event, city: city!, country: country!, cityCode: code! },
+          topProviders: [],
+        },
+      ]);
+      expect(markup).toContain(
+        'No providers were available for these event dates.',
+      );
+      const href = markup
+        .match(/href="(\/search\?[^"]+)"/)?.[1]
+        ?.replaceAll('&amp;', '&');
+      expect(href).toBeTruthy();
+      expect(parseLocalSearchHref(href!)).toMatchObject({
+        kind: 'valid',
+        criteria: { city, country, cityCode: code },
+      });
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });

@@ -20,15 +20,12 @@ import type {
 } from '../../src/features/regional-events/eventWrite';
 import { StayPreview } from '../StayPreview';
 
-const markets = [
-  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
-  { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO', timeZone: 'Asia/Tokyo' },
-] as const;
+import { markets } from '../../src/features/regional-events/eventMarkets';
 type SavedEvent = EventWrite & { eventId: string; revision: number };
 const initial: SavedEvent = {
   eventId: 'd2f438bd-b0ed-4a8f-bec0-2ac6e27d0003',
   revision: 1,
-  ...markets[0],
+  ...markets.find((m) => m.cityCode === 'KR-SEL')!,
   name: 'Seoul Spring Festival',
   description: 'Spring festival with a lantern parade.',
   startDate: '2027-04-12',
@@ -71,7 +68,7 @@ function AdminFixture() {
     }
   }
   return (
-    <StayPreview label="Local administration fixture">
+    <StayPreview label="Local administration fixture (registered local markets; sample events only)">
       <header
         className="rs-stay-heading"
         data-scene={editor ? undefined : 'seoul'}
@@ -113,6 +110,7 @@ function AdminFixture() {
               <p role="status">Event removed.</p>
             )}
           <EventAdminList
+            showHeading={false}
             state={list()}
             links={links}
             retry={() => navigate(path, true)}

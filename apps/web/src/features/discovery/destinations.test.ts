@@ -1,4 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import ppMarketSnapshot from '../regional-events/pp-local-event-city-directory.tsv?raw';
 import {
   localCities,
   featuredCities,
@@ -66,4 +68,50 @@ test('searches country, region, native name and romanization, with exact city fi
   ]);
   expect(resolveName('Tomari Village')?.cityCode).toBe('JP-CNU');
   expect(marketFor('JP-CNV')).toBeUndefined();
+});
+
+test('pinned PP event links resolve in a normal non-fixture build without changing Discovery listing choices', async () => {
+  vi.stubEnv('MODE', 'production');
+  vi.stubEnv('VITE_TESTING_MARKETS', 'false');
+  vi.stubEnv('DISCOVERY_FIXTURES', undefined);
+  vi.stubEnv('VITE_PMS_MARKETS', '[]');
+  vi.resetModules();
+  try {
+    const { marketFor, localCities } = await import('./destinations');
+    const { parseLocalSearchHref } = await import('./searchCriteria');
+    const { markets } = await import('../regional-events/eventMarkets');
+    expect(createHash('sha256').update(ppMarketSnapshot).digest('hex')).toBe(
+      'c0cb291b4c74838621a63ef39b5889de83dcbf7ca2117427deda61833617b577',
+    );
+    expect(markets).toHaveLength(1978);
+    expect(localCities.map((m) => m.cityCode)).toEqual(['JP-TYO', 'KR-SEL']);
+    for (const [city, country, code] of [
+      ['Osaka', 'JP', 'JP-OSA'],
+      ['Kyoto', 'JP', 'JP-KYO'],
+      ['Busan', 'KR', 'KR-PUS'],
+      ['Jeju', 'KR', 'KR-CJU'],
+    ]) {
+      expect(marketFor(code!)).toMatchObject({
+        city,
+        country,
+        cityCode: code,
+      });
+      expect(marketFor(code!)?.hasSampleStays).toBeUndefined();
+      expect(
+        parseLocalSearchHref(
+          `/search?city=${city}&country=${country}&cityCode=${code}`,
+        ),
+      ).toMatchObject({ kind: 'valid', criteria: { cityCode: code } });
+      expect(
+        parseLocalSearchHref(
+          `/search?city=Unknown&country=${country}&cityCode=${code}`,
+        ),
+      ).toMatchObject({ kind: 'invalid' });
+    }
+    expect(marketFor('JP-ZZZ')).toBeUndefined();
+    expect(marketFor('VN-HAN')).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });

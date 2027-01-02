@@ -112,9 +112,16 @@ class JdbcSuggestionJobsTest {
             : "[]";
     var body =
         """
-        {"favoriteId":"%s","eventId":"%s","eventCity":"Seoul","eventCountry":"KR","eventCityCode":"KR-SEL","status":"%s","publishedAt":"2027-01-01T00:01:00Z","topProviders":%s}
+        {"favoriteId":"%s","eventId":"%s","eventCity":"%s","eventCountry":"%s","eventCityCode":"%s","status":"%s","publishedAt":"2027-01-01T00:01:00Z","topProviders":%s}
         """
-            .formatted(fav, event, status, providers);
+            .formatted(
+                fav,
+                event,
+                request.payload().eventCity(),
+                request.payload().eventCountry(),
+                request.payload().eventCityCode(),
+                status,
+                providers);
     var record =
         new ConsumerRecord<>(
             ProviderSuggestionExchange.REPLY_TOPIC,
@@ -135,6 +142,54 @@ class JdbcSuggestionJobsTest {
         .param("customer", customer)
         .query(Integer.class)
         .single();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"JP-OSA", "KR-PUS"})
+  void registeredLocalCityDispatchesAndAcceptsEmptyOnce(String code) {
+    var market = RegionalEvent.Market.localMarkets().get(code);
+    sql.sql(
+            "UPDATE regional_event SET country=:country, city_code=:code, city=:city, time_zone=:zone")
+        .param("country", market.country())
+        .param("code", code)
+        .param("city", market.city())
+        .param("zone", market.timeZone().getId())
+        .update();
+    assertThat(jobs.dispatchNext(published::add)).isTrue();
+    var request = published.getFirst();
+    assertThat(request.payload().eventCityCode()).isEqualTo(code);
+    var result = reply(request, "NO_AVAILABLE_PROVIDERS");
+    assertThat(replies.accept(result)).isTrue();
+    assertThat(replies.accept(result)).isFalse();
+  }
+
+  @Test
+  void mismatchedLocalCityCannotDispatch() {
+    sql.sql("UPDATE regional_event SET city='Busan' WHERE city_code='KR-SEL'").update();
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    assertThat(published).isEmpty();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_exchange").query(Integer.class).single())
+        .isZero();
+  }
+
+  @Test
+  void sharedJobsNeverSpendLocalAttemptsEvenAfterRestart() {
+    sql.sql(
+            "UPDATE regional_event SET country='VN',city_code='VN-HAN',city='Hanoi',time_zone='Asia/Ho_Chi_Minh'")
+        .update();
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    restart(60);
+    assertThat(jobs.dispatchNext(published::add)).isFalse();
+    assertThat(published).isEmpty();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_exchange").query(Integer.class).single())
+        .isZero();
+    sql.sql(
+            "UPDATE regional_event SET country='JP',city_code='JP-TYO',city='Tokyo',time_zone='Asia/Tokyo'")
+        .update();
+    assertThat(jobs.dispatchNext(published::add)).isTrue();
+    assertThat(published.getFirst().payload().eventCityCode()).isEqualTo("JP-TYO");
   }
 
   @Test

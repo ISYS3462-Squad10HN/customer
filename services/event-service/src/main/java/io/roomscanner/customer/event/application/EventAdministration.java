@@ -140,7 +140,8 @@ public final class EventAdministration {
               ? orCurrent(request.country(), market.country())
               : request.country();
       market = resolveMarket(city, country, request.cityCode());
-    } else if (request.timeZone() != null) {
+    } else {
+      // A city may have been withdrawn since this event was created.
       market = resolveMarket(market.city(), market.country(), market.cityCode());
     }
     checkTimeZone(market, request.timeZone());

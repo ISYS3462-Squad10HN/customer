@@ -62,9 +62,9 @@ class ProviderRoomsTest {
     var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, true, 2, 1, BRANCH);
     var refusal =
         """
-      {"status":"FAILURE","providerId":"%s","cityCode":"JP-TYO","roomId":"%s","branchId":"%s",
-      "rooms":[],"error":{"errorCode":"ERR_ROOM_UNAVAILABLE","message":"Room unavailable"}}
-      """
+        {"status":"FAILURE","providerId":"%s","cityCode":"JP-TYO","roomId":"%s","branchId":"%s",
+        "rooms":[],"error":{"errorCode":"ERR_ROOM_UNAVAILABLE","message":"Room unavailable"}}
+        """
             .formatted(PROVIDER, ROOM, BRANCH);
     assertThatThrownBy(() -> compatible(refusal).detail(selection, ROOM))
         .isInstanceOf(UnavailableStay.class);
@@ -219,15 +219,34 @@ class ProviderRoomsTest {
   }
 
   @Test
-  void expandedPpMarketsRequireTheTestingPolicy() throws Exception {
-    var city = new Selection("JP-SPK", PROVIDER, null, null, 1);
-    assertThatThrownBy(() -> source(RESPONSE).list(city)).isInstanceOf(InvalidSelection.class);
+  void registeredLocalCityLinksUseScopedRoomsWithoutRequiringTestingPolicy() throws Exception {
+    for (String code : List.of("JP-OSA", "JP-KYO", "KR-PUS", "KR-CJU")) {
+      var city = new Selection(code, PROVIDER, null, null, 1);
+      var scoped = source(RESPONSE.replace("JP-TYO", code));
+      assertThat(scoped.list(city)).isPresent();
+      assertThat(scoped.detail(city, ROOM)).isPresent();
+      assertThatThrownBy(() -> source(RESPONSE).list(city)).isInstanceOf(InvalidReply.class);
+    }
+    for (String unknown : List.of("JP-ZZZ", "VN-HAN", "US-NYC")) {
+      var city = new Selection(unknown, PROVIDER, null, null, 1);
+      assertThatThrownBy(() -> source(RESPONSE).list(city)).isInstanceOf(InvalidSelection.class);
+    }
+    try (var input =
+        io.roomscanner.customer.discovery.application.ProviderMarkets.class.getResourceAsStream(
+            "/pp-local-event-city-directory.tsv")) {
+      assertThat(input).isNotNull();
+      assertThat(
+              java.util.HexFormat.of()
+                  .formatHex(
+                      java.security.MessageDigest.getInstance("SHA-256")
+                          .digest(input.readAllBytes())))
+          .isEqualTo("c0cb291b4c74838621a63ef39b5889de83dcbf7ca2117427deda61833617b577");
+    }
+    var fixture = new Selection("JP-ZZZ", PROVIDER, null, null, 1);
     var testing =
         new ProviderRooms(
-            data -> RESPONSE.replace("JP-TYO", "JP-SPK").getBytes(StandardCharsets.UTF_8), true);
-    assertThat(testing.list(city)).isPresent();
-    var unknown = new Selection("US-NYC", PROVIDER, null, null, 1);
-    assertThatThrownBy(() -> testing.list(unknown)).isInstanceOf(InvalidSelection.class);
+            data -> RESPONSE.replace("JP-TYO", "JP-ZZZ").getBytes(StandardCharsets.UTF_8), true);
+    assertThat(testing.list(fixture)).isPresent();
   }
 
   @Test

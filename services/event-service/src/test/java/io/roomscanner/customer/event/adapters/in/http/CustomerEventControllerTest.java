@@ -5,10 +5,13 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.roomscanner.customer.event.adapters.out.markets.RegisteredMarketDirectory;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventFavouriteStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcEventStore;
 import io.roomscanner.customer.event.adapters.out.postgres.JdbcSuggestionPlanner;
@@ -82,18 +85,136 @@ class CustomerEventControllerTest {
               if (outage) throw new EventFavouriteService.EntitlementUnavailable();
               return period;
             });
-    var catalogue =
-        config.eventCatalogue(
-            db,
-            (city, country, code) ->
-                "Seoul".equals(city)
-                        && (country == null || country.equals("KR"))
-                        && (code == null || code.equals("KR-SEL"))
-                    ? Optional.of(seoul)
-                    : Optional.empty(),
-            service);
+    var catalogue = config.eventCatalogue(db, new RegisteredMarketDirectory("[]"), service);
     controller = new CustomerEventController(catalogue, service);
     mvc = MockMvcBuilders.standaloneSetup(controller).build();
+  }
+
+  @Test
+  void retainedSharedMarketsCannotQueueAnUnsupportableFavourite() throws Exception {
+    for (var market :
+        java.util.List.of(
+            new RegionalEvent.Market("Hanoi", "VN", "VN-HAN", ZoneId.of("Asia/Ho_Chi_Minh")),
+            new RegionalEvent.Market("Bangkok", "TH", "TH-BKK", ZoneId.of("Asia/Bangkok")),
+            new RegionalEvent.Market("Paris", "FR", "FR-PAR", ZoneId.of("Europe/Paris")),
+            new RegionalEvent.Market("Berlin", "DE", "DE-BER", ZoneId.of("Europe/Berlin")),
+            new RegionalEvent.Market("Tokyo", "JP", "JP-TYO", ZoneId.of("Asia/Seoul")))) {
+      var shared =
+          RegionalEvent.create(
+              UUID.randomUUID(),
+              new RegionalEvent.Details(
+                  "Retained event",
+                  "",
+                  market,
+                  LocalDate.of(2099, 4, 12),
+                  LocalDate.of(2099, 4, 18)));
+      events.insert(shared);
+      String path = "/events/" + shared.id() + "/favorite";
+      mvc.perform(user(put(path)))
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.code").value("UNAVAILABLE"))
+          .andExpect(jsonPath("$.notificationStatus").doesNotExist());
+    }
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_favourite").query(Integer.class).single())
+        .isZero();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_suggestion_job")
+                .query(Integer.class)
+                .single())
+        .isZero();
+    // An old favourite remains removable but cannot promise a new suggestion or replan.
+    mvc.perform(user(put(favorite()))).andExpect(status().isOk());
+    var planner = new JdbcSuggestionPlanner(sql, tx);
+    assertThat(planner.planNext(Instant.now())).isTrue();
+    var details = event.details();
+    var shared =
+        event.update(
+            new RegionalEvent.Details(
+                details.name(),
+                details.description(),
+                new RegionalEvent.Market("Paris", "FR", "FR-PAR", ZoneId.of("Europe/Paris")),
+                details.startDate(),
+                details.endDate()));
+    assertThat(events.replace(shared, event.revision(), ScheduleChange.SUPERSEDE)).isTrue();
+    mvc.perform(user(put(favorite())))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("UNAVAILABLE"));
+    mvc.perform(user(get("/events/favorites")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].cityCode").value("FR-PAR"));
+    assertThat(planner.planNext(Instant.now())).isTrue();
+    assertThat(
+            sql.sql("SELECT status FROM regional_event_suggestion_job")
+                .query(String.class)
+                .single())
+        .isEqualTo("CANCELLED");
+    mvc.perform(user(delete(favorite()))).andExpect(status().isNoContent());
+    mvc.perform(user(get("/events/favorites")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(0));
+  }
+
+  @Test
+  void adminManagesRegisteredMarketsWithoutPremium() throws Exception {
+    outage = true;
+    var markets = new RegisteredMarketDirectory("[]");
+    assertThat(markets.resolve(null, "JP", null)).isEmpty();
+    assertThat(markets.resolve(null, null, "KR-SEL")).contains(seoul);
+    assertThat(markets.resolve("Seoul", "JP", null)).isEmpty();
+    assertThat(markets.resolve("Osaka", "JP", "JP-OSA")).isPresent();
+    var admin =
+        new EventAdminController(new EventAdminConfiguration().eventAdministration(db, markets));
+    var app =
+        MockMvcBuilders.standaloneSetup(controller, admin)
+            .addFilters(new EventGatewaySession("event-fixture", java.time.Clock.systemUTC()))
+            .build();
+    String body =
+        """
+        {"name":"Lanterns","description":"Parade","city":" tokyo ","country":"JP",
+         "cityCode":"JP-TYO","timeZone":"Asia/Tokyo","startDate":"2099-04-12","endDate":"2099-04-18"}
+        """;
+    for (String invalid :
+        java.util.List.of(
+            body.replace("JP-TYO", "KR-SEL"), body.replace("Asia/Tokyo", "Asia/Seoul"))) {
+      app.perform(
+              hop(post("/events").contentType("application/json").content(invalid), owner, "ADMIN"))
+          .andExpect(status().isBadRequest());
+    }
+    var created =
+        app.perform(
+                hop(post("/events").contentType("application/json").content(body), owner, "ADMIN"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.city").value("Tokyo"))
+            .andReturn()
+            .getResponse();
+    String id = json.readTree(created.getContentAsString()).get("eventId").asString();
+    String path = "/events/" + id;
+    app.perform(hop(get("/events?city=Tokyo&country=JP"), owner, "ADMIN"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(1))
+        .andExpect(jsonPath("$.items[0].eventId").value(id));
+    app.perform(hop(get(path), owner, "ADMIN"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.cityCode").value("JP-TYO"));
+    app.perform(
+            hop(
+                patch(path)
+                    .contentType("application/merge-patch+json")
+                    .content(
+                        """
+                        {"name":"Seoul Lanterns","city":"Seoul","country":"KR","cityCode":"KR-SEL","timeZone":"Asia/Seoul"}
+                        """),
+                owner,
+                "ADMIN"))
+        .andExpect(status().isOk());
+    app.perform(hop(get(path), owner, "ADMIN"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("Seoul Lanterns"))
+        .andExpect(jsonPath("$.cityCode").value("KR-SEL"));
+    app.perform(hop(delete(path), owner, "CUSTOMER")).andExpect(status().isForbidden());
+    app.perform(hop(delete(path), owner, "ADMIN")).andExpect(status().isNoContent());
+    app.perform(hop(get(path), owner, "ADMIN")).andExpect(status().isNotFound());
   }
 
   @Test

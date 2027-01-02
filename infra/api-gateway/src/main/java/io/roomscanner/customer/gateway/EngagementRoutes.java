@@ -3,6 +3,7 @@ package io.roomscanner.customer.gateway;
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.CONNECT_TIMEOUT_ATTR;
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR;
 
+import io.roomscanner.customer.gateway.IdentitySessionGatewayFilterFactory.Access;
 import java.io.IOException;
 import java.net.ConnectException;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,11 +39,16 @@ class EngagementRoutes {
       @Value("${GATEWAY_NOTIFICATION_SECRET:}") String inboxSecret) {
     // A shared credential disables only these hops, leaving unrelated gateway routes available.
     boolean shared = !eventSecret.isBlank() && eventSecret.equals(inboxSecret);
-    var event = sessions.verifiedPrivate(true, "X-Event-Gateway", shared ? "" : eventSecret);
+    var event =
+        sessions.verifiedPrivate(
+            Access.CUSTOMER_OR_ADMIN, "X-Event-Gateway", shared ? "" : eventSecret);
+    var admin =
+        sessions.verifiedPrivate(Access.ADMIN, "X-Event-Gateway", shared ? "" : eventSecret);
     var customerEvent =
-        sessions.verifiedPrivate(false, "X-Event-Gateway", shared ? "" : eventSecret);
+        sessions.verifiedPrivate(Access.CUSTOMER, "X-Event-Gateway", shared ? "" : eventSecret);
     var inbox =
-        sessions.verifiedPrivate(false, "X-Notification-Gateway", shared ? "" : inboxSecret);
+        sessions.verifiedPrivate(
+            Access.CUSTOMER, "X-Notification-Gateway", shared ? "" : inboxSecret);
     return routes
         .routes()
         .route(
@@ -51,6 +57,24 @@ class EngagementRoutes {
                 forward(
                     r.path("/api/events", "/api/events/" + EVENT_ID).and().method(HttpMethod.GET),
                     event,
+                    "event-service",
+                    5000))
+        .route(
+            "event-admin-create",
+            r ->
+                forward(
+                    r.path("/api/events").and().method(HttpMethod.POST),
+                    admin,
+                    "event-service",
+                    5000))
+        .route(
+            "event-admin-change",
+            r ->
+                forward(
+                    r.path("/api/events/" + EVENT_ID)
+                        .and()
+                        .method(HttpMethod.PATCH, HttpMethod.DELETE),
+                    admin,
                     "event-service",
                     5000))
         .route(

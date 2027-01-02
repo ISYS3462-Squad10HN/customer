@@ -1,3 +1,4 @@
+import { markets } from './eventMarkets';
 import { signInHref } from '../../app/routes';
 import {
   useEffect,
@@ -34,11 +35,6 @@ const links = {
   event: (id: string) => '/events/' + id,
   follow: followPortalLink,
 };
-// Only the two registered markets. Never infer a market from a draft or choose a default.
-const markets = [
-  { city: 'Seoul', country: 'KR', cityCode: 'KR-SEL', timeZone: 'Asia/Seoul' },
-  { city: 'Tokyo', country: 'JP', cityCode: 'JP-TYO', timeZone: 'Asia/Tokyo' },
-];
 type Props = {
   request: ApiRequest;
   path: string;
