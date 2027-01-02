@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+import hashlib
 import json
 import sys
 import unittest
@@ -21,7 +22,7 @@ APPROVED = {"subnet": "10.222.0.0/29", "identity": "10.222.0.2", "adapter": "10.
 
 
 def selection(before, after):
-    return {"revision": REVISION, "from": before, "to": after,
+    return {"revision": REVISION, "checkpoint": "d" * 64, "from": before, "to": after,
             "before": DIGESTS[before], "after": DIGESTS[after]}
 
 
@@ -62,15 +63,20 @@ class Runtime:
         self.healthy = True
         self.drift = False
         self.proof_drift = False
+        self.checkpoint_drift = False
+        self.revision = REVISION
+        self.checkpoint_identity = "d" * 64
 
     def require_exclusive(self):
         pass
 
     def prove(self, before, after):
-        value = selection(before, after)
+        value = selection(before, after) | {"revision": self.revision, "checkpoint": self.checkpoint_identity}
         if self.proof_drift:
             value["after"] = "f" * 64
-        return {key: value[key] for key in ("revision", "before", "after")}
+        if self.checkpoint_drift:
+            value["checkpoint"] = "f" * 64
+        return {key: value[key] for key in ("revision", "checkpoint", "before", "after")}
 
     def verify(self, mode):
         caller.need(self.actual == mode and self.healthy and not self.drift, "fixture not verified")
@@ -161,7 +167,7 @@ class Transaction(unittest.TestCase):
                 self.assertEqual(runtime.changed, [])
 
     def test_recovery_refuses_different_request_or_unrelated_drift(self):
-        for variant in ("record", "runtime", "source"):
+        for variant in ("record", "runtime", "source", "same-revision-checkpoint"):
             with self.subTest(variant=variant):
                 records, runtime, operation = self.setup_pair()
                 runtime.interrupt = True
@@ -171,12 +177,36 @@ class Transaction(unittest.TestCase):
                     records.value["revision"] = "f" * 40
                 elif variant == "runtime":
                     runtime.drift = True
+                elif variant == "same-revision-checkpoint":
+                    runtime.checkpoint_drift = True
                 else:
                     runtime.proof_drift = True
                 with self.assertRaises(RuntimeError):
                     operation.recover()
                 self.assertEqual(runtime.changed, ["enabled"])
 
+    def test_fresh_transition_may_bind_new_signed_release_with_same_config(self):
+        records, runtime, operation = self.setup_pair("ordinary", "disabled")
+        self.assertEqual(operation.apply()["mode"], "disabled")
+        # An ordinary signed image release is outside the config transaction.
+        # Its fresh root-approved request must bind the new receipt, while
+        # the previously accepted disabled configuration remains identical.
+        runtime.revision = "e" * 40
+        runtime.checkpoint_identity = "e" * 64
+        records.value = selection("disabled", "enabled") | {
+            "revision": runtime.revision, "checkpoint": runtime.checkpoint_identity}
+        self.assertEqual(operation.apply()["mode"], "enabled")
+        self.assertEqual(records.record["request"]["checkpoint"], "e" * 64)
+    def test_same_revision_changed_checkpoint_refuses_terminal_reconciliation(self):
+        records, runtime, operation = self.setup_pair()
+        records.interrupt = "after-settled"
+        with self.assertRaises(Interrupted):
+            operation.apply()
+        runtime.checkpoint_drift = True
+        with self.assertRaises(RuntimeError):
+            operation.recover()
+        self.assertEqual(runtime.changed, ["enabled"])
+        self.assertEqual(records.record["phase"], "settled")
     def test_request_validation_rejects_ordinary_to_active_and_unknown_fields(self):
         for request in (selection("ordinary", "enabled"), selection("enabled", "ordinary"),
                         selection("disabled", "enabled") | {"password": "fixture"},
@@ -186,6 +216,89 @@ class Transaction(unittest.TestCase):
 
 
 class GuestBoundary(unittest.TestCase):
+    def test_exact_checkpoint_digest_binds_manifest_images_sources_and_fixture(self):
+        checkpoint = {"revision": REVISION, "manifest_sha256": "a" * 64,
+                      "images": {"identity-service": "sha256:" + "a" * 64},
+                      "source_revisions": {"identity-service": REVISION}, "fixture": True}
+        original = guest.checkpoint_digest(checkpoint)
+        self.assertEqual(original, guest.checkpoint_digest(dict(reversed(list(checkpoint.items())))))
+        for key, value in (
+            ("manifest_sha256", "b" * 64),
+            ("images", {"identity-service": "sha256:" + "b" * 64}),
+            ("source_revisions", {"identity-service": "b" * 40}),
+            ("fixture", False),
+        ):
+            with self.subTest(key=key):
+                self.assertNotEqual(original, guest.checkpoint_digest(checkpoint | {key: value}))
+
+    def test_protected_stage_refuses_missing_sender_before_pin(self):
+        base = {"services": {guest.UNIT: {"environment": {}}}}
+        staged = deepcopy(base)
+        staged["services"][guest.UNIT]["environment"] = {
+            "roomscanner.identity.mail.client-hostname": "fixture.example.invalid",
+            "roomscanner.identity.mail.from": "fixture@example.invalid",
+            "roomscanner.identity.mail.portal-origin": "https://fixture.example.invalid",
+            "roomscanner.identity.mail.username": "fixture-user",
+        }
+        with patch.object(guest, "configuration", side_effect=lambda _, mode: (
+                base if mode == "ordinary" else staged, "a" * 64, {})), \
+             patch.object(guest.guard, "validate_transition") as render_only:
+            with self.assertRaisesRegex(RuntimeError, "protected Gmail render pair rejected"):
+                guest.render_pair(Mock(), lambda mode: mode, ("ordinary", "disabled"), APPROVED)
+            render_only.assert_called_once()
+            staged["services"][guest.UNIT]["environment"]["roomscanner.identity.mail.password"] = "fixture-only"
+            self.assertIn("disabled", guest.render_pair(Mock(), lambda mode: mode,
+                                                        ("ordinary", "disabled"), APPROVED))
+
+    def test_observed_existing_truststore_uses_only_existing_provenance_and_binds_bytes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = root / "data" / "rs508-mail-ca.p12"
+            store.parent.mkdir()
+            (root / "nginx").mkdir()
+            for name in ("compose.dev.yml", ".env", "data/kafka-tls.sh", "data/kafka.sh",
+                         "data/postgres.sql", "nginx/testing.conf"):
+                (root / name).write_text("synthetic", encoding="utf-8")
+            store.write_bytes(b"synthetic-public-ca")
+            config = {"services": {guest.UNIT: {"volumes": [{"type": "bind", "source": str(store),
+                       "target": "/etc/roomscanner/mail/ca.p12", "read_only": True}]}}}
+            stack = SimpleNamespace(directory=root, config=lambda: deepcopy(config), engagement=False,
+                                    google_oauth=False, gmail_files=())
+            api = SimpleNamespace(root_chain=Mock(), secure=Mock(), trusted_mail_store=Mock(),
+                                  COMPOSE_FILES=("compose.dev.yml",), INGRESS_CONFIG="nginx/testing.conf",
+                                  path_present=Path.exists, sha=lambda p: hashlib.sha256(p.read_bytes()).hexdigest())
+            _, before, controlled = guest.configuration(api, stack)
+            api.trusted_mail_store.assert_called_once_with(store)
+            self.assertEqual(controlled[str(store)], hashlib.sha256(b"synthetic-public-ca").hexdigest())
+            store.write_bytes(b"changed-synthetic-ca")
+            _, after, _ = guest.configuration(api, stack)
+            self.assertNotEqual(before, after)
+            config["services"][guest.UNIT]["volumes"][0]["source"] = str(root / ".env")
+            with self.assertRaisesRegex(RuntimeError, "untrusted existing Testing mail truststore"):
+                guest.configuration(api, stack)
+
+    def test_replacement_refuses_wrong_local_tag_or_changed_overlay_before_compose(self):
+        for variant in ("correct", "tag", "overlay"):
+            with self.subTest(variant=variant):
+                runtime = guest.Runtime(Mock(), Mock(), {}, Mock(), Mock(), Mock(), Mock())
+                image = "sha256:" + "a" * 64
+                runtime.checkpoint = {"images": {guest.UNIT: image}, "fixture": True}
+                probe = Mock()
+                probe.active_checkpoint.return_value = runtime.checkpoint
+                probe.stack.image_overlay.return_value = {"approved": True}
+                probe._overlay.return_value = {"approved": variant != "overlay"}
+                runtime._bind = Mock(return_value=probe)
+                if variant == "tag":
+                    probe._image.side_effect = RuntimeError("stale local tag")
+                if variant == "correct":
+                    runtime.replace("disabled")
+                    probe.stack.compose.assert_called_once()
+                else:
+                    with self.assertRaises(RuntimeError):
+                        runtime.replace("disabled")
+                    probe.stack.compose.assert_not_called()
+                probe._image.assert_called_once_with(image, guest.UNIT, runtime.checkpoint,
+                                                     tag="roomscanner/identity-service:testing-" + "a" * 64)
     def network_fixture(self):
         project, instance, bridge = "synthetic", "a" * 64, "b" * 64
         name = project + "_gmail-smtp"

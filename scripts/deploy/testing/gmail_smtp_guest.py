@@ -1,4 +1,5 @@
 """Reviewable Testing-only adapter for the protected Gmail configuration caller."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,16 @@ def configuration(api, stack):
         paths[api.GOOGLE_COMPOSE] = stack.directory / api.GOOGLE_COMPOSE
     for name in stack.gmail_files:
         paths[name] = stack.directory / name
+    # Preserve the already-reviewed synthetic mail truststore provenance when
+    # observing an existing model; the ordinary Gmail render guard still
+    # refuses this synthetic configuration. Never admit an arbitrary CA mount.
+    for volume in config["services"][UNIT].get("volumes", []):
+        if volume.get("target") == "/etc/roomscanner/mail/ca.p12":
+            path = stack.directory / "data/rs508-mail-ca.p12"
+            need(volume.get("type") == "bind" and volume.get("read_only") is True and
+                 volume.get("source") == str(path), "untrusted existing Testing mail truststore")
+            api.trusted_mail_store(path)
+            paths["identity-mail-truststore"] = path
     identity_env = stack.directory / ".env.testing-identity"
     if api.path_present(identity_env):
         paths[identity_env.name] = identity_env
@@ -60,6 +71,10 @@ def render_pair(api, stack_for, modes, approved):
     try:
         if "disabled" in snapshots:
             guard.validate_transition(base, snapshots["disabled"][0], "testing", approved)
+            # Unlike the pure disabled overlay proof, a protected staged
+            # selection pins the entire approved sender configuration. Require
+            # complete settings before accepting that first disabled checkpoint.
+            guard.validate_complete_sender(snapshots["disabled"][0]["services"][UNIT]["environment"])
         if "enabled" in snapshots:
             guard.validate_activation_pair(base, snapshots["disabled"][0], snapshots["enabled"][0],
                                            "testing", approved)
@@ -151,6 +166,11 @@ def verify_network(api, stack, config, identity, *, verify_detached=False):
          endpoint.get("IPPrefixLen") == 29, "unexpected live Gmail bridge peer")
 
 
+def checkpoint_digest(checkpoint):
+    """Bind the exact accepted receipt identity across restarts, never log it."""
+    return hashlib.sha256(json.dumps(checkpoint, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("utf-8")).hexdigest()
+
 class AcceptedProbe(rehearsal_guest.GuestRuntime):
     """Reuse the reviewed signed image and effective runtime checks, not its lifecycle."""
 
@@ -207,7 +227,8 @@ class Runtime:
         checkpoint = probe.active_checkpoint()
         need(self.checkpoint is None or checkpoint == self.checkpoint, "signed Gmail checkpoint changed")
         self.checkpoint = checkpoint
-        return {"revision": checkpoint["revision"], "before": self.snapshots[before][1],
+        return {"revision": checkpoint["revision"], "checkpoint": checkpoint_digest(checkpoint),
+                "before": self.snapshots[before][1],
                 "after": self.snapshots[after][1]}
 
     def verify(self, mode):
@@ -216,6 +237,10 @@ class Runtime:
     def replace(self, mode):
         probe = self._bind(mode)
         need(probe.active_checkpoint() == self.checkpoint, "signed Gmail checkpoint changed before replacement")
+        image = self.checkpoint["images"][UNIT]
+        probe._image(image, UNIT, self.checkpoint, tag=f"roomscanner/{UNIT}:testing-{image[7:]}")
+        need(probe._overlay() == probe.stack.image_overlay(self.checkpoint["images"], self.checkpoint["fixture"]),
+             "signed Gmail image overlay changed before replacement")
         probe.stack.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
                             UNIT, overlay=True, timeout=180)
 

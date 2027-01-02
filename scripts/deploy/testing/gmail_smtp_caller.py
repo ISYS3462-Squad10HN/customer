@@ -29,10 +29,11 @@ def need(ok, message):
 
 
 def request_record(value):
-    need(isinstance(value, dict) and set(value) == {"revision", "from", "to", "before", "after"},
+    need(isinstance(value, dict) and set(value) == {"revision", "checkpoint", "from", "to", "before", "after"},
          "invalid Gmail operator selection")
     need(all(isinstance(value[key], str) for key in value) and
-         REV.fullmatch(value["revision"]) and DIGEST.fullmatch(value["before"]) and
+         REV.fullmatch(value["revision"]) and DIGEST.fullmatch(value["checkpoint"]) and
+         DIGEST.fullmatch(value["before"]) and
          DIGEST.fullmatch(value["after"]) and value["before"] != value["after"] and
          (value["from"], value["to"]) in TRANSITIONS, "invalid Gmail configuration pair")
     return value
@@ -138,7 +139,8 @@ class Caller:
     def _prove(self, request):
         self.runtime.require_exclusive()
         observed = self.runtime.prove(request["from"], request["to"])
-        need(observed == {"revision": request["revision"], "before": request["before"],
+        need(observed == {"revision": request["revision"], "checkpoint": request["checkpoint"],
+                          "before": request["before"],
                           "after": request["after"]}, "current signed Gmail configuration pair differs")
 
     def _finish(self, request, mode):

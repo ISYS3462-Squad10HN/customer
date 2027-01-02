@@ -159,7 +159,7 @@ def validate_transition(before, after, scope, approved):
     need(after == expected)
 
 
-def _complete_sender(env):
+def validate_complete_sender(env):
     # Use the existing Identity settings only. A disabled stage may safely
     # have no sender yet, while Gmail activation requires both authentication
     # values and the other existing mandatory sender fields. The application
@@ -186,7 +186,7 @@ def validate_activation_pair(base, disabled, enabled, scope, approved):
     validate_transition(base, disabled, scope, approved)
     identity = _ordinary(enabled, mail_enabled=True)
     env = identity["environment"]
-    _complete_sender(env)
+    validate_complete_sender(env)
     # Change only the existing logical enable switch (both Compose aliases).
     # All approved sender settings, image references, private attachments and
     # other configuration remain identical; the caller may use the same pair
