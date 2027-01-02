@@ -24,6 +24,22 @@ Base: `b8aded59` (main). Scope: Customer Portal discovery, room selection, check
 
 [Booking.com](https://www.booking.com/) exposes dates, party size and cancellation prominently. [Agoda’s help center](https://www.agoda.com/info/contact.html) connects cancellation policy and booking management to the confirmed reservation. For RoomScanner, keep the selected stay and total visible, describe the actual terms before payment when the contract provides them, and link uncertain payments back to the original order. Do not invent cancellation terms or fee breakdowns absent from the quote.
 
+## Endpoint map
+
+The map below follows the web adapters and service controllers at the base revision. Live observations were made through the UI; they do not establish individual HTTP response contracts. Paths are relative to `/api` at the gateway.
+
+| Operations | Evidence |
+|---|---|
+| `GET /providers/search`, `GET /providers/:provider/rooms`, `GET /providers/:provider/rooms/:room` | Live search, room list and detail; local fixtures for criteria changes and failure states. |
+| `POST /booking-quotes` | Live quote displayed after the guest step; local quote and expiry cases. |
+| `POST /bookings`, `GET /bookings/recovery`, `GET /bookings`, `GET /bookings/:booking` | Live list groups were empty. Booking submission and original-order recovery were covered by local fixtures only. |
+| `GET /payments/config`, `GET /payments/:payment`, `POST /payments/:payment/card`, `GET /payments/:payment/next-action`, `POST /payments/:payment/verify` | Live card form rendered; no card submission or payment verification. Local fixtures cover recovery. |
+| `POST /bookings/:booking/cancellation-requests` | Local cancellation cases only; no live cancellation requested. |
+| `GET /memberships/me`, `POST /memberships/premium/checkout` | Live membership status checked; purchase not submitted. |
+| `GET /demo/recover`, `POST /demo/payments/:payment/confirm`, `POST /demo/payments/:payment/decline`, `POST /demo/bookings/:booking/outcome` | Demo controls and lost replies covered in local fixtures where applicable; not exercised live. |
+
+Partner demo operations under `/demo/partner`, and the Stripe webhook at `/webhooks/payments/stripe`, are service integrations outside this customer browser walkthrough. Their acceptance requires the owning service and partner environments.
+
 ## Verification boundaries
 
 Local Chromium fixture checks covered desktop and narrow layouts, keyboard navigation, date dialogs and recovery. Discovery: 290 tests; Commerce: 310 tests; Trips and Commerce: 425 tests in the respective worktrees. These are overlapping suites, not a deployed integration result. The integrated web checks and exact revision are recorded in the PR. Real payment, provider approval, cancellation, screen reader and signed partner acceptance remain open. Related [#174](https://github.com/ISYS3462-Squad10HN/customer/issues/174) remains open.
