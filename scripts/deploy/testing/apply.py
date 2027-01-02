@@ -742,7 +742,7 @@ class Stack:
         guard_compose(config, self.directory)
         guard_google_oauth(config, self.google_oauth)
         if self.gmail_mode == "ordinary":
-            need("gmail-smtp" not in config["networks"] and
+            need("gmail-smtp" not in (config.get("networks") or {}) and
                  not any("gmail-smtp" in (service.get("networks") or {}) or
                          any(entry.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower() == "smtp.gmail.com"
                              for entry in service.get("extra_hosts", []) or [])
