@@ -53,6 +53,14 @@ def report_stage():
     print("Testing controller refused; stage=" + stage, file=sys.stderr, flush=True)
 
 
+def report_refusal():
+    # Process boundary only: no exception, pathname, signed storage URL,
+    # credential, child output or traceback is forwarded to the journal.
+    print("testing rollout refused; the previous successful checkpoint remains authoritative", file=sys.stderr)
+    report_stage()
+    return 1
+
+
 class ControllerParser(argparse.ArgumentParser):
     def error(self, _message):
         # argparse's default error can include arbitrary malformed arguments.
@@ -424,6 +432,9 @@ def main():
         token = (creds / "github-read-token").read_text().strip()
         insist(token and not re.search(r"\s", token), "GitHub read credential unavailable")
         os.umask(0o077)
+    except Exception:
+        return report_refusal()
+    try:
         CONTROLLER_STAGE = "controller-lock"
         with locked(args.state_dir / "testing.lock"):
             CONTROLLER_STAGE = "controller-startup"
@@ -435,11 +446,7 @@ def main():
     except BlockingIOError:
         print("waiting: controller lock or local resource busy")
     except Exception:
-        # Process boundary only: no exception, pathname, signed storage URL,
-        # credential, child output or traceback is forwarded to the journal.
-        print("testing rollout refused; the previous successful checkpoint remains authoritative", file=sys.stderr)
-        report_stage()
-        return 1
+        return report_refusal()
     return 0
 
 

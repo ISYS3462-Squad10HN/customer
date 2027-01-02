@@ -406,6 +406,7 @@ class ControllerDiagnostics(unittest.TestCase):
         cases = [({}, None, None, 1, "public-source-gate"),
                  (audit, None, None, 1, "credential-setup"),
                  (credential_env, None, FileNotFoundError("private-fixture-path"), 1, "credential-setup"),
+                 (credential_env, None, BlockingIOError("private-fixture-path"), 1, "credential-setup"),
                  (audit, ["testing_poll", "--workflow-id", "secret-fixture"], None, 2, "arguments")]
         for environment, argv, read_error, expected, stage in cases:
             with self.subTest(stage=stage):
