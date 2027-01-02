@@ -6,9 +6,10 @@
 The adapter rejects cookies, authorization headers and the other service's
 private credential even when the expected credential is present.
 
-Keep `notification.gateway-session.enabled`, Inbox and delivery off until
-Vinh confirms the private header names and the gateway replaces browser
-headers and strips the bearer. The #454 bearer alone cannot authenticate here.
+[Gateway #537](https://github.com/ISYS3462-Squad10HN/customer/pull/537)
+removes browser credentials and supplies verified private headers. Keep
+`notification.gateway-session.enabled`, Inbox and delivery off by default.
+The Testing overlay requires separate signed deployment and acceptance.
 Use the [Event identity fields](../event-service/CONTEXT.md#private-gateway-session-105)
 with CUSTOMER only. Replace the Event credential with `X-Notification-Gateway`
 matching the separate `GATEWAY_NOTIFICATION_SECRET`. Do not share keys.
@@ -45,7 +46,21 @@ Delivery for authorised in-app inbox entries, SSE and transactional email. See t
 
 ## Process
 
-See [delivery flows](Delivery-flows.md) for triggers, channels and remaining dependencies. NotificationStore records a producer intent, Inbox visibility and email work in one row. Only verified sessions may list or stream their own records. Redis is optional.
+See [delivery flows](Delivery-flows.md) for triggers, channels and remaining dependencies. NotificationStore records a producer intent, Inbox visibility and email work in one row. Only verified sessions may list or stream their own records. PostgreSQL owns durable history. The private Inbox adapter requires Redis for session revocation.
+
+## Inbox responses (#281, #111)
+
+Follow [listMyNotifications in the browser API](https://github.com/ISYS3462-Squad10HN/api-contract/blob/6fe856fe348dadb75f037b813569ce67f9e2c34e/API%20contracts/customer-portal.openapi.yaml)
+for CP-EVENT-M03/U02 and CP-MONEY-M02. After eligibility and session checks,
+the HTTP response adds a relative `searchPath` for each visible event suggestion.
+For Seoul the path is `/search?city=Seoul&country=KR&cityCode=KR-SEL`. Encode
+the city as UTF-8 query data. Other notices omit the link. Neither stored
+intents nor live hints carry the URL.
+
+When suggestion checks fail, keep unrelated booking notices available. If the
+Inbox still cannot serve the page, return the same no-store JSON 503 as a
+storage outage. Keep the cursor. Only an unavailable stream cursor for a
+verified session triggers an empty no-store 410.
 
 ## Outputs and checks
 

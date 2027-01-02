@@ -1,9 +1,14 @@
 package io.roomscanner.customer.notification.adapters.in;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.roomscanner.customer.notification.adapters.out.NotificationStore;
-import io.roomscanner.customer.notification.application.Delivery.Page;
+import io.roomscanner.customer.notification.application.Delivery.Item;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -46,14 +51,36 @@ public class NotificationController {
     if (!user.equals(session.get())) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
   }
 
+  public record InboxPage(List<InboxItem> items, UUID nextCursor) {}
+
+  public record InboxItem(
+      @JsonUnwrapped Item item, @JsonInclude(JsonInclude.Include.NON_NULL) String searchPath) {
+    static InboxItem from(Item item) {
+      var event = item.event();
+      if (event == null) return new InboxItem(item, null);
+      // Country and cityCode are constrained by Delivery.Event. City is free text.
+      return new InboxItem(
+          item,
+          "/search?city="
+              + URLEncoder.encode(event.city(), StandardCharsets.UTF_8)
+              + "&country="
+              + event.country()
+              + "&cityCode="
+              + event.cityCode());
+    }
+  }
+
   @GetMapping
-  public ResponseEntity<Page> list(
+  public ResponseEntity<InboxPage> list(
       @RequestParam(required = false) UUID cursor, @RequestParam(defaultValue = "10") int limit) {
     var session = sessions.current();
     var user = requireCustomer(session);
     var page = store.inbox(user, cursor, limit);
     requireSameCustomer(session, user);
-    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(
+            new InboxPage(page.items().stream().map(InboxItem::from).toList(), page.nextCursor()));
   }
 
   @GetMapping(value = "/stream", produces = "text/event-stream")
@@ -111,12 +138,10 @@ public class NotificationController {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(stream);
   }
 
-  @ExceptionHandler(
-      io.roomscanner.customer.notification.application.Delivery.EligibilityUnavailable.class)
-  @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
-  void eligibilityUnavailable() {}
-
-  @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+  @ExceptionHandler({
+    io.roomscanner.customer.notification.application.Delivery.EligibilityUnavailable.class,
+    org.springframework.dao.DataAccessException.class
+  })
   ResponseEntity<ApiError> unavailable() {
     return error(
         HttpStatus.SERVICE_UNAVAILABLE, "UNAVAILABLE", "Inbox is temporarily unavailable.");
