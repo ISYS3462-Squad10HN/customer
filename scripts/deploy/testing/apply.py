@@ -721,12 +721,25 @@ class Stack:
             self.cmd += ("-f", str(directory / name))
         self.overlay = state_dir / "images.json"
 
+    def _guard_selected_gmail_credentials(self):
+        pinned = getattr(self, "gmail_credential_snapshot", None)
+        if self.gmail_mode != "ordinary" or pinned is not None:
+            # A selected mode may be preserved by unattended signed images,
+            # but never render or recreate from a widened credential file.
+            from types import SimpleNamespace
+            import gmail_smtp_guest
+            observed = gmail_smtp_guest.credential_inputs(
+                SimpleNamespace(root_chain=root_chain, secure=secure, path_present=path_present), self)
+            need(pinned is None or observed == pinned, "Gmail credential input protections changed before Compose")
+
     def compose(self, *args, overlay=False, timeout=60):
+        self._guard_selected_gmail_credentials()
         cmd = self.cmd + (("-f", str(self.overlay)) if overlay else ())
         return run(*cmd, *args, timeout=timeout)
 
     def rehearsal_hashes(self, overlay):
         """Render an independently derived pair model without altering the active overlay."""
+        self._guard_selected_gmail_credentials()
         with tempfile.TemporaryDirectory(prefix=".rehearsal-model-", dir=self.overlay.parent) as temporary:
             model = Path(temporary) / "images.json"
             model.write_text(json.dumps(overlay), encoding="utf-8")
@@ -1453,10 +1466,14 @@ def main():
                                   run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
                                   REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
         mode = "ordinary"
+        stacks = {}
         def stack_for(selected):
-            # Preserve the existing stack constructor for all unselected actions.
-            return (Stack(stack_dir, state_dir) if selected == "ordinary" else
-                    Stack(stack_dir, state_dir, gmail_mode=selected))
+            # Preserve the existing stack constructor for all unselected
+            # actions; the proved selected stack retains its credential snapshot.
+            if selected not in stacks:
+                stacks[selected] = (Stack(stack_dir, state_dir) if selected == "ordinary" else
+                                    Stack(stack_dir, state_dir, gmail_mode=selected))
+            return stacks[selected]
         if gmail_enrolled:
             import gmail_smtp_caller
             import gmail_smtp_guest

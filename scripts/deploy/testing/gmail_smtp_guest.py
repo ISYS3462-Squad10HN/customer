@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,10 +19,46 @@ def need(value, message):
     caller.need(value, message)
 
 
+def credential_group():
+    """The existing ingress/retention service primary group, not a supplemental group."""
+    try:
+        import grp
+        gid = grp.getgrnam("roomscanner-deploy").gr_gid
+    except (ImportError, KeyError, OSError):
+        raise RuntimeError("approved Gmail deployment group unavailable") from None
+    need(type(gid) is int and gid > 0, "invalid approved Gmail deployment group")
+    return gid
+
+
+def credential_inputs(api, stack):
+    """Validate restricted credential-carrier reads before Compose or hashing."""
+    paths = [stack.directory / ".env"]
+    identity = stack.directory / ".env.testing-identity"
+    if api.path_present(identity):
+        paths.append(identity)
+    observed = {}
+    for path in paths:
+        api.root_chain(path.parent)
+        api.secure(path, 0)
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+             ((mode in (0o400, 0o600) and (info.st_gid == 0 or info.st_gid == credential_group())) or
+              (mode in (0o440, 0o640) and info.st_gid == credential_group())),
+             "untrusted Gmail credential input read permissions")
+        # Bind permissions and group separately from byte hashes. Identity of
+        # the actual directory entry is checked through the whole observation.
+        observed[path] = (info.st_dev, info.st_ino, info.st_uid, info.st_gid, mode, info.st_nlink)
+    return observed
+
+
 def configuration(api, stack):
     """Protected render and file identity; never log the contents or fingerprint."""
     api.root_chain(stack.directory)
+    credential_snapshot = credential_inputs(api, stack)
     config = stack.config()
+    need(credential_inputs(api, stack) == credential_snapshot,
+         "Gmail credential input protections changed during render")
     paths = {name: stack.directory / name for name in api.COMPOSE_FILES + (
         ".env", "data/kafka-tls.sh", "data/kafka.sh", "data/postgres.sql", api.INGRESS_CONFIG)}
     if stack.engagement:
@@ -45,19 +82,44 @@ def configuration(api, stack):
     identity_env = stack.directory / ".env.testing-identity"
     if api.path_present(identity_env):
         paths[identity_env.name] = identity_env
+    need(credential_inputs(api, stack) == credential_snapshot,
+         "Gmail credential input protections changed before hashing")
+
+    def observed_sha(path):
+        if path in credential_snapshot:
+            need(credential_inputs(api, stack) == credential_snapshot,
+                 "Gmail credential input protections changed before read")
+        digest = api.sha(path)
+        if path in credential_snapshot:
+            need(credential_inputs(api, stack) == credential_snapshot,
+                 "Gmail credential input protections changed during read")
+        return digest
+
     files, controlled = {}, {}
     for name, path in paths.items():
         api.root_chain(path.parent)
         api.secure(path, 0)
         need(path.lstat().st_nlink == 1, "untrusted Gmail protected configuration file")
-        files[name] = api.sha(path)
+        files[name] = observed_sha(path)
         controlled[str(path)] = files[name]
     # Re-render after the protected input observations. The root operator
     # publishes/changes configuration only under the existing exclusive lock.
-    need(stack.config() == config and api.path_present(identity_env) == (identity_env.name in paths) and
-         all(api.sha(path) == files[name] for name, path in paths.items()),
+    need(credential_inputs(api, stack) == credential_snapshot,
+         "Gmail credential input protections changed before re-render")
+    need(stack.config() == config and credential_inputs(api, stack) == credential_snapshot and
+         api.path_present(identity_env) == (identity_env.name in paths) and
+         all(observed_sha(path) == files[name] for name, path in paths.items()) and
+         credential_inputs(api, stack) == credential_snapshot,
          "Gmail protected configuration changed during proof")
-    return config, rehearsal_guest.private_configuration_fingerprint(config, files), controlled
+    # Access metadata is private too. Pin it across operations, but leave
+    # controlled runtime mount bytes as raw hashes for existing mount checks.
+    protected = dict(files)
+    for path, (_, _, owner, group, mode, _) in credential_snapshot.items():
+        protected[path.name] = {"sha256": files[path.name], "owner": owner, "group": group, "mode": mode}
+    # The same stack instance performs the checked operation under the lock.
+    # Recheck the exact observed permissions even between proof and Compose.
+    stack.gmail_credential_snapshot = credential_snapshot
+    return config, rehearsal_guest.private_configuration_fingerprint(config, protected), controlled
 
 
 def render_pair(api, stack_for, modes, approved):
@@ -241,6 +303,7 @@ class Runtime:
         probe._image(image, UNIT, self.checkpoint, tag=f"roomscanner/{UNIT}:testing-{image[7:]}")
         need(probe._overlay() == probe.stack.image_overlay(self.checkpoint["images"], self.checkpoint["fixture"]),
              "signed Gmail image overlay changed before replacement")
+        probe._configuration()  # Recheck the pinned private input protections immediately before replacement.
         probe.stack.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
                             UNIT, overlay=True, timeout=180)
 

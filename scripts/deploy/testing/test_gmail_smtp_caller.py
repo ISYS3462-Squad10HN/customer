@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import hashlib
 import json
+import stat
 import sys
 import unittest
 
@@ -267,18 +268,149 @@ class GuestBoundary(unittest.TestCase):
             api = SimpleNamespace(root_chain=Mock(), secure=Mock(), trusted_mail_store=Mock(),
                                   COMPOSE_FILES=("compose.dev.yml",), INGRESS_CONFIG="nginx/testing.conf",
                                   path_present=Path.exists, sha=lambda p: hashlib.sha256(p.read_bytes()).hexdigest())
-            _, before, controlled = guest.configuration(api, stack)
-            api.trusted_mail_store.assert_called_once_with(store)
-            self.assertEqual(controlled[str(store)], hashlib.sha256(b"synthetic-public-ca").hexdigest())
-            store.write_bytes(b"changed-synthetic-ca")
-            _, after, _ = guest.configuration(api, stack)
-            self.assertNotEqual(before, after)
-            config["services"][guest.UNIT]["volumes"][0]["source"] = str(root / ".env")
-            with self.assertRaisesRegex(RuntimeError, "untrusted existing Testing mail truststore"):
-                guest.configuration(api, stack)
+            # This fixture is only about the already-reviewed public CA;
+            # the restricted credential carriers are exercised separately.
+            with patch.object(guest, "credential_inputs", return_value={root / ".env": (0, 0, 0, 0, 0o600, 1)}):
+                _, before, controlled = guest.configuration(api, stack)
+                api.trusted_mail_store.assert_called_once_with(store)
+                self.assertEqual(controlled[str(store)], hashlib.sha256(b"synthetic-public-ca").hexdigest())
+                store.write_bytes(b"changed-synthetic-ca")
+                _, after, _ = guest.configuration(api, stack)
+                self.assertNotEqual(before, after)
+                config["services"][guest.UNIT]["volumes"][0]["source"] = str(root / ".env")
+                with self.assertRaisesRegex(RuntimeError, "untrusted existing Testing mail truststore"):
+                    guest.configuration(api, stack)
+
+    def credential_fixture(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        (directory / "data").mkdir()
+        (directory / "nginx").mkdir()
+        for name in ("compose.dev.yml", ".env", ".env.testing-identity", "data/kafka-tls.sh",
+                     "data/kafka.sh", "data/postgres.sql", "nginx/testing.conf"):
+            (directory / name).write_text("synthetic-not-a-secret", encoding="utf-8")
+        model = {"services": {guest.UNIT: {}}}
+        stack = SimpleNamespace(directory=directory, config=Mock(return_value=model), engagement=False,
+                                google_oauth=False, gmail_files=())
+        api = SimpleNamespace(root_chain=Mock(), secure=Mock(), trusted_mail_store=Mock(),
+                              COMPOSE_FILES=("compose.dev.yml",), INGRESS_CONFIG="nginx/testing.conf",
+                              path_present=Path.exists,
+                              sha=Mock(side_effect=lambda p: hashlib.sha256(p.read_bytes()).hexdigest()))
+        paths = [directory / ".env", directory / ".env.testing-identity"]
+        metadata = {path: {"st_mode": stat.S_IFREG | 0o600, "st_uid": 0, "st_gid": 0, "st_nlink": 1,
+                           "st_dev": 1, "st_ino": i + 1} for i, path in enumerate(paths)}
+        real_lstat = Path.lstat
+        def fixture_lstat(path, *args, **kwargs):
+            if path in metadata:
+                return SimpleNamespace(**metadata[path])
+            return real_lstat(path, *args, **kwargs)
+        patcher = patch.object(Path, "lstat", fixture_lstat)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(guest, "credential_group", return_value=1501)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return stack, api, paths, metadata
+
+    def test_approved_group_is_existing_named_deployment_group(self):
+        group = Mock(return_value=SimpleNamespace(gr_gid=1501))
+        with patch.dict(sys.modules, {"grp": SimpleNamespace(getgrnam=group)}):
+            self.assertEqual(guest.credential_group(), 1501)
+            group.assert_called_once_with("roomscanner-deploy")
+            group.return_value = SimpleNamespace(gr_gid=0)
+            with self.assertRaisesRegex(RuntimeError, "invalid approved Gmail deployment group"):
+                guest.credential_group()
+            group.side_effect = KeyError("synthetic absent group")
+            with self.assertRaisesRegex(RuntimeError, "approved Gmail deployment group unavailable"):
+                guest.credential_group()
+
+    def test_credential_permissions_reject_unapproved_reads_before_render_or_hash(self):
+        stack, api, paths, metadata = self.credential_fixture()
+        cases = ((0o400, 0, 0, True), (0o600, 0, 0, True), (0o440, 1501, 0, True),
+                 (0o640, 1501, 0, True), (0o600, 1501, 0, True),
+                 (0o644, 1501, 0, False), (0o604, 0, 0, False), (0o666, 1501, 0, False),
+                 (0o640, 1502, 0, False), (0o600, 1502, 0, False), (0o640, 1501, 99, False),
+                 (0o1640, 1501, 0, False), (0o660, 1501, 0, False))
+        for path in paths:
+            for mode, gid, uid, allowed in cases:
+                stack.config.reset_mock()
+                api.sha.reset_mock()
+                metadata[path].update(st_mode=stat.S_IFREG | mode, st_gid=gid, st_uid=uid)
+                try:
+                    with self.subTest(path=path.name, mode=oct(mode), gid=gid, uid=uid):
+                        if allowed:
+                            guest.configuration(api, stack)
+                            self.assertGreater(stack.config.call_count, 0)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "untrusted Gmail credential input"):
+                                guest.configuration(api, stack)
+                            stack.config.assert_not_called()
+                            api.sha.assert_not_called()
+                finally:
+                    metadata[path].update(st_mode=stat.S_IFREG | 0o600, st_gid=0, st_uid=0)
+
+    def test_permission_only_widening_is_held_after_pinned_stage(self):
+        stack, api, paths, metadata = self.credential_fixture()
+        _, pinned, _ = guest.configuration(api, stack)
+        probe = SimpleNamespace(require_exclusive=Mock(), api=api, stack=stack,
+                                enrollment=SimpleNamespace(settings={"configuration_sha256": pinned}))
+        for path in paths:
+            stack.config.reset_mock()
+            metadata[path].update(st_mode=stat.S_IFREG | 0o644)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "untrusted Gmail credential input"):
+                    guest.AcceptedProbe._configuration(probe)
+                stack.config.assert_not_called()
+            finally:
+                metadata[path].update(st_mode=stat.S_IFREG | 0o600)
+            # Even a different permitted read mode needs the matching pinned
+            # private configuration. This is not a credential-content change.
+            metadata[path].update(st_mode=stat.S_IFREG | 0o640, st_gid=1501)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "Gmail protected configuration no longer matches"):
+                    guest.AcceptedProbe._configuration(probe)
+            finally:
+                metadata[path].update(st_mode=stat.S_IFREG | 0o600, st_gid=0)
+
+    def test_credential_permissions_changed_during_render_hold_before_hash(self):
+        stack, api, paths, metadata = self.credential_fixture()
+        def change():
+            metadata[paths[1]].update(st_mode=stat.S_IFREG | 0o640, st_gid=1501)
+            return {"services": {guest.UNIT: {}}}
+        stack.config.side_effect = change
+        with self.assertRaisesRegex(RuntimeError, "credential input protections changed during render"):
+            guest.configuration(api, stack)
+        api.sha.assert_not_called()
+
+    def test_selected_compose_rechecks_restricted_read_before_command(self):
+        stack, api, paths, metadata = self.credential_fixture()
+        selected = object.__new__(fixtures.deploy.Stack)
+        selected.directory = stack.directory
+        selected.gmail_mode = "enabled"
+        selected.cmd = ("synthetic-compose",)
+        selected.overlay = stack.directory / "images.json"
+        with patch.object(fixtures.deploy, "root_chain", api.root_chain), \
+             patch.object(fixtures.deploy, "secure", api.secure), \
+             patch.object(fixtures.deploy, "path_present", api.path_present), \
+             patch.object(fixtures.deploy, "run") as command:
+            selected.compose("config", "--format", "json")
+            command.assert_called_once()
+            command.reset_mock()
+            selected.gmail_credential_snapshot = guest.credential_inputs(api, selected)
+            metadata[paths[0]].update(st_mode=stat.S_IFREG | 0o644)
+            for use in (lambda: selected.compose("up"), lambda: selected.rehearsal_hashes({})):
+                with self.assertRaisesRegex(RuntimeError, "untrusted Gmail credential input"):
+                    use()
+            command.assert_not_called()
+            metadata[paths[0]].update(st_mode=stat.S_IFREG | 0o640, st_gid=1501)
+            for use in (lambda: selected.compose("up"), lambda: selected.rehearsal_hashes({})):
+                with self.assertRaisesRegex(RuntimeError, "credential input protections changed before Compose"):
+                    use()
+            command.assert_not_called()
 
     def test_replacement_refuses_wrong_local_tag_or_changed_overlay_before_compose(self):
-        for variant in ("correct", "tag", "overlay"):
+        for variant in ("correct", "tag", "overlay", "permissions"):
             with self.subTest(variant=variant):
                 runtime = guest.Runtime(Mock(), Mock(), {}, Mock(), Mock(), Mock(), Mock())
                 image = "sha256:" + "a" * 64
@@ -290,6 +422,8 @@ class GuestBoundary(unittest.TestCase):
                 runtime._bind = Mock(return_value=probe)
                 if variant == "tag":
                     probe._image.side_effect = RuntimeError("stale local tag")
+                if variant == "permissions":
+                    probe._configuration.side_effect = RuntimeError("credential permissions changed")
                 if variant == "correct":
                     runtime.replace("disabled")
                     probe.stack.compose.assert_called_once()
