@@ -4,6 +4,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -39,6 +40,9 @@ MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
                  "compose.testing-ingress.yml")
 ENGAGEMENT_COMPOSE = "compose.engagement.yml"
+GOOGLE_COMPOSE = "compose.google-oauth.yml"
+GOOGLE_NETWORK = "google-oauth"
+GOOGLE_HOST = "oauth2.googleapis.com"
 ENGAGEMENT_ROOT = Path("/etc/roomscanner-testing/engagement")
 ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-event",
                    ".env.testing-engagement-notification", ".env.testing-engagement-redis")
@@ -132,6 +136,8 @@ def check_target():
     root_chain(source)
     for name in (*COMPOSE_FILES, ".env"):
         secure(source / name, 0)
+    if os.path.lexists(source / GOOGLE_COMPOSE):
+        secure(source / GOOGLE_COMPOSE, 0)
     if os.path.lexists(source / ENGAGEMENT_COMPOSE):
         secure(source / ENGAGEMENT_COMPOSE, 0)
         root_chain(ENGAGEMENT_ROOT)
@@ -422,6 +428,59 @@ def guard_compose(config, directory):
              volume.get("name") == f"{PROJECT}_{key}", f"untrusted volume: {key}")
 
 
+def guard_google_oauth(config, enabled):
+    """The optional installed overlay is the only approved Google path on Testing."""
+    services = config["services"]
+    identity = services.get("identity-service", {})
+    network = config.get("networks", {}).get(GOOGLE_NETWORK)
+    members = {name for name, service in services.items()
+               if GOOGLE_NETWORK in (service.get("networks") or {})}
+    mappings = []
+    for name, service in services.items():
+        for entry in service.get("extra_hosts", []) or []:
+            host, sep, address = entry.partition("=")
+            if host.rstrip(".").lower() == GOOGLE_HOST:
+                mappings.append((name, host, sep, address))
+    if not enabled:
+        need(network is None and not members and not mappings, "unexpected Google OAuth path")
+        environment = identity.get("environment", {}) or {}
+        need(all(str(environment.get(key, "false")).lower() == "false"
+                 for key in ("roomscanner.identity.sso.enabled", "ROOMSCANNER_IDENTITY_SSO_ENABLED")),
+             "Google SSO requires the approved Testing overlay")
+        return
+
+    need(network is not None and members == {"identity-service"}, "unexpected Google OAuth network peers")
+    need(network.get("internal") is True and not network.get("external")
+         and not network.get("enable_ipv6") and network.get("enable_ipv4", True)
+         and not network.get("attachable"), "Google OAuth network must be private and internal")
+    ipam = network.get("ipam") or {}
+    configs = ipam.get("config") or []
+    attachment = identity["networks"][GOOGLE_NETWORK]
+    try:
+        need(set(ipam) <= {"driver", "config"} and ipam.get("driver", "default") == "default"
+             and len(configs) == 1 and set(configs[0]) == {"subnet", "gateway"}
+             and set(attachment) == {"interface_name", "ipv4_address"}
+             and attachment["interface_name"] == "eth4", "unexpected Google OAuth bridge configuration")
+        subnet = ipaddress.IPv4Network(configs[0]["subnet"], strict=True)
+        gateway = ipaddress.IPv4Address(configs[0]["gateway"])
+        workload = ipaddress.IPv4Address(attachment["ipv4_address"])
+        rfc1918 = tuple(ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        need(subnet.prefixlen == 29 and any(subnet.subnet_of(private) for private in rfc1918)
+             and gateway != workload and gateway in subnet.hosts() and workload in subnet.hosts(),
+             "unexpected Google OAuth bridge addresses")
+        for key, other in config.get("networks", {}).items():
+            if key != GOOGLE_NETWORK:
+                for item in (other.get("ipam") or {}).get("config", []):
+                    if item.get("subnet"):
+                        address_range = ipaddress.ip_network(item["subnet"])
+                        need(address_range.version != 4 or not subnet.overlaps(address_range),
+                             "Google OAuth bridge overlaps another configured network")
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("invalid Google OAuth bridge configuration") from None
+    need(mappings == [("identity-service", GOOGLE_HOST, "=", str(gateway))],
+         "unexpected Google OAuth host mapping")
+
+
 def gateway_networks_ok(names):
     """The commerce routes also check signed-out sessions in redis-identity."""
     return names - {"cache-identity"} == {"app", "edge"}
@@ -448,12 +507,15 @@ class Stack:
     def __init__(self, directory, state_dir, engagement=None):
         self.directory = directory
         self.engagement = os.path.lexists(directory / ENGAGEMENT_COMPOSE) if engagement is None else engagement
+        self.google_oauth = os.path.lexists(directory / GOOGLE_COMPOSE)
         self.cmd = (*DOCKER, "compose", "--project-name", PROJECT, "--project-directory",
                     str(directory), "--env-file", str(directory / ".env"))
         for file in COMPOSE_FILES:
             self.cmd += ("-f", str(directory / file))
         if self.engagement:
             self.cmd += ("-f", str(directory / ENGAGEMENT_COMPOSE))
+        if self.google_oauth:
+            self.cmd += ("-f", str(directory / GOOGLE_COMPOSE))
 
         self.overlay = state_dir / "images.json"
 
@@ -476,12 +538,17 @@ class Stack:
                      and p != "service-registry")},
              "unexpected Compose configuration")
         guard_compose(config, self.directory)
+        guard_google_oauth(config, self.google_oauth)
         guard_ingress(config, self.directory)
         return config
 
-    def inspect(self, unit, *, allow_absent=False):
+    def inspect(self, unit, *, allow_absent=False, allow_rehearsal_absent=False):
         ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
-        if not ids and allow_absent:
+        # Ordinary Google maintenance keeps its existing Identity-only
+        # absence allowance. A matched, consumed rehearsal may separately
+        # account for a missing approved application/fixture, never data.
+        if not ids and ((allow_absent and unit == "identity-service") or
+                        (allow_rehearsal_absent and unit in (*PORTS, PROVIDER))):
             return None
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
@@ -549,6 +616,69 @@ class Stack:
                  f"engagement timeouts are missing: {unit}")
         need(peers == expected, "unexpected live engagement network peers")
 
+    def verify_google_oauth(self, config, identity):
+        """Check the live workload boundary, not just the staged Compose files."""
+        name = f"{PROJECT}_{GOOGLE_NETWORK}"
+        networks = identity.get("NetworkSettings", {}).get("Networks") or {}
+        host_config = identity.get("HostConfig") or {}
+        mappings = []
+        for entry in host_config.get("ExtraHosts") or []:
+            host, sep, address = entry.partition("=")
+            if not sep:
+                host, sep, address = entry.partition(":")
+            if host.rstrip(".").lower() == GOOGLE_HOST:
+                mappings.append((host, address))
+        environment = dict(value.split("=", 1) for value in identity.get("Config", {}).get("Env") or []
+                           if "=" in value)
+        keys = ("roomscanner.identity.sso.enabled", "ROOMSCANNER_IDENTITY_SSO_ENABLED")
+        if not self.google_oauth:
+            need(name not in networks and not mappings and
+                 all(str(environment.get(key, "false")).lower() == "false" for key in keys),
+                 "unexpected live Google OAuth path")
+            return
+
+        service = config["services"]["identity-service"]
+        declared = config["networks"][GOOGLE_NETWORK]["ipam"]["config"][0]
+        address = service["networks"][GOOGLE_NETWORK]["ipv4_address"]
+        subnet, gateway = declared["subnet"], declared["gateway"]
+        configured = {f"{PROJECT}_{network}" for network in service["networks"]}
+        need(set(networks) == configured and mappings == [(GOOGLE_HOST, gateway)] and
+             not host_config.get("PortBindings") and
+             not any((identity.get("NetworkSettings", {}).get("Ports") or {}).values()),
+             "unexpected live Google OAuth workload layout")
+        settings = service.get("environment") or {}
+        need(all(str(environment.get(key, "false")).lower() ==
+                 str(settings.get(key, "false")).lower() for key in keys),
+             "running Google OAuth switch differs from the reviewed configuration")
+
+        rows = json.loads(run(*DOCKER, "network", "inspect", name))
+        need(len(rows) == 1, "unexpected live Google OAuth network count")
+        network = rows[0]
+        ipam = network.get("IPAM", {}).get("Config") or []
+        peers = network.get("Containers") or {}
+        endpoint = networks[name]
+        # Newer Docker engines report these ordinary defaults rather than an empty map.
+        options = network.get("Options")
+        defaults = {"com.docker.network.enable_ipv4": "true",
+                    "com.docker.network.enable_ipv6": "false"}
+        safe_options = options is None or (
+            isinstance(options, dict)
+            and all(key in defaults and value == defaults[key] for key, value in options.items()))
+        need(network.get("Name") == name and network.get("Driver") == "bridge" and
+             network.get("Scope") == "local" and network.get("Internal") is True and
+             network.get("EnableIPv4", True) is True and not network.get("EnableIPv6") and
+             not network.get("Attachable") and safe_options and
+             len(ipam) == 1 and ipam[0].get("Subnet") == subnet and ipam[0].get("Gateway") == gateway,
+             "unexpected live Google OAuth network configuration")
+        need(HEX.fullmatch(identity.get("Id", "")) and HEX.fullmatch(network.get("Id", "")) and
+             set(peers) == {identity.get("Id")} and
+             peers[identity["Id"]].get("Name") == identity.get("Name", "").removeprefix("/") and
+             peers[identity["Id"]].get("IPv4Address") == f"{address}/29" and
+             not peers[identity["Id"]].get("IPv6Address") and
+             endpoint.get("NetworkID") == network.get("Id") and
+             endpoint.get("IPAddress") == address and endpoint.get("IPPrefixLen") == 29,
+             "unexpected live Google OAuth network peer")
+
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
         address = network["IPAddress"]
@@ -569,6 +699,8 @@ class Stack:
                     st = data["State"]
                     need(data["Image"] == image and st["Running"] and not st["OOMKilled"] and
                          data["RestartCount"] == 0, f"unexpected runtime state: {unit}")
+                    if unit == "identity-service":
+                        self.verify_google_oauth(config, data)
                 for unit, port in PORTS.items():
                     if unit in ("web", "service-registry"):
                         continue
@@ -838,7 +970,54 @@ def engagement_config(stack, state_dir, action):
     marker.unlink()
 
 
-def current_revision(stack, state_file, journal_file):
+def google_oauth_config(stack, state_dir, action):
+    """Recreate Identity only, with the accepted images and operator-reviewed configuration."""
+    state_file, journal_file = state_dir / "active.json", state_dir / "pending.json"
+    marker = state_dir / "google-oauth-config.pending"
+    need(not journal_file.exists() and state_file.exists(), "deployment must be settled")
+    pending = os.path.lexists(marker)
+    need(action in ("apply", "revert", "reconcile") and
+         (not pending or action in ("revert", "reconcile")) and
+         (action != "reconcile" or pending), "Google OAuth configuration recovery is required")
+    need(action == "reconcile" or stack.google_oauth == (action == "apply"),
+         "install or remove the Google OAuth overlay first")
+    state = json.loads(state_file.read_text())
+    need(REV.fullmatch(state.get("revision", "")) and set(state["images"]) == set(PORTS),
+         "invalid accepted deployment state")
+    owner = os.geteuid()
+    if pending:
+        secure(marker, owner)
+        previous = json.loads(marker.read_text())
+        need(previous.get("action") in ("apply", "revert", "reconcile") and
+             previous.get("revision") == state["revision"], "unexpected Google OAuth recovery marker")
+    secure(state_dir / "images.json", owner)
+    overlay = json.loads((state_dir / "images.json").read_text())["services"]
+    for unit in PORTS:
+        image = state["images"][unit]
+        # An interrupted Compose recreate may have removed Identity before
+        # replacing it. Only the validated pending recovery permits absence.
+        recovering_identity = pending and unit == "identity-service"
+        current = stack.inspect(unit, allow_absent=True) if recovering_identity else stack.inspect(unit)
+        need(ID.fullmatch(image) and ((recovering_identity and current is None) or
+             (current is not None and current["Image"] == image)), f"runtime image drift: {unit}")
+        tag = f"roomscanner/{unit}:testing-{image[7:]}"
+        spec = overlay[unit]
+        need(spec.get("image") == tag and spec.get("pull_policy") == "never"
+             and run(*DOCKER, "image", "inspect", "--format", "{{.Id}}", tag) == image,
+             f"unexpected accepted image overlay: {unit}")
+    config = stack.config()
+    # A config-only action cannot be reconstructed from image IDs. Preserve the
+    # hold on interruption or a failed readiness check until an operator has
+    # restored the reviewed protected configuration and explicitly reconciles.
+    atomic_json(marker, {"action": action, "revision": state["revision"]})
+    stack.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                  "identity-service", overlay=True, timeout=180)
+    stack.verify(state["images"], config)
+    verify_testing_fixture(bool(state.get("provider", False)))
+    marker.unlink()
+
+
+def current_revision(stack, state_file, journal_file, config=None):
     need(not journal_file.exists(), "pending deployment: replay its retained signed bundle to recover")
     stack.verify_ingress()
     if not state_file.exists():
@@ -853,6 +1032,8 @@ def current_revision(stack, state_file, journal_file):
         data = stack.inspect(unit)
         need(data["Image"] == image and data["State"]["Running"] and
              not data["State"]["OOMKilled"], f"runtime drift: {unit}")
+        if unit == "identity-service" and config is not None:
+            stack.verify_google_oauth(config, data)
     return state["revision"]
 
 
@@ -955,6 +1136,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--current", action="store_true")
     modes.add_argument("--engagement-config", choices=("apply", "revert"))
+    modes.add_argument("--google-oauth-config", choices=("apply", "revert", "reconcile"))
     modes.add_argument("--retain", choices=("preview", "apply"))
     # Proposed local administrator maintenance only. No transport input can
     # choose this selector; a fixed root-only inherited record must authenticate it.
@@ -965,9 +1147,9 @@ def main():
     if args.rehearsal:
         if args.source_sha or args.bundle:
             parser.error("operator rehearsal does not accept a selected bundle")
-    elif args.engagement_config:
+    elif args.engagement_config or args.google_oauth_config:
         if args.source_sha or args.bundle:
-            parser.error("engagement configuration does not accept a bundle")
+            parser.error("configuration does not accept a bundle")
     elif args.retain:
         if args.source_sha or args.bundle:
             parser.error("retention does not accept a bundle")
@@ -996,6 +1178,9 @@ def main():
         marker = state_dir / "engagement-config.pending"
         need(not path_present(marker) or args.engagement_config in ("apply", "revert"),
              "engagement recovery is required")
+        google_marker = state_dir / "google-oauth-config.pending"
+        need(not path_present(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
+             "Google OAuth configuration recovery is required")
         if "rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal:
             # Keep the ordinary uncommissioned path unchanged. The three
             # root-controlled modules must be installed together before enrollment.
@@ -1005,6 +1190,7 @@ def main():
                                   path_present=path_present,
                                   COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
                                   ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
+                                  GOOGLE_COMPOSE=GOOGLE_COMPOSE,
                                   INGRESS_CONFIG=INGRESS_CONFIG, trusted_mail_store=trusted_mail_store,
                                   sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
                                   run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
@@ -1035,6 +1221,10 @@ def main():
                 finally:
                     os.close(fd)
                 return
+        if args.google_oauth_config:
+            google_oauth_config(stack, state_dir, args.google_oauth_config)
+            print("Testing Google OAuth workload configuration verified.")
+            return
         if args.engagement_config:
             engagement_config(stack, state_dir, args.engagement_config)
             print("Testing engagement configuration verified.")
@@ -1043,8 +1233,8 @@ def main():
             retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")
             return
         if args.current:
-            stack.config()
-            print(current_revision(stack, state_file, journal_file))
+            config = stack.config()
+            print(current_revision(stack, state_file, journal_file, config))
             return
         revision, base, images = load_bundle(args.bundle, target, args.source_sha)
         updated = transact(stack, state_file, journal_file, revision, base, images, stack.config())

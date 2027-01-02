@@ -67,9 +67,9 @@ class RecoveryModel:
                 "org.opencontainers.image.revision": PAIR[side]["source_revisions"][mapped]})
         self.containers[unit] = data
 
-    def inspect(self, unit, *, allow_absent=False):
+    def inspect(self, unit, *, allow_absent=False, allow_rehearsal_absent=False):
         if unit not in self.containers:
-            if allow_absent:
+            if allow_absent or allow_rehearsal_absent:
                 return None
             raise AssertionError(f"missing synthetic container: {unit}")
         return deepcopy(self.containers[unit])
@@ -132,6 +132,7 @@ class EntryTests(unittest.TestCase):
         self.transact = self.ctx.enter_context(patch.object(deploy, "transact"))
         self.retain = self.ctx.enter_context(patch.object(deploy, "retain"))
         self.engagement = self.ctx.enter_context(patch.object(deploy, "engagement_config"))
+        self.google = self.ctx.enter_context(patch.object(deploy, "google_oauth_config"))
         self.read_record = self.ctx.enter_context(patch.object(caller, "read_inherited_record", side_effect=store.Held("no operator descriptor")))
         self.ctx.enter_context(patch.object(deploy.os, "geteuid", return_value=0, create=True))
         real_lstat = Path.lstat
@@ -174,18 +175,66 @@ class EntryTests(unittest.TestCase):
         return output.getvalue()
 
     def assert_no_ordinary_mutation(self):
-        for mock in (self.current, self.load, self.transact, self.retain, self.engagement):
+        for mock in (self.current, self.load, self.transact, self.retain, self.engagement, self.google):
             mock.assert_not_called()
 
     def ordinary_modes(self):
         return (["--current"], ["--source-sha", "b" * 40, "--bundle", str(self.inbox / ("b" * 40))],
-                ["--retain", "apply"], ["--engagement-config", "apply"])
+                ["--retain", "apply"], ["--engagement-config", "apply"],
+                ["--google-oauth-config", "apply"], ["--google-oauth-config", "revert"],
+                ["--google-oauth-config", "reconcile"])
 
     def test_ordinary_unenrolled_current_unchanged(self):
         del self.target["rehearsal"]
         self.assertEqual(self.command(["--current"]).strip(), "a" * 40)
         self.current.assert_called_once()
         self.read_record.assert_not_called()
+
+    def test_unenrolled_google_maintenance_dispatch_preserves_existing_mode(self):
+        del self.target["rehearsal"]
+        for action in ("apply", "revert", "reconcile"):
+            self.assertIn("Google OAuth workload configuration verified",
+                          self.command(["--google-oauth-config", action]))
+            self.google.assert_called_with(self.stack, self.state, action)
+        self.read_record.assert_not_called()
+
+    def test_google_pending_marker_blocks_rehearsal_and_current(self):
+        ledger = store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        marker = self.state / "google-oauth-config.pending"
+        marker.write_text("synthetic pending configuration", encoding="utf-8")
+        with patch.object(guest, "run_operator") as dispatch:
+            for action in ("begin", "recover", "dispose"):
+                with self.assertRaisesRegex(RuntimeError, "Google OAuth configuration recovery"):
+                    self.command(["--rehearsal", action], operator=True)
+            with self.assertRaisesRegex(RuntimeError, "Google OAuth configuration recovery"):
+                self.command(["--current"])
+            dispatch.assert_not_called()
+        # The prior Google maintenance selectors may reconcile their marker
+        # only when ordinary operations are not held by a rehearsal.
+        self.command(["--google-oauth-config", "revert"])
+        self.google.assert_called_once()
+        self.google.reset_mock()
+        ledger.consume(A, PAIR, int(time.time()) + 300)
+        for action in ("revert", "reconcile"):
+            with self.assertRaises(store.Held):
+                self.command(["--google-oauth-config", action])
+        self.google.assert_not_called()
+
+    def test_unreadable_google_pending_marker_fails_closed(self):
+        store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
+        marker = self.state / "google-oauth-config.pending"
+        original = Path.lstat
+        def unreadable(path):
+            if path == marker:
+                raise PermissionError("synthetic unreadable marker")
+            return original(path)
+        with patch.object(Path, "lstat", unreadable), patch.object(guest, "run_operator") as dispatch:
+            with self.assertRaises(RuntimeError):
+                self.command(["--rehearsal", "begin"], operator=True)
+            with self.assertRaises(RuntimeError):
+                self.command(["--current"])
+            dispatch.assert_not_called()
+        self.assert_no_ordinary_mutation()
 
     def test_armed_record_blocks_all_ordinary_modes_without_reading_it(self):
         store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
@@ -469,7 +518,12 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(store.Held):
             self.runtime.active_checkpoint()
         self.state.write_bytes(self.original)
-        (self.root / "pending.json").write_text("fixture", encoding="utf-8")
+        pending = self.root / "pending.json"
+        pending.write_text("fixture", encoding="utf-8")
+        with self.assertRaises(store.Held):
+            self.runtime.active_checkpoint()
+        pending.unlink()
+        (self.root / "google-oauth-config.pending").write_text("fixture", encoding="utf-8")
         with self.assertRaises(store.Held):
             self.runtime.active_checkpoint()
         self.stack.use_images.assert_not_called()
@@ -535,12 +589,17 @@ class RuntimeTests(unittest.TestCase):
         self.stack.use_images.reset_mock()
         real_stack = deploy.Stack(self.root, self.root, engagement=False)
         real_stack.compose = Mock(return_value="")
-        self.assertIsNone(real_stack.inspect("discovery-service", allow_absent=True))
+        self.assertIsNone(real_stack.inspect("discovery-service", allow_rehearsal_absent=True))
         with self.assertRaises(RuntimeError):
             real_stack.inspect("discovery-service")
-        real_stack.compose.return_value = "a" * 64 + "\n" + "b" * 64
         with self.assertRaises(RuntimeError):
             real_stack.inspect("discovery-service", allow_absent=True)
+        with self.assertRaises(RuntimeError):
+            real_stack.inspect("postgres", allow_rehearsal_absent=True)
+        self.assertIsNone(real_stack.inspect("identity-service", allow_absent=True))
+        real_stack.compose.return_value = "a" * 64 + "\n" + "b" * 64
+        with self.assertRaises(RuntimeError):
+            real_stack.inspect("discovery-service", allow_rehearsal_absent=True)
 
     def test_unrelated_overlay_or_runtime_configuration_prevents_even_partial_recovery(self):
         model = self.restoration_model(current="candidate")
@@ -683,6 +742,45 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.replace_candidate(PAIR, SCOPE)
         self.api.run.assert_not_called()
         self.stack.use_images.assert_not_called()
+
+    def test_google_overlay_is_part_of_exact_private_configuration_and_selection(self):
+        self.runtime._configuration = guest.GuestRuntime._configuration.__get__(self.runtime)
+        self.stack.directory = self.root
+        self.stack.engagement = False
+        self.stack.google_oauth = True
+        self.api.root_chain = Mock()
+        self.api.COMPOSE_FILES = deploy.COMPOSE_FILES
+        self.api.INGRESS_CONFIG = deploy.INGRESS_CONFIG
+        self.api.GOOGLE_COMPOSE = deploy.GOOGLE_COMPOSE
+        self.api.sha.side_effect = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+        config = {"services": {"identity-service": {}}}
+        self.stack.config.return_value = config
+        names = (*deploy.COMPOSE_FILES, ".env", "data/kafka-tls.sh", "data/kafka.sh",
+                 "data/postgres.sql", deploy.INGRESS_CONFIG, deploy.GOOGLE_COMPOSE)
+        hashes = {}
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic " + name, encoding="utf-8")
+            hashes[name] = self.api.sha(path)
+        self.enrollment.settings["configuration_sha256"] = guest.private_configuration_fingerprint(config, hashes)
+        self.assertEqual(self.runtime._configuration(), config)
+        google = self.root / deploy.GOOGLE_COMPOSE
+        self.assertEqual(self.runtime._controlled_files[str(google)], hashes[deploy.GOOGLE_COMPOSE])
+        self.api.secure.assert_any_call(google, 0)
+        google.write_text("changed synthetic settings", encoding="utf-8")
+        with self.assertRaisesRegex(store.Held, "configuration does not match"):
+            self.runtime._configuration()
+        google.unlink()
+        with self.assertRaisesRegex(store.Held, "configuration selection changed"):
+            self.runtime._configuration()
+        self.stack.google_oauth = False
+        hashes.pop(deploy.GOOGLE_COMPOSE)
+        self.enrollment.settings["configuration_sha256"] = guest.private_configuration_fingerprint(config, hashes)
+        self.assertEqual(self.runtime._configuration(), config)
+        google.write_text("unexpected synthetic overlay", encoding="utf-8")
+        with self.assertRaisesRegex(store.Held, "configuration selection changed"):
+            self.runtime._configuration()
 
     def test_private_fingerprint_changes_with_effective_settings_and_file_bytes(self):
         original = guest.private_configuration_fingerprint({"environment": {"synthetic": "one"}}, {"file": "a" * 64})

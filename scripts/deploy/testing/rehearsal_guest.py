@@ -94,6 +94,11 @@ class GuestRuntime:
     def _configuration(self):
         self.require_exclusive()
         self.api.root_chain(self.stack.directory)
+        google_overlay = self.stack.directory / self.api.GOOGLE_COMPOSE
+        google_present = self.api.path_present(google_overlay)
+        store.need(google_present == self.stack.google_oauth, "Google OAuth configuration selection changed")
+        if google_present:
+            self.api.secure(google_overlay, 0)
         config = self.stack.config()
         paths = {name: self.stack.directory / name for name in self.api.COMPOSE_FILES + (
             ".env", "data/kafka-tls.sh", "data/kafka.sh", "data/postgres.sql", self.api.INGRESS_CONFIG)}
@@ -101,6 +106,8 @@ class GuestRuntime:
             paths.update({name: self.stack.directory / name for name in (self.api.ENGAGEMENT_COMPOSE, *self.api.ENGAGEMENT_ENVS)})
             paths.update({"engagement/" + name: self.api.ENGAGEMENT_ROOT / name
                           for name in ("event.p12", "notification.p12", "ca.crt")})
+        if google_present:
+            paths[self.api.GOOGLE_COMPOSE] = google_overlay
         for volume in config["services"]["identity-service"].get("volumes", []):
             if volume.get("target") == "/etc/roomscanner/mail/ca.p12":
                 path = Path(volume["source"])
@@ -113,7 +120,8 @@ class GuestRuntime:
             self.api.secure(path, 0)
             files[name] = self.api.sha(path)
             controlled[str(path)] = files[name]
-        store.need(private_configuration_fingerprint(config, files) == self.enrollment.settings["configuration_sha256"],
+        store.need(self.api.path_present(google_overlay) == google_present and
+                   private_configuration_fingerprint(config, files) == self.enrollment.settings["configuration_sha256"],
                    "installed rehearsal configuration does not match protected revision")
         self._controlled_files = controlled
         return config
@@ -142,7 +150,8 @@ class GuestRuntime:
     def active_checkpoint(self):
         self.require_exclusive()
         store.need(not self.api.path_present(self.journal_file) and
-                   not self.api.path_present(self.state_file.parent / "engagement-config.pending"),
+                   not self.api.path_present(self.state_file.parent / "engagement-config.pending") and
+                   not self.api.path_present(self.state_file.parent / "google-oauth-config.pending"),
                    "ordinary deployment/configuration recovery is pending")
         self._configuration()
         self.api.secure(self.state_file, os.geteuid())
@@ -334,7 +343,7 @@ class GuestRuntime:
         candidate_hashes = self._hashes(candidate, config, current=not current_is_baseline)
         changed = []
         for unit, image in baseline["images"].items():
-            data = self.stack.inspect(unit, allow_absent=unit in units)
+            data = self.stack.inspect(unit, allow_rehearsal_absent=unit in units)
             if data is None:
                 store.need(unit in units, "missing runtime outside rehearsal scope")
                 changed.append(unit)
@@ -352,7 +361,7 @@ class GuestRuntime:
         # do not prove this interrupted state is a verified baseline.
         fixture_changed = False
         if baseline["fixture"]:
-            fixture = self.stack.inspect(self.api.PROVIDER, allow_absent=True)
+            fixture = self.stack.inspect(self.api.PROVIDER, allow_rehearsal_absent=True)
             if fixture is None:
                 # The exact candidate overlay or changed clients establish a
                 # transaction-owned replacement window. Otherwise an absent
