@@ -530,6 +530,11 @@ jobs:
           path: scan-results/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Verify disposable Testing Compose config-hash compatibility
+        run: |
+          bash scripts/ci/prepare-docker.sh --config-hash-fixture
+          docker --host unix:///var/run/docker.sock pull busybox:1.37.0
+          python3 -B scripts/deploy/testing/test_rehearsal_compose_hash.py -v
 
   required:
     name: CI required
