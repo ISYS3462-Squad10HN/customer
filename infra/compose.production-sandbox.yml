@@ -42,6 +42,7 @@ services:
       roomscanner.identity.mail.client-hostname: "production.roomscanner.invalid"
       roomscanner.identity.mail.from: "roomscanner@example.invalid"
       roomscanner.identity.mail.portal-origin: "https://roomscanner.itsb1n.id.vn"
+      # The synthetic sink is unauthenticated. Never combine this with compose.production-mail-auth.yml.
   redis-identity:
     command:
       - sh
