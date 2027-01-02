@@ -13,13 +13,19 @@ import { FieldShell, describedBy } from './FieldShell';
 import { countries, dialOption } from './countries';
 import { GoogleSignIn } from '../sso/GoogleSignIn';
 import { googleSignInEnabled } from '../sso/availability';
+import { ResendEmail } from './ResendActivation';
 import { createRegistrationApi } from './registrationApi';
+import type { RegistrationApi } from './registrationApi';
 import { createRegistrationFlow } from './registrationFlow';
 import type { RegistrationFlow, RegistrationState } from './registrationFlow';
 import {
   localToday,
   readRegistration,
+  problemIn,
+  validateRegistration,
   registrationFields,
+  registrationSteps,
+  stepWithError,
 } from './registrationRules';
 import type {
   FieldErrors,
@@ -27,6 +33,8 @@ import type {
   RegistrationField,
 } from './registrationRules';
 import './registration.css';
+
+const api = createRegistrationApi();
 
 export function SignInLink({
   href = '/sign-in',
@@ -58,14 +66,21 @@ export function AuthSwitch({ children }: { children: ReactNode }) {
   );
 }
 
+function focusField(
+  form: Pick<HTMLFormElement, 'elements'> | null,
+  field: RegistrationField,
+) {
+  const control = form?.elements.namedItem(field);
+  if (control && 'focus' in control) (control as HTMLElement).focus();
+}
+
 /** Moves to the first problem in form order, so keyboard and screen-reader users land on it. */
 export function focusFirstError(
   form: Pick<HTMLFormElement, 'elements'> | null,
   errors: FieldErrors,
 ) {
   const first = registrationFields.find((field) => errors[field]);
-  const control = first && form?.elements.namedItem(first);
-  if (control && 'focus' in control) (control as HTMLElement).focus();
+  if (first) focusField(form, first);
 }
 
 type TextFieldProps = InputHTMLAttributes<HTMLInputElement> & {
@@ -194,6 +209,14 @@ function PersonalFields({ errors, saved }: ProfileFieldProps) {
   return (
     <>
       <CountryField errors={errors} saved={saved?.countryOfResidence} />
+      <BirthdayAndPassport errors={errors} saved={saved} />
+    </>
+  );
+}
+
+function BirthdayAndPassport({ errors, saved }: ProfileFieldProps) {
+  return (
+    <>
       <TextField
         name="birthday"
         label="Date of birth"
@@ -215,6 +238,46 @@ function PersonalFields({ errors, saved }: ProfileFieldProps) {
   );
 }
 
+/** Shows how far the form is. Decorative: the legend of each step says the same in text. */
+function StepProgress({ step }: { step: number }) {
+  return (
+    <div className="signup-progress" aria-hidden="true">
+      {registrationSteps.map(({ title }, index) => (
+        <span
+          key={title}
+          data-state={index < step ? 'done' : index === step ? 'now' : 'next'}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Step({
+  index,
+  step,
+  children,
+}: {
+  index: number;
+  step: number;
+  children: ReactNode;
+}) {
+  // Hidden steps stay in the form, so their entries are kept and sent with the last step.
+  return (
+    <fieldset
+      className="registration__group signup-step"
+      hidden={index !== step}
+    >
+      <legend>
+        <span className="signup-step__count">
+          Step {index + 1} of {registrationSteps.length}
+        </span>{' '}
+        {registrationSteps[index]!.title}
+      </legend>
+      <div className="signup-step__fields">{children}</div>
+    </fieldset>
+  );
+}
+
 export function RegistrationForm({
   state,
   onSubmit,
@@ -223,18 +286,76 @@ export function RegistrationForm({
 }: {
   signInHref?: string;
   state: Exclude<RegistrationState, { status: 'created' }>;
+  /** Runs once the last step is complete. */
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   /** Continue with Google, when the build enables it. */
   sso?: ReactNode;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  const [answered, setAnswered] = useState(state);
+  const [step, setStep] = useState(() =>
+    state.status === 'editing' ? Math.max(0, stepWithError(state.errors)) : 0,
+  );
+  const [errors, setErrors] = useState<FieldErrors>(
+    state.status === 'editing' ? state.errors : {},
+  );
+  const [message, setMessage] = useState(
+    state.status === 'editing' ? state.message : undefined,
+  );
+  // A new object moves focus once the step of its field is visible.
+  const [focus, setFocus] = useState<{ field: RegistrationField }>();
+  // Identity can refuse a field of an earlier step, such as an email that is already registered.
+  if (answered !== state) {
+    setAnswered(state);
+    if (state.status === 'editing') {
+      const first = stepWithError(state.errors);
+      setErrors(state.errors);
+      setMessage(state.message);
+      if (first >= 0) {
+        setStep(first);
+        setFocus({ field: problemIn(first, state.errors)! });
+      }
+    }
+  }
+  // What Identity answered about, to tell a refused entry from a corrected one.
+  const sent = useRef<FormData>(undefined);
   const submitting = state.status === 'submitting';
-  const errors = state.status === 'editing' ? state.errors : {};
-  const message = state.status === 'editing' ? state.message : undefined;
+  const last = step === registrationSteps.length - 1;
 
   useEffect(() => {
-    if (state.status === 'editing') focusFirstError(form.current, state.errors);
-  }, [state]);
+    if (focus) focusField(form.current, focus.field);
+  }, [focus]);
+
+  function go(to: number) {
+    setStep(to);
+    setMessage(undefined);
+    // The legend read with this field names the step.
+    setFocus({ field: registrationSteps[to]!.fields[0]! });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+    const data = new FormData(event.currentTarget);
+    const found = validateRegistration(readRegistration(data));
+    const checked = { ...errors };
+    for (const field of registrationSteps[step]!.fields) {
+      // A refused entry keeps its message until it changes. Continuing with it is a new attempt.
+      const refused =
+        state.status === 'editing' &&
+        data.get(field) === sent.current?.get(field)
+          ? state.errors[field]
+          : undefined;
+      checked[field] = found[field] ?? refused;
+    }
+    setErrors(checked);
+    const problem = problemIn(step, found);
+    if (problem) setFocus({ field: problem });
+    else if (last) {
+      sent.current = data;
+      onSubmit(event);
+    } else go(step + 1);
+  }
 
   return (
     <section className="portal-page rs-stay auth">
@@ -247,75 +368,83 @@ export function RegistrationForm({
         className="registration registration--signup"
         ref={form}
         method="post"
-        onSubmit={onSubmit}
+        onSubmit={submit}
         noValidate
         aria-busy={submitting}
       >
-        <p className="registration__hint">
-          All fields are required except passport number.
-        </p>
-        <fieldset className="registration__group signup-group">
-          <legend>Contact details</legend>
-          <div className="signup-group__fields">
-            <TextField
-              name="email"
-              label="Email"
-              hint="We’ll send your activation link here."
-              type="email"
-              autoComplete="email"
-              required
-              errors={errors}
-            />
-            <PhoneFields errors={errors} />
-          </div>
-        </fieldset>
-        <fieldset className="registration__group signup-group signup-group--personal">
-          <legend>Personal details</legend>
-          <div className="signup-group__fields">
-            <PersonalFields errors={errors} />
-          </div>
-        </fieldset>
-        <fieldset className="registration__group signup-group signup-group--password">
-          <legend>Password</legend>
-          <div className="signup-group__fields">
-            <TextField
-              name="password"
-              label="Password"
-              hint="At least 8 characters, with an uppercase letter, a number and a special character."
-              type="password"
-              autoComplete="new-password"
-              required
-              errors={errors}
-            />
-            <TextField
-              name="repeatPassword"
-              label="Repeat password"
-              type="password"
-              autoComplete="new-password"
-              required
-              errors={errors}
-            />
-          </div>
-        </fieldset>
+        <StepProgress step={step} />
+        <Step index={0} step={step}>
+          <TextField
+            name="email"
+            label="Email"
+            hint="We’ll send your activation link here."
+            type="email"
+            autoComplete="email"
+            required
+            errors={errors}
+          />
+          <TextField
+            name="password"
+            label="Password"
+            hint="At least 8 characters, with an uppercase letter, a number and a special character."
+            type="password"
+            autoComplete="new-password"
+            required
+            errors={errors}
+          />
+          <TextField
+            name="repeatPassword"
+            label="Repeat password"
+            type="password"
+            autoComplete="new-password"
+            required
+            errors={errors}
+          />
+        </Step>
+        <Step index={1} step={step}>
+          <PhoneFields errors={errors} />
+          <CountryField errors={errors} />
+        </Step>
+        <Step index={2} step={step}>
+          <BirthdayAndPassport errors={errors} />
+        </Step>
         {message && (
           <p className="rs-status rs-status--error" role="alert">
             {message}
           </p>
         )}
-        {/* aria-disabled keeps keyboard focus here while the request is pending. */}
-        <button
-          className="rs-button rs-button--primary"
-          type="submit"
-          aria-disabled={submitting}
-        >
-          {submitting ? 'Creating account…' : 'Create account'}
-        </button>
+        <div className="signup-actions">
+          {/* aria-disabled keeps keyboard focus here while the request is pending. */}
+          <button
+            className="rs-button rs-button--primary"
+            type="submit"
+            aria-disabled={submitting}
+          >
+            {submitting
+              ? 'Creating account…'
+              : last
+                ? 'Create account'
+                : 'Continue'}
+          </button>
+          {step > 0 && (
+            <button
+              className="rs-button signup-actions__back"
+              type="button"
+              aria-disabled={submitting}
+              onClick={() => {
+                if (!submitting) go(step - 1);
+              }}
+            >
+              Back
+            </button>
+          )}
+        </div>
       </form>
       {/* Outside the busy form, so the pending message is read while the request runs. */}
       <p className="registration__live" role="status">
         {submitting ? 'Creating your account.' : ''}
       </p>
-      {sso}
+      {step === 0 && sso}
       <AuthSwitch>
         Already have an account?{' '}
         <SignInLink href={signInHref}>Sign in</SignInLink>
@@ -328,10 +457,12 @@ export function RegistrationCreated({
   email,
   emailSent,
   signInHref,
+  resendApi = api,
 }: {
   email: string;
   emailSent: boolean;
   signInHref?: string;
+  resendApi?: Pick<RegistrationApi, 'resendActivation'>;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -354,6 +485,12 @@ export function RegistrationCreated({
         </p>
       )}
       <p>
+        {emailSent
+          ? 'Didn’t get it? Check your spam folder first, then ask for another email.'
+          : 'You can also ask for the email again.'}
+      </p>
+      <ResendEmail api={resendApi} email={email} />
+      <p className="registration-result__next">
         You can <SignInLink href={signInHref}>sign in</SignInLink> after
         activating your account.
       </p>
@@ -365,10 +502,12 @@ export function RegistrationView({
   flow,
   signInHref,
   sso,
+  resendApi,
 }: {
   signInHref?: string;
   flow: RegistrationFlow;
   sso?: ReactNode;
+  resendApi?: Pick<RegistrationApi, 'resendActivation'>;
 }) {
   const state = useSyncExternalStore(
     flow.subscribe,
@@ -381,6 +520,7 @@ export function RegistrationView({
         email={state.email}
         emailSent={state.emailSent}
         signInHref={signInHref}
+        resendApi={resendApi}
       />
     );
   }
@@ -388,7 +528,6 @@ export function RegistrationView({
     <RegistrationForm
       state={state}
       onSubmit={(event) => {
-        event.preventDefault();
         // Before the answer, which can get lost after the account was created.
         rememberDestination(signInHref ?? '/sign-in');
         void flow.submit(readRegistration(new FormData(event.currentTarget)));
@@ -398,8 +537,6 @@ export function RegistrationView({
     />
   );
 }
-
-const api = createRegistrationApi();
 
 export function RegisterPage({
   signInHref = '/sign-in',

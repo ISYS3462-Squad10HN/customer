@@ -149,7 +149,18 @@ test.each<[string, Response | Error, SignInOutcome]>([
   ],
   ['no details', response(400, 'oops'), { kind: 'invalid', errors: {} }],
   ['wrong credentials', response(401), { kind: 'rejected' }],
-  ['an inactive account', response(403), { kind: 'not-activated' }],
+  [
+    'an inactive account',
+    response(403, { code: 'ACCOUNT_NOT_ACTIVATED' }),
+    { kind: 'not-activated' },
+  ],
+  ['a 403 without a body', response(403), { kind: 'unavailable' }],
+  ['a 403 page', response(403, 'Blocked'), { kind: 'unavailable' }],
+  [
+    'another 403 code',
+    response(403, { code: 'ORIGIN_NOT_ALLOWED' }),
+    { kind: 'unavailable' },
+  ],
   [
     'a lock',
     response(423, {}, { 'Retry-After': '600' }),

@@ -182,6 +182,10 @@ async function registerFrom(target: string) {
     'phone.dialCode': '+84',
     countryOfResidence: 'VN',
   });
+  // Two more steps: phone and country, then birthday.
+  const form = host.querySelector<HTMLFormElement>('main form')!;
+  await act(async () => form.requestSubmit());
+  await act(async () => form.requestSubmit());
   expect(host.querySelector('main h1')?.textContent).toBe('Check your email');
 }
 

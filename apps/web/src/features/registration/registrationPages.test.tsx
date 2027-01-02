@@ -96,7 +96,7 @@ test('moves focus to the first problem in form order', () => {
   focusFirstError(form, {});
   expect(namedItem).not.toHaveBeenCalled();
   focusFirstError(form, { password: 'Weak', 'phone.number': 'Digits' });
-  expect(namedItem).toHaveBeenCalledExactlyOnceWith('phone.number');
+  expect(namedItem).toHaveBeenCalledExactlyOnceWith('password');
   expect(focus).toHaveBeenCalledOnce();
   focusFirstError(null, { email: 'Bad' });
 });
