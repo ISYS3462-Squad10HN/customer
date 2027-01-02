@@ -60,6 +60,35 @@ if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_STRIPE_SANDBOX_ENABLE
   sandbox_setting ROOMSCANNER_STRIPE_SANDBOX_ENABLED 'true|false'
   if grep -qx 'ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true' "$env_file"; then sandbox_enabled=1; fi
 fi
+# The normal Production Google overlay is source-only staging. Ordinary native
+# release rollback restores an image, not the preceding Compose configuration.
+# Refuse this new configuration path until a separately reviewed lifecycle can
+# verify and reconcile both the running image and network configuration.
+google_setting() {
+  local name=$1 pattern=$2
+  [[ $(grep -Ec "^[[:blank:]]*(export[[:blank:]]+)?$name([[:blank:]]*[=:]|[[:blank:]]*$)" "$env_file" || true) == 1 ]] &&
+    grep -Eq "^$name=($pattern)$" "$env_file" ||
+    { printf 'Invalid Production Google setting: %s.\n' "$name" >&2; return 1; }
+}
+if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
+  google_setting ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED 'true|false'
+  if grep -qx 'ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=true' "$env_file"; then
+    echo 'Production Google egress requires a separately reviewed configuration transition and rollback.' >&2
+    exit 1
+  fi
+fi
+if [[ "$role" == backend-a || "$role" == backend-b ]] && (( ! sandbox_enabled )) &&
+   grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ROOMSCANNER_IDENTITY_SSO_ENABLED([[:blank:]]*[=:]|[[:blank:]]*$)' "$env_file"; then
+  google_setting ROOMSCANNER_IDENTITY_SSO_ENABLED 'true|false'
+  if grep -qx 'ROOMSCANNER_IDENTITY_SSO_ENABLED=true' "$env_file"; then
+    echo 'Production Google sign-in is held until the reviewed configuration transition and rollback.' >&2
+    exit 1
+  fi
+fi
+# Staged transport settings cannot leak from an inherited shell. The Identity
+# settings are scrubbed below; the temporary sandbox forces SSO off separately.
+unset "${!ROOMSCANNER_PRODUCTION_GOOGLE_@}"
+
 # The optional Premium origin must come only from the protected file, including
 # absence or a blank value. Reject dotenv expansion/quoting; Commerce remains
 # authoritative for validating the canonical HTTPS origin.
@@ -89,8 +118,11 @@ unset DOCKER_HOST COMPOSE_ENV_FILES
 export DOCKER_CONTEXT=default
 data_credentials=(DATA_ADMIN_PASSWORD IDENTITY_PASSWORD DISCOVERY_PASSWORD COMMERCE_PASSWORD EVENT_PASSWORD NOTIFICATION_PASSWORD REVIEW_PASSWORD)
 unset REGISTRY_PASSWORD "${data_credentials[@]}"
-# Compose prefers the shell over .env.vm. Identity's switches and its Google client must come from the protected file.
+# Compose prefers the shell over .env.vm. Discard inherited Identity settings,
+# then pin the effective SSO switch off for every ordinary release and rollback.
+# The raw protected-file check above is not the effective-setting authority.
 unset "${!ROOMSCANNER_IDENTITY_@}"
+export ROOMSCANNER_IDENTITY_SSO_ENABLED=false
 
 require_credentials() {
   local credential assignment prior
