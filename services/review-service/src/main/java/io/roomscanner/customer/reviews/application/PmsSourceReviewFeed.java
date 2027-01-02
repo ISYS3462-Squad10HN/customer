@@ -72,9 +72,19 @@ public final class PmsSourceReviewFeed {
       List<Preset> presetFeedback,
       String comment,
       Instant createdAt,
-      Instant updatedAt) {}
+      Instant updatedAt) {
+    @Override
+    public String toString() {
+      return "PmsSourceReviewItem[redacted]";
+    }
+  }
 
-  public record Result(PublicReviewFeed.Status status, List<Item> items, String nextCursor) {}
+  public record Result(PublicReviewFeed.Status status, List<Item> items, String nextCursor) {
+    @Override
+    public String toString() {
+      return "PmsSourceReviewResult[status=" + status + "]";
+    }
+  }
 
   public Result read(
       UUID provider, String token, int limit, ToIntBiFunction<List<Item>, Boolean> budget) {

@@ -150,6 +150,51 @@ class HotelReviewPagesTest {
   }
 
   @Test
+  void malformedLegacyLocalReviewFailsClosedWithoutIssuingContinuation() {
+    var primary = mock(ReviewShardRepository.Session.class);
+    var cursor = new Cursor(CREATED, A);
+    var malformed = row(cursor, "word ".repeat(1_001));
+    when(primary.publicReviewRows(ID.toString(), null, 2))
+        .thenReturn(List.of(malformed, row(new Cursor(CREATED, B), null)));
+    var local =
+        new LocalHotelReviewReader(
+            hotel -> Optional.of(List.of(shard(primary))), (h, s, raw) -> Optional.of(PUBLIC_ID));
+    var cursors = mock(HotelReviewPages.Cursors.class);
+    var partner = mock(HotelReviewPages.Reader.class);
+    var page =
+        new HotelReviewPages((id, city) -> Optional.of(SHARED), local, partner, cursors)
+            .read(ID, CITY, Source.LOCAL, 1, null);
+    assertEquals(Status.UNAVAILABLE, page.status());
+    assertTrue(page.items().isEmpty());
+    assertNull(page.nextCursor());
+    verifyNoInteractions(cursors, partner);
+
+    var invalidFeedback =
+        new PublicReviewRow(
+            ID.toString(),
+            cursor,
+            new ReviewScores(4, null, null, 1),
+            List.of(FeedbackOption.ROOM_CLEAN),
+            null,
+            EDITED);
+    when(primary.publicReviewRows(ID.toString(), null, 2))
+        .thenReturn(List.of(invalidFeedback));
+    assertEquals(Status.UNAVAILABLE, local.read(SHARED, 1, null).status());
+  }
+
+  @Test
+  void pmsSourceReviewDiagnosticsDoNotExposeContentOrCursor() {
+    var item =
+        new PmsSourceReviewFeed.Item(
+            A, 4, java.util.Map.of(), List.of(), "private review marker", CREATED, EDITED);
+    var page =
+        new PmsSourceReviewFeed.Result(
+            PublicReviewFeed.Status.OK, List.of(item), "opaque continuation marker");
+    assertEquals("PmsSourceReviewItem[redacted]", item.toString());
+    assertEquals("PmsSourceReviewResult[status=OK]", page.toString());
+  }
+
+  @Test
   void localSummaryUsesAllVerifiedRowsAndKeepsFailureDistinctFromZero() {
     var primary = mock(ReviewShardRepository.Session.class);
     var repository = shard(primary);

@@ -10,6 +10,7 @@ import io.roomscanner.customer.reviews.application.port.ReviewShardRepository;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository.Cursor;
 import io.roomscanner.customer.reviews.application.port.ReviewShardRepository.PublicReviewRow;
 import io.roomscanner.customer.reviews.domain.RatingCategory;
+import io.roomscanner.customer.reviews.domain.ReviewValidation;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -109,6 +110,8 @@ public final class LocalHotelReviewReader implements HotelReviewPages.Reader {
   }
 
   private Item item(Hotel hotel, PublicReviewRow row) {
+    // Apply the same domain checks as the source responder, including legacy stored rows.
+    ReviewValidation.validate(row.scores(), row.feedback(), row.comment());
     UUID privateId = row.position().reviewId();
     UUID publicId =
         publicIds
