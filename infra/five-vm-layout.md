@@ -2,6 +2,9 @@
 
 Placement follows the Ultimo allocation (DEP-U01–U05) and the [M1 C4 views](../docs/design/C4-Views.md#deployment-ultimo-five-machines), with the current [M2 deployment view](../docs/design/M2-C4-Views.md#deployment-ultimo-five-machines) and [Notification boundary](../architecture/notification-boundary.md).
 
+For individual guest access, key rotation and revocation, use the
+[private guest access runbook](guest-access.md).
+
 | VM | Workloads to start | Stores on this VM | Replica placement |
 |---|---|---|---|
 | 1 · Backend A | Identity, Discovery, Commerce, Reviews | PostgreSQL (identity shard A, discovery, commerce, review shard 1), Redis for Identity sessions, Discovery, Commerce and Reviews | First Identity and Reviews instances |
