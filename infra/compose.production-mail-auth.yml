@@ -1,0 +1,7 @@
+# Ordinary Production Identity only. Never combine with compose.production-sandbox.yml.
+services:
+  identity-service:
+    environment:
+      # No default: absent authentication must be absent, not an empty pair.
+      ROOMSCANNER_IDENTITY_MAIL_USERNAME:
+      ROOMSCANNER_IDENTITY_MAIL_PASSWORD:

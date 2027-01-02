@@ -109,6 +109,9 @@ if (( sandbox_enabled )) && [[ "$role" == backend-a || "$role" == backend-b || "
     ROOMSCANNER_SANDBOX_SHARD_B_JDBC_URL ROOMSCANNER_SANDBOX_IDENTITY_DB_PASSWORD \
     ROOMSCANNER_SANDBOX_COMMERCE_JDBC_URL ROOMSCANNER_SANDBOX_COMMERCE_DB_PASSWORD \
     ROOMSCANNER_IDENTITY_REDIS_HOST ROOMSCANNER_SANDBOX_MAIL_ENABLED COMMERCE_CHECKOUT_ENABLED
+elif [[ "$role" == backend-a || "$role" == backend-b ]]; then
+  # Only ordinary backend releases can receive the protected SMTP authentication pair.
+  overlays+=(compose.production-mail-auth.yml)
 fi
 for overlay in "${overlays[@]}"; do
   [[ -f "$compose_root/infra/$overlay" ]] || { echo 'A required VM Compose file is missing.' >&2; exit 1; }

@@ -7,7 +7,7 @@ class NativePrerequisite(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
         (self.root/"infra").mkdir();(self.root/"bin").mkdir()
-        for n in ("compose.dev.yml","compose.deploy.yml","compose.vm.yml","compose.ingress.yml"):(self.root/"infra"/n).write_text("")
+        for n in ("compose.dev.yml","compose.deploy.yml","compose.vm.yml","compose.ingress.yml","compose.production-mail-auth.yml"):(self.root/"infra"/n).write_text("")
         fake=self.root/"bin/docker";fake.write_text("#!/bin/sh\nexit 99\n");fake.chmod(0o700)
         self.env={"PATH":str(self.root/"bin")+":/usr/bin:/bin","HOME":str(self.root),"ROOMSCANNER_DEPLOY_ROOT":str(self.root),"LANG":"C"}
     def invoke(self,role="backend-b",component="event-service",values=None,args=None):

@@ -45,10 +45,10 @@ function render(overlays, args, env) {
   return services['identity-service'].environment;
 }
 
-function production(values = {}, inherited = {}) {
+function production(values = {}, inherited = {}, sandbox = false) {
   const file = join(fixture, 'production.env');
   writeFileSync(file, Object.entries(values).map(([key, value]) => `${key}=${value}\n`).join(''));
-  return render(['dev', 'deploy', 'vm'],
+  return render(['dev', 'deploy', 'vm', sandbox ? 'production-sandbox' : 'production-mail-auth'],
     ['--env-file', 'infra/.env.dev.example', '--env-file', file], { ...vm, ...inherited });
 }
 
@@ -94,6 +94,44 @@ test('the existing private VM environment can stage exact mail settings for Iden
     'sender@example.test', '2525');
   assert.equal(env.ROOMSCANNER_IDENTITY_MAIL_USERNAME, 'fixture-username');
   assert.equal(env.ROOMSCANNER_IDENTITY_MAIL_PASSWORD, 'fixture-not-a-password');
+});
+
+test('Production sandbox uses only its synthetic unauthenticated mail settings', () => {
+  const staged = {
+    ROOMSCANNER_IDENTITY_MAIL_ENABLED: 'true',
+    ROOMSCANNER_IDENTITY_MAIL_HOST: 'ordinary-mail.example.invalid',
+    ROOMSCANNER_IDENTITY_MAIL_PORT: '587',
+    ROOMSCANNER_IDENTITY_MAIL_CLIENT_HOSTNAME: 'ordinary-client.example.invalid',
+    ROOMSCANNER_IDENTITY_MAIL_FROM: 'ordinary@example.invalid',
+    ROOMSCANNER_IDENTITY_MAIL_PORTAL_ORIGIN: 'https://ordinary.example.invalid',
+    ROOMSCANNER_IDENTITY_MAIL_USERNAME: 'ordinary-fixture-user',
+    ROOMSCANNER_IDENTITY_MAIL_PASSWORD: 'ordinary-fixture-not-a-password',
+    ROOMSCANNER_SANDBOX_MAIL_ENABLED: 'true',
+  };
+  const authKeys = [
+    'ROOMSCANNER_IDENTITY_MAIL_USERNAME', 'ROOMSCANNER_IDENTITY_MAIL_PASSWORD',
+    prefix + 'username', prefix + 'password',
+  ];
+  for (const ip of ['192.0.2.11', '192.0.2.12']) {
+    const vm = { ROOMSCANNER_VM_PRIVATE_IP: ip };
+    const ordinary = production(staged, vm);
+    assert.equal(ordinary.ROOMSCANNER_IDENTITY_MAIL_USERNAME, staged.ROOMSCANNER_IDENTITY_MAIL_USERNAME);
+    assert.equal(ordinary.ROOMSCANNER_IDENTITY_MAIL_PASSWORD, staged.ROOMSCANNER_IDENTITY_MAIL_PASSWORD);
+    for (const inherited of [vm, {
+      ...vm,
+      ROOMSCANNER_IDENTITY_MAIL_USERNAME: 'ambient-fixture-user',
+      ROOMSCANNER_IDENTITY_MAIL_PASSWORD: 'ambient-fixture-not-a-password',
+    }]) {
+      for (const enabled of ['false', 'true']) {
+        const sandbox = production({ ...staged, ROOMSCANNER_SANDBOX_MAIL_ENABLED: enabled }, inherited, true);
+        expectedMail(sandbox, enabled, 'https://roomscanner.itsb1n.id.vn', '172.31.251.1',
+          'production.roomscanner.invalid', 'roomscanner@example.invalid', '1587');
+        for (const key of authKeys) {
+          assert.equal(Object.hasOwn(sandbox, key), false, `sandbox must omit ${key}`);
+        }
+      }
+    }
+  }
 });
 
 test('Testing mail is off by default, without inheriting VM mail settings', () => {
