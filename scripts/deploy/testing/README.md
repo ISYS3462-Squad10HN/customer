@@ -84,20 +84,24 @@ This source is not an installer or permission to migrate trust.
 Before enrollment, the Testing controller and guest owners and independent
 reviewer must agree the distinct active/retired public identities, prove the
 current settled receipt and exact signed rollback lineage using the original
-trust, and independently record each accepted revision's manifest and signature
-SHA-256. Pause intake/retention, require no pending deployment or configuration
+trust, and independently record the complete accepted state bytes' SHA-256,
+its active revision, and each accepted revision's manifest and signature SHA-256. Pause intake/retention, require no pending deployment or configuration
 recovery, and preserve the existing target, verifier, signed pairs, accepted
 receipt and rollback evidence. Do not reuse Production trust or accept previously
 rejected candidate bytes as historical evidence.
 
 The optional root-protected `retired_trust` target record has schema 1,
-`active_key_sha256`, `retired_key_sha256` (exact protected public-file bytes), and
-`records` mapping each independently verified retained revision to its
+`active_key_sha256`, `retired_key_sha256` (exact protected public-file bytes),
+`anchor_revision`, `accepted_state_sha256` (original accepted state bytes), and
+`records` mapping every independently verified retained revision to its
 `manifest_sha256` and `signature_sha256`. The retired public file has one fixed
 name alongside the active verifier; there is no runtime discovery, provisioning
 command, or trust-record writer. Both public key identities must be distinct.
-The guest rechecks the extant accepted lineage before ordinary work; only its
-exact pinned historical pairs can use the retired verifier. Ordinary candidate
+At the anchor, the guest requires the entire original state and historical
+record set to match exactly. Subsequent new accepted releases may retain an
+anchored historical suffix until it ages out. The guest rechecks that extant
+accepted lineage before ordinary work; only its exact pinned historical pairs
+can use the retired verifier. Ordinary candidate
 and journal-replay signatures always use the active verifier, with no fallback.
 An old record outside the extant lineage gives no authority. Do not edit or delete
 signed bundles, journal or active receipt to enroll or retire trust. A missing or

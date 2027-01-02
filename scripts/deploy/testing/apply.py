@@ -132,7 +132,7 @@ def trust_records(target):
         return None
     trust = target["retired_trust"]
     need(isinstance(trust, dict) and set(trust) == {
-        "schema", "active_key_sha256", "retired_key_sha256", "records"
+        "schema", "active_key_sha256", "retired_key_sha256", "anchor_revision", "accepted_state_sha256", "records"
     } and type(trust["schema"]) is int and trust["schema"] == 1,
          "invalid retired trust configuration")
     canonical_keys = []
@@ -148,8 +148,11 @@ def trust_records(target):
     need(trust["active_key_sha256"] != trust["retired_key_sha256"] and all(canonical_keys)
          and canonical_keys[0] != canonical_keys[1], "verification key pins must differ")
     records = trust["records"]
+    anchor, state_digest = trust["anchor_revision"], trust["accepted_state_sha256"]
     need(isinstance(records, dict) and 0 < len(records) <= MAX_TRUST_RECORDS,
          "invalid retired trust record count")
+    need(isinstance(anchor, str) and REV.fullmatch(anchor) and anchor in records
+         and isinstance(state_digest, str) and HEX.fullmatch(state_digest), "invalid retired trust anchor")
     for revision, record in records.items():
         need(isinstance(revision, str) and REV.fullmatch(revision) and isinstance(record, dict)
              and set(record) == {"manifest_sha256", "signature_sha256"}
@@ -159,6 +162,7 @@ def trust_records(target):
 
 
 def accepted_lineage(active):
+    need(isinstance(active, dict), "invalid accepted deployment state")
     previous = active.get("previous")
     unchanged = active.get("unchanged", [])
     need(isinstance(unchanged, list) and (previous is not None or not unchanged),
@@ -231,8 +235,23 @@ def verify_migrated_lineage(state_file, target):
         return
     # A transition is for settled, previously accepted records only, never bootstrap.
     secure(state_file, os.geteuid())
-    active = json.loads(state_file.read_text(), object_pairs_hook=unique_fields)
+    with state_file.open("rb") as stream:
+        state_bytes = stream.read(1024 * 1024 + 1)
+    need(0 < len(state_bytes) <= 1024 * 1024, "invalid accepted deployment state size")
+    active = json.loads(state_bytes, object_pairs_hook=unique_fields)
     lineage = accepted_lineage(active)
+    trust = target["retired_trust"]
+    anchor = trust["anchor_revision"]
+    if lineage[0] == anchor:
+        # Initial enrollment must preserve every previously accepted record, not
+        # just whichever old pairs happen still to verify against either key.
+        need(hashlib.sha256(state_bytes).hexdigest() == trust["accepted_state_sha256"]
+             and set(lineage) == set(records), "initial retired trust anchor or lineage differs from reviewed pin")
+    else:
+        historical = [revision for revision in lineage if revision in records]
+        need(lineage[0] not in records and (not historical or
+             (historical[0] == anchor and lineage[-len(historical):] == historical)),
+             "invalid historical continuation of accepted lineage")
     inbox = Path(target["inbox"])
     root_chain(inbox.parent)
     info = inbox.lstat()

@@ -1352,6 +1352,8 @@ class RetiredTrustTest(unittest.TestCase):
             "active_key_sha256": deploy.sha(self.new_public), "retired_key_sha256": deploy.sha(self.old_public),
             "records": self.records}}
         self.accept(B, A)
+        self.target["retired_trust"].update({"anchor_revision": B,
+                                            "accepted_state_sha256": deploy.sha(self.state)})
 
     @staticmethod
     def openssl(*args):
@@ -1401,6 +1403,12 @@ class RetiredTrustTest(unittest.TestCase):
         deploy.verify_migrated_lineage(self.state, self.target)
         self.assertEqual(self.calls, [self.new_public, self.new_public])
 
+    def test_new_zero_image_checkpoint_preserves_anchored_retired_suffix(self):
+        self.pair(C, B, self.new_private)
+        self.accept(C, A, unchanged=[B])
+        deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [self.new_public, self.old_public, self.old_public])
+
     def test_retired_pairs_never_admit_ordinary_candidates(self):
         with self.assertRaises(subprocess.CalledProcessError):
             deploy.load_bundle(self.inbox / B, self.target, B)
@@ -1424,20 +1432,57 @@ class RetiredTrustTest(unittest.TestCase):
                 finally:
                     path.write_bytes(original)
 
-    def test_missing_record_uses_active_and_fails_without_fallback(self):
-        self.records.pop(B)
+    def test_unlisted_new_accepted_record_uses_active_without_fallback(self):
+        self.pair(C, B, self.old_private)
+        self.accept(C, B)
         with self.assertRaises(subprocess.CalledProcessError):
             deploy.verify_migrated_lineage(self.state, self.target)
         self.assertEqual(self.calls, [self.new_public])
 
+    def test_initial_anchor_requires_complete_original_state_and_every_record(self):
+        original = self.state.read_bytes()
+        self.state.write_bytes(original + b"\n")
+        with self.assertRaisesRegex(RuntimeError, "anchor or lineage differs"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.state.write_bytes(original)
+        self.records[C] = self.records[A]
+        with self.assertRaisesRegex(RuntimeError, "anchor or lineage differs"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.records.pop(C)
+        self.records.pop(A)
+        # A newly generated signature must not replace an omitted original pair.
+        folder = self.inbox / A
+        self.openssl("dgst", "-sha256", "-sign", self.new_private,
+                     "-out", folder / "testing-manifest.sig", folder / "testing-manifest.json")
+        with self.assertRaisesRegex(RuntimeError, "anchor or lineage differs"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [])
+
     def test_missing_bundle_and_wrong_accepted_lineage_hold(self):
-        self.accept(B, C)
+        self.pair(C, D, self.new_private)
+        self.accept(C, B)
         with self.assertRaisesRegex(RuntimeError, "rollback base mismatch"):
             deploy.verify_migrated_lineage(self.state, self.target)
         self.accept(B, A)
         (self.inbox / A / "testing-manifest.sig").unlink()
         with self.assertRaises(FileNotFoundError):
             deploy.verify_migrated_lineage(self.state, self.target)
+
+    def test_historical_continuation_must_remain_anchored_suffix(self):
+        self.pair(C, A, self.new_private)
+        self.accept(C, A)
+        with self.assertRaisesRegex(RuntimeError, "invalid historical continuation"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.accept(A, B)
+        with self.assertRaisesRegex(RuntimeError, "invalid historical continuation"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [])
+
+    def test_malformed_accepted_state_fails_closed(self):
+        self.state.write_text("[]")
+        with self.assertRaisesRegex(RuntimeError, "invalid accepted deployment state"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [])
 
     def test_cli_holds_current_and_fresh_apply_before_workload_on_retained_drift(self):
         target = self.target | {"state_directory": str(self.root)}
