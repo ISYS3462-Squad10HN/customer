@@ -148,6 +148,11 @@ export function sharedMarketOwner(code: string) {
   const country = marketFor(code)?.country;
   return country === undefined ? undefined : owners[country];
 }
+// The legacy Hanoi link remains readable, but does not advertise live listings.
+export function registeredSharedMarketOwner(code: string) {
+  const market = registeredShared.find((entry) => entry.cityCode === code);
+  return market ? owners[market.country] : undefined;
+}
 export const featuredCities = [
   'JP-TYO',
   'JP-KYO',

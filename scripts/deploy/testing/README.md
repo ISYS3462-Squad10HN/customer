@@ -75,6 +75,8 @@ Run `systemctl daemon-reload` on both. If an upload or an update passes its limi
 
 ## Replay a failed update
 
+The SSH response remains generic. The socket-activated guest service records only a fixed, allowlisted failure stage in its operator journal (for example, `bundle-validation`, `workload-verification`, or `rollback-verification`) or `unknown` for an older or unrecognized adapter. It never forwards captured adapter output. Intake failures have their own bounded stage labels. Use the reported stage to inspect the corresponding existing protected checks; it is not acceptance or permission to retry or alter a retained bundle. Install matching reviewed guest adapter and transport revisions through the existing operator maintenance process.
+
 Use this when the poller reports a refused update for a commit whose bundle is already in the inbox. While the original signed bundle is in the inbox, only that bundle can finish the update. The poller cannot do it: a pending journal blocks its checkpoint read, and a CI re-run changes the manifest, which the guest refuses to swap in. A VM6 administrator approves and runs the replay.
 
 1. On the controller, stop `roomscanner-testing-poll.timer` and let any running poll finish. If VM6 has `roomscanner-retain.timer`, stop it too, because that clean-up removes a failed bundle that left no journal. If the bundle is already gone and there is no `pending.json`, skip the replay and start both timers: the poller can send a new one. If `pending.json` exists without its bundle, stop and investigate.

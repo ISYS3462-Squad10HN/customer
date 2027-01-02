@@ -537,6 +537,59 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(run.call_count, 4)
 
 
+class OperatorDiagnostics(unittest.TestCase):
+    def test_only_first_framed_allowlisted_adapter_stage_reaches_operator_stderr(self):
+        stderr = io.StringIO()
+        process = Mock(returncode=1)
+        context_manager = Mock()
+        context_manager.__enter__ = Mock(return_value=process)
+        context_manager.__exit__ = Mock(return_value=False)
+        cases = [
+            ("RS_TESTING_FAILURE_STAGE=bundle-validation\n"
+             "Testing deployment failed: secret-path / bearer fixture\n", "bundle-validation"),
+            ("RS_TESTING_FAILURE_STAGE=archive-provenance\n"
+             "Testing deployment failed: private-fixture\n", "archive-provenance"),
+            ("Testing deployment failed: legacy fixture\n"
+             "RS_TESTING_FAILURE_STAGE=rollback-verification\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=workload-apply\nuntrusted trailing fixture\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=private-fixture\nTesting deployment failed: raw\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=rollback-verification\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=rollback-verification", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=bundle-validation\nTesting deployment failed: partial", "unknown"),
+            ("legacy adapter diagnostic containing private-fixture\n", "unknown"),
+        ]
+        for child_output, stage in cases:
+            with self.subTest(stage=stage):
+                stderr.seek(0)
+                stderr.truncate(0)
+                process.communicate.return_value = ("untrusted child stdout fixture", child_output)
+                with (patch.object(testing_transport.subprocess, "Popen", return_value=context_manager),
+                      patch.object(sys, "stderr", stderr),
+                      self.assertRaises(subprocess.CalledProcessError)):
+                    testing_transport.local_apply("--current")
+                self.assertEqual(stderr.getvalue(), "Testing apply refused; stage=" + stage + "\n")
+
+    def test_intake_returns_generic_public_error_and_logs_only_fixed_operator_reason(self):
+        cases = [(ValueError("different signed artifact for same revision; retain original for recovery"),
+                  "retained-manifest-conflict"),
+                 (OSError("private-fixture-address"), "unknown")]
+        for error, stage in cases:
+            with self.subTest(stage=stage):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch.object(sys, "argv", ["testing_transport", "--serve"]),
+                      patch.object(sys, "stdin", Mock(buffer=io.BytesIO(("apply " + C + "\n").encode()))),
+                      patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", stderr),
+                      patch.object(testing_transport.os, "open", return_value=3),
+                      patch.object(testing_transport.os, "close"),
+                      patch.object(testing_transport.signal, "signal"),
+                      patch.object(testing_transport.signal, "setitimer"),
+                      patch.object(testing_transport.fcntl, "flock"),
+                      patch.object(testing_transport, "receive", side_effect=error)):
+                    self.assertEqual(testing_transport.main(), 1)
+                self.assertEqual(stdout.getvalue(), "error\n")
+                self.assertEqual(stderr.getvalue(), "Testing intake refused; stage=" + stage + "\n")
+
+
 class ApplyTimeLimit(unittest.TestCase):
     """The deployer must get time to roll back. A plain kill leaves Testing half updated."""
 

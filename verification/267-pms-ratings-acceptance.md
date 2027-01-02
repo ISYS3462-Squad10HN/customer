@@ -37,6 +37,28 @@ Record expected and observed results for each case under #267, with both builds 
 - [ ] Decide the agreed timeout, resend and cursor-expiry rules. Confirm source freshness and decimal/rounding examples under §§3.3–3.4. Keep local PP statistics (#107) and its distinct-host recovery (#103) as their own test runs.
 - [ ] Record the adopted spec and each deployed CP/PMS build before paired replay. Link the authorized broker configuration and the team decision under #98.
 
+## Source-only PMS-API-17 candidate
+
+`PmsSourceRatingAdapter` in review-service exercises the proposed Part 5 §§4–5 summary envelope on synthetic Kafka records. It is not registered as a listener, Spring bean or deployment option. It reads the local aggregate through `ProviderRatingService` only when the caller supplies authoritative CP-owned review shard routes. A verified empty read yields zero and a null average. A missing route, unreadable shard or conflicting row yields retryable `RATING_SOURCE_UNAVAILABLE`, never a successful empty result. Do not supply the local PP grant map as the PMS inventory. Part 5 permits a shared provider of either squad, and the CP needs its complete local review coverage for that provider before it can report zero.
+
+Before wiring this adapter, agree the immutable contract, principal, topics and provider enrollment with the PMS and CP owners under #98, and agree the clock and read/produce time budget. Prove the source listener uses authenticated TLS and exact ACLs, a bounded read and publish path, and commits its offset only after a broker-acknowledged reply or a deliberate invalid-envelope discard. A read-only resend rereads CP-owned data under the original correlation and produces a new message ID. Verify that the PMS accepts only an in-scope reply on that correlation and preserves the original `asOf`. The synthetic tests do not verify the listener, broker acknowledgments or any deployed behavior.
+
+| Remaining CP scope | Decision or evidence required |
+| --- | --- |
+| PMS-API-18 | Approve the independent public projection with `reviewId` and `updatedAt`; reuse active-review reads without changing the local PP DTO or granting cross-provider cursor access. Exercise edit/archive and byte-budget pagination on the actual source. |
+| PMS-API-19 | Approve provider ownership addressing and the local/partner aggregate UI mapping separately from the PMS-combined foreign-provider Search result. Test fake zero, stale/missing and duplicate/replayed responses. |
+| PMS-API-20 | Approve the requester path and cursor binding to provider and partner source; verify plain-text display, late/duplicate replies, restart and that other-source failure preserves local reviews. |
+| Phase 3 paired run | Record both CP builds and the PMS build, effective topic ACLs/retention, four successful operations and failure/recovery evidence. Keep all new transports off until owner approval and signed Testing. |
+
+### PMS-API-18 source responder candidate
+
+The Reviews source adapters prepare both CP-side responders on the proposed contract. PMS-API-18 uses the existing active provider-keyset query and actual `updated_at`, with a separate proposed public DTO. Page contents exclude customer, booking, payment and feedback option identifiers; literal comment and label text stays intact. An independent PMS grant supplies complete canonical provider-to-primary routes, and the caller must explicitly approve exposing the stable review UUID and edit time for each provider. The local PP adapter, wire shape and authorization grants do not change. Approval of the proposed PMS wire UUID does not authorize exposing it in a browser response.
+
+- No bean, Kafka listener, publisher, new topic, credentials, environment variable or deployment configuration is installed. Receiving from a differently authorized producer is never permitted solely by envelope assertions.
+- PMS cursor state has its own provider-bound Redis namespace and requires its own approved TTL. A failed shard, unopened scope or corrupt/unavailable cursor store must not return an empty success. Validate the adopted source-ID scope and cursor lifetime before wiring either responder.
+- Check byte-limited pages and the original provider key/correlation across resend, and use actual deployment limits at adoption. A source reply is fresh, not retained by PMS; no review payload belongs in a shared durable outbox, log, replay fixture or dead-letter topic.
+- The source code does not supply the requester side or the hotel browser route. Keep both transports and broker access off until #98 records adoption, complete routes, approved record fields, isolated TLS principals and actual paired verification.
+
 ## Paired replay
 
 Use two synthetic eligible providers with distinct owners and seed one known review per source plus an unrated source. Use the same originals when resending. Before creating or changing fixture data, record each expected value from the adopted examples. Record the request direction, sanitized provider and correlation aliases, retry counts, accepted reply count and exact builds. Run delayed, duplicate and wrong-source replies, restart while a request is outstanding, then confirm the fresh recovery response. Preserve at most one accepted result per logical request.

@@ -48,6 +48,8 @@ ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-e
                    ".env.testing-engagement-notification", ".env.testing-engagement-redis")
 INGRESS_CONFIG = "nginx/testing.conf"
 INGRESS_TARGET = "/etc/nginx/conf.d/default.conf"
+# Fixed operator diagnostic only; never derived from a request or exception string.
+FAILURE_STAGE = "startup"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -160,6 +162,8 @@ def check_target():
 
 
 def load_bundle(path, target, source_sha):
+    global FAILURE_STAGE
+    FAILURE_STAGE = "bundle-validation"
     path = path.resolve(strict=True)
     need(path.is_dir() and path.parent == Path(target["inbox"]).resolve(strict=True),
          "bundle not in pinned inbox")
@@ -172,8 +176,10 @@ def load_bundle(path, target, source_sha):
     for file in (manifest_file, signature):
         secure(file, owner)
         need(file.stat().st_size <= 65536, "oversized manifest or signature")
+    FAILURE_STAGE = "bundle-signature"
     run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
         str(manifest_file))
+    FAILURE_STAGE = "bundle-validation"
     bundle = json.loads(manifest_file.read_text())
     revision, base = bundle.get("revision", ""), bundle.get("base_revision", "")
     need(bundle.get("repository") == REPOSITORY and bundle.get("ref") == "refs/heads/main" and
@@ -184,6 +190,7 @@ def load_bundle(path, target, source_sha):
     need(isinstance(images, dict) and set(images) <= set(PORTS), "invalid component set")
     candidates = {}
     for unit, spec in images.items():
+        FAILURE_STAGE = "archive-checksum"
         file = path / f"{unit}.tar.gz"
         secure(file, owner)
         need(HEX.fullmatch(spec.get("sha256", "")) and spec["sha256"] == sha(file) and
@@ -191,6 +198,7 @@ def load_bundle(path, target, source_sha):
         source = spec.get("source_revision", "")
         need(REV.fullmatch(source), f"invalid component source revision: {unit}")
         tag = f"roomscanner/{unit}:ci-{source}"
+        FAILURE_STAGE = "archive-provenance"
         ids = check_archive(file, unit, tag, source, spec["id"])
         candidates[unit] = (file, tag, ids, source)
     return revision, base, candidates
@@ -853,9 +861,12 @@ def verify_recovery(stack, images, config, provider):
 
 
 def transact(stack, state_file, journal_file, revision, base, candidates, config):
+    global FAILURE_STAGE
+    FAILURE_STAGE = "baseline-verification"
     state = json.loads(state_file.read_text()) if state_file.exists() else None
     had_provider = bool(state and state.get("provider"))
     if journal_file.exists():
+        FAILURE_STAGE = "rollback-verification"
         journal = json.loads(journal_file.read_text())
         if state and state["revision"] == journal["next_revision"]:
             verify_recovery(stack, state["images"], config, had_provider)
@@ -863,6 +874,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
             stack.use_images(journal["previous"], journal["changed"], had_provider)
             verify_recovery(stack, journal["previous"], config, had_provider)
         journal_file.unlink()
+        FAILURE_STAGE = "baseline-verification"
     if state and state["revision"] == revision:
         need(all(accepted_image(state["images"].get(unit), image) for unit, (_, _, image, _) in candidates.items()),
              "replayed revision has conflicting image IDs")
@@ -884,6 +896,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
     if state and not provider and DISCOVERY not in candidates and labels.get(PROVIDER_LABEL) == "1":
         image = json.loads(run(*DOCKER, "image", "inspect", previous[DISCOVERY]))[0]
         provider = (image["Config"]["Labels"] or {}).get(PROVIDER_LABEL) == "1"
+    FAILURE_STAGE = "image-validation"
     for unit, (archive, tag, expected, source) in candidates.items():
         already_running = accepted_image(previous[unit], expected)
         if not already_running:
@@ -905,13 +918,16 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
         for unit in (DISCOVERY, "api-gateway"):
             if unit not in changed:
                 changed.append(unit)
+    FAILURE_STAGE = "workload-apply"
     atomic_json(journal_file, {"previous": previous, "changed": changed,
                               "next_revision": revision})
     try:
         if changed or provider:
             stack.use_images(next_images, changed, provider)
+        FAILURE_STAGE = "workload-verification"
         stack.verify(next_images, config)
         verify_testing_fixture(provider)
+        FAILURE_STAGE = "checkpoint-write"
         checkpoint = {"revision": revision, "images": next_images, "source_revisions": source_revisions}
         if provider:
             checkpoint["provider"] = True
@@ -934,6 +950,7 @@ def transact(stack, state_file, journal_file, revision, base, candidates, config
                 verify_recovery(stack, previous, config, had_provider)
                 journal_file.unlink()
             except Exception as rollback:
+                FAILURE_STAGE = "rollback-verification"
                 raise RuntimeError("rollback not verified: journal retained for recovery") from rollback
         raise
     journal_file.unlink()
@@ -1146,6 +1163,8 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
 
 
 def main():
+    global FAILURE_STAGE
+    FAILURE_STAGE = "startup"
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--current", action="store_true")
@@ -1171,6 +1190,7 @@ def main():
             args.source_sha and args.bundle and args.bundle.is_absolute()):
         parser.error("use --current or --source-sha FULL_SHA --bundle /absolute/path")
     os.umask(0o077)
+    FAILURE_STAGE = "target-validation"
     stack_dir, target = check_target()
     state_dir = Path(target["state_directory"])
     need(state_dir.resolve(strict=True) == state_dir, "deployment state path not canonical")
@@ -1181,6 +1201,7 @@ def main():
     state_file, journal_file = state_dir / "active.json", state_dir / "pending.json"
     lock_path = state_dir / "lock"
     secure(lock_path, os.geteuid())
+    FAILURE_STAGE = "deployment-lock"
     with lock_path.open("r" if args.current else "a") as lock:
         try:
             fcntl.flock(lock, (fcntl.LOCK_SH if args.current else fcntl.LOCK_EX) | fcntl.LOCK_NB)
@@ -1236,22 +1257,29 @@ def main():
                     os.close(fd)
                 return
         if args.google_oauth_config:
+            FAILURE_STAGE = "configuration-verification"
             google_oauth_config(stack, state_dir, args.google_oauth_config)
             print("Testing Google OAuth workload configuration verified.")
             return
         if args.engagement_config:
+            FAILURE_STAGE = "configuration-verification"
             engagement_config(stack, state_dir, args.engagement_config)
             print("Testing engagement configuration verified.")
             return
         if args.retain:
+            FAILURE_STAGE = "retention-verification"
             retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")
             return
         if args.current:
+            FAILURE_STAGE = "current-verification"
             config = stack.config()
             print(current_revision(stack, state_file, journal_file, config))
             return
+        FAILURE_STAGE = "bundle-validation"
         revision, base, images = load_bundle(args.bundle, target, args.source_sha)
-        updated = transact(stack, state_file, journal_file, revision, base, images, stack.config())
+        FAILURE_STAGE = "configuration-verification"
+        config = stack.config()
+        updated = transact(stack, state_file, journal_file, revision, base, images, config)
     print(f"Testing infrastructure readiness and runtime image IDs verified for {revision}.")
     print(json.dumps({"archives_received": len(images),
                       "archive_bytes_received": sum(path.stat().st_size for path, _, _, _ in images.values()),
@@ -1267,6 +1295,10 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, interrupted)
     try:
         main()
-    except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as error:
+        # Emit the fixed label before any dynamic exception detail. The transport
+        # accepts only this first line; legacy diagnostics cannot inject a label
+        # later in their error text. The remaining stderr is never forwarded.
+        print(f"RS_TESTING_FAILURE_STAGE={FAILURE_STAGE}", file=sys.stderr)
         print(f"Testing deployment failed: {error}", file=sys.stderr)
         sys.exit(1)

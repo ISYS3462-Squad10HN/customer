@@ -5,7 +5,12 @@ import {
   failureInfo,
   type FailureInfo,
 } from './discoveryRequest';
-import { marketFor } from './destinations';
+import {
+  marketFor,
+  sharedMarketOwner,
+  registeredSharedMarketOwner,
+} from './destinations';
+import { readRatingSummary, type RatingSummary } from './ratingSummary';
 import {
   amenities,
   categories,
@@ -135,9 +140,10 @@ export function matchesPreferences(room: Room, criteria: SearchCriteria) {
     (!criteria.roomTypes.length ||
       criteria.roomTypes.includes(room.roomType)) &&
     criteria.amenities.every((value) => room.amenities.includes(value)) &&
-    (room.stockBasis === 'STAY_AVAILABILITY'
-      ? room.availableQuantity
-      : room.listedQuantity) >= (criteria.roomQuantity ?? 1)
+    (Boolean(sharedMarketOwner(criteria.cityCode)) ||
+      (room.stockBasis === 'STAY_AVAILABILITY'
+        ? room.availableQuantity
+        : room.listedQuantity) >= (criteria.roomQuantity ?? 1))
   );
 }
 
@@ -145,7 +151,13 @@ type RoomFailure = {
   kind: 'invalid' | 'missing' | 'unavailable';
 } & FailureInfo;
 export type RoomListOutcome =
-  { kind: 'results'; providerName: string; rooms: Room[] } | RoomFailure;
+  | {
+      kind: 'results';
+      providerName: string;
+      rooms: Room[];
+      rating?: RatingSummary;
+    }
+  | RoomFailure;
 export type RoomDetailOutcome =
   { kind: 'branchChanged' } | { kind: 'detail'; room: Room } | RoomFailure;
 
@@ -213,7 +225,10 @@ function isRoom(value: unknown, hasStayDates: boolean): value is Room {
 }
 
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
-  const params = roomLookupParams(stay, lookupKeys);
+  const params = roomLookupParams(
+    stay,
+    sharedMarketOwner(stay.cityCode) ? ['cityCode'] : lookupKeys,
+  );
   return `/api/providers/${providerId}/rooms?${params}`;
 }
 
@@ -223,11 +238,12 @@ export function roomDetailApiUrl(
   stay: StayCriteria,
   branchId?: string,
 ) {
-  const params = roomLookupParams(stay, [
-    'cityCode',
-    'checkInDate',
-    'checkOutDate',
-  ]);
+  const params = roomLookupParams(
+    stay,
+    sharedMarketOwner(stay.cityCode)
+      ? ['cityCode']
+      : ['cityCode', 'checkInDate', 'checkOutDate'],
+  );
   const country = marketFor(stay.cityCode)?.country;
   // API #35: keep the local PP browser field off until paired acceptance.
   if (
@@ -253,7 +269,11 @@ function roomLookupParams(
 async function fetchRoomResource<T>(
   url: string,
   signal: AbortSignal,
-  read: (body: unknown, hasStayDates: boolean) => T | undefined,
+  read: (
+    body: unknown,
+    hasStayDates: boolean,
+    cityCode: string,
+  ) => T | undefined,
 ): Promise<T | RoomFailure> {
   try {
     const response = await requestApi(url, {
@@ -271,10 +291,17 @@ async function fetchRoomResource<T>(
         ...(await failureInfo(response)),
       };
     const { searchParams } = new URL(url, 'https://roomscanner.invalid');
+    const cityCode = searchParams.get('cityCode') ?? '';
     const hasStayDates = Boolean(
-      searchParams.get('checkInDate') && searchParams.get('checkOutDate'),
+      !sharedMarketOwner(cityCode) &&
+      searchParams.get('checkInDate') &&
+      searchParams.get('checkOutDate'),
     );
-    return read(await response.json(), hasStayDates) ?? { kind: 'unavailable' };
+    return (
+      read(await response.json(), hasStayDates, cityCode) ?? {
+        kind: 'unavailable',
+      }
+    );
   } catch {
     return { kind: 'unavailable' };
   }
@@ -298,7 +325,7 @@ export function fetchRoomList(
   providerId: string,
   signal: AbortSignal,
 ): Promise<RoomListOutcome> {
-  return fetchRoomResource(url, signal, (body, hasStayDates) => {
+  return fetchRoomResource(url, signal, (body, hasStayDates, cityCode) => {
     if (
       typeof body === 'object' &&
       body !== null &&
@@ -317,10 +344,15 @@ export function fetchRoomList(
       new Set(body.rooms.map((room) => room.roomId.toLowerCase())).size ===
         body.rooms.length
     ) {
+      const rating =
+        registeredSharedMarketOwner(cityCode) && 'rating' in body
+          ? readRatingSummary(body.rating)
+          : undefined;
       return {
         kind: 'results' as const,
         providerName: body.providerName,
         rooms: body.rooms,
+        ...(rating && { rating }),
       };
     }
     return undefined;
@@ -362,6 +394,7 @@ export function roomCheckoutHref({
   criteria,
   branchId,
 }: RoomSelection) {
+  if (sharedMarketOwner(criteria.cityCode)) return;
   if (branchId !== undefined && !roomResourceId.test(branchId)) return;
   const { checkInDate, checkOutDate, roomQuantity, adults, children } =
     criteria;
