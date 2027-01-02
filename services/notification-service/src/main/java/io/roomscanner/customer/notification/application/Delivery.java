@@ -146,8 +146,31 @@ public final class Delivery {
     FAILED
   }
 
+  @FunctionalInterface
+  public interface VerifiedMailbox {
+    /**
+     * Resolve the recipient's current, verified Identity mailbox without a local cache. Use at most
+     * the remaining attempt budget, bound each I/O operation, and honor cancellation. Return empty
+     * only for an absent verified mailbox; signal a timeout or temporary outage as an exception.
+     */
+    java.util.Optional<String> resolve(UUID recipient, java.time.Duration remaining);
+  }
+
+  public interface TimedRelay extends Relay {
+    MailResult sendWithin(
+        UUID recipient, UUID intentId, Kind template, UUID bookingId, java.time.Duration remaining);
+
+    @Override
+    default MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId) {
+      return sendWithin(recipient, intentId, template, bookingId, java.time.Duration.ofSeconds(60));
+    }
+  }
+
   public interface Relay {
-    /** Resolve contact and sealed activation material privately at delivery time. */
+    /**
+     * Resolve the verified recipient privately at delivery time. Identity owns activation and
+     * recovery.
+     */
     MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId);
   }
 }

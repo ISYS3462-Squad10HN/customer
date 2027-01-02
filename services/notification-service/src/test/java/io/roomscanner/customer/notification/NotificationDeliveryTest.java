@@ -62,6 +62,29 @@ class NotificationDeliveryTest {
   }
 
   @Test
+  void timedRelayReceivesLessThanTheLeaseAndAcceptedMailIsNotReclaimed() {
+    var confirmed = booking(Kind.BOOKING_CONFIRMED);
+    store.accept(confirmed);
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    io.roomscanner.customer.notification.application.Delivery.TimedRelay relay =
+        (u, id, kind, b, budget) -> {
+          assertThat(budget).isPositive().isLessThanOrEqualTo(java.time.Duration.ofSeconds(90));
+          calls.incrementAndGet();
+          return MailResult.ACCEPTED;
+        };
+    store.deliverDue(relay);
+    var later =
+        new NotificationStore(
+            db,
+            java.time.Clock.offset(clock, java.time.Duration.ofSeconds(121)),
+            (u, e, c) -> false);
+    later.deliverDue(relay);
+    assertThat(calls.get()).isEqualTo(1);
+    assertThat(db.queryForObject("SELECT mail_state FROM notification_delivery", String.class))
+        .isEqualTo("ACCEPTED");
+  }
+
+  @Test
   void emailOnlyActivationAndSingleConfirmedMailAcrossRestart() {
     var activation = new Intent(alice, UUID.randomUUID(), Kind.ACTIVATION, null, null, List.of());
     var confirmed = booking(Kind.BOOKING_CONFIRMED);

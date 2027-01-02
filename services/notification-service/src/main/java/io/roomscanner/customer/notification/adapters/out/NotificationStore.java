@@ -253,6 +253,8 @@ public final class NotificationStore {
             Timestamp.from(now));
     for (var id : ids) {
       // Named generated columns give PostgreSQL UPDATE ... RETURNING in the claim itself.
+      // Include claim latency and reserve 30 seconds to persist the result before lease expiry.
+      var sendBy = clock.instant().plusSeconds(90);
       var claim = new GeneratedKeyHolder();
       if (db.update(
               connection -> {
@@ -285,7 +287,14 @@ public final class NotificationStore {
         try {
           result =
               Objects.requireNonNull(
-                  relay.send(i.recipient(), i.intentId(), i.kind(), i.bookingId()));
+                  relay instanceof TimedRelay timed
+                      ? timed.sendWithin(
+                          i.recipient(),
+                          i.intentId(),
+                          i.kind(),
+                          i.bookingId(),
+                          java.time.Duration.between(clock.instant(), sendBy))
+                      : relay.send(i.recipient(), i.intentId(), i.kind(), i.bookingId()));
         } catch (RuntimeException unavailable) {
           result = MailResult.RETRY;
         }

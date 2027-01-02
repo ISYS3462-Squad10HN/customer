@@ -50,3 +50,7 @@ See [delivery flows](Delivery-flows.md) for triggers, channels and remaining dep
 ## Outputs and checks
 
 Private port 8086. Delivery, Inbox and mail remain disabled by default. NotificationDeliveryTest exercises storage, replay, eligibility and relay attempts with fixtures. Health and discovery checks alone do not establish live delivery.
+
+### Transactional mail
+
+See the [SMTP ownership and rollout checks](Delivery-flows.md#transactional-smtp-candidate-for-281). TransactionalMail implements the existing Relay for booking confirmation and opted-in Premium expiry only. It requires a private VerifiedMailbox implementation. Identity owns activation and recovery. No mail settings or network permissions are provisioned here.
