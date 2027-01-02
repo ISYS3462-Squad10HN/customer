@@ -464,3 +464,81 @@ test('background order refresh restores a disappearing control but never steals 
   await act(async () => vi.advanceTimersByTime(500));
   expect(host.ownerDocument.activeElement).toBe(back);
 });
+
+test.each(['before switching', 'after switching'] as const)(
+  'a pre-notice list response completed %s cannot repopulate the invalidated group cache',
+  async (timing) => {
+    vi.useFakeTimers();
+    history.replaceState(null, '', '/trips');
+    let fresh = false;
+    const pending: Array<(response: Response) => void> = [];
+    const isActiveGroup = (path: string) =>
+      path.startsWith('/api/bookings?') &&
+      path.includes('group=PENDING_AND_ACTIVE');
+    request.mockImplementation(async (path) => {
+      if (isActiveGroup(path) && !fresh)
+        return new Promise((resolve) => pending.push(resolve));
+      if (path.startsWith('/api/bookings?'))
+        return Response.json({ items: [], nextCursor: null });
+      return new Response(null, { status: 503 });
+    });
+    await render();
+    expect(pending.length).toBeGreaterThan(0);
+    const before = request.mock.calls.filter(([path]) =>
+      isActiveGroup(path),
+    ).length;
+    invalidate!();
+    const completeOld = async () => {
+      await act(async () => {
+        pending.forEach((resolve) =>
+          resolve(Response.json({ items: [original], nextCursor: null })),
+        );
+      });
+    };
+    if (timing === 'before switching') await completeOld();
+    await click('Not reviewed');
+    if (timing === 'after switching') await completeOld();
+    fresh = true;
+    await click('Pending and active');
+    // StrictMode may dispatch the new mount's read twice.
+    expect(
+      request.mock.calls.filter(([path]) => isActiveGroup(path)).length,
+    ).toBeGreaterThan(before);
+    expect(host.textContent).toContain('No bookings in this group.');
+    expect(host.textContent).not.toContain('Synthetic hotel');
+  },
+);
+
+test('a continuation started during notice debounce cannot save the previous snapshot', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/trips');
+  let fresh = false;
+  const activeRead = (path: string) =>
+    path.startsWith('/api/bookings?') &&
+    path.includes('group=PENDING_AND_ACTIVE');
+  request.mockImplementation(async (path) => {
+    if (activeRead(path) && !fresh) {
+      if (path.includes('cursor=')) {
+        return Response.json({ items: [], nextCursor: null });
+      }
+      return Response.json({ items: [original], nextCursor: 'old-cursor' });
+    }
+    if (path.startsWith('/api/bookings?'))
+      return Response.json({ items: [], nextCursor: null });
+    return new Response(null, { status: 503 });
+  });
+  await render();
+  invalidate!();
+  await click('Load more');
+  expect(request.mock.calls.some(([path]) => path.includes('old-cursor'))).toBe(
+    true,
+  );
+  await click('Not reviewed');
+  fresh = true;
+  const before = request.mock.calls.filter(([path]) => activeRead(path)).length;
+  await click('Pending and active');
+  expect(
+    request.mock.calls.filter(([path]) => activeRead(path)).length,
+  ).toBeGreaterThan(before);
+  expect(host.textContent).not.toContain('Synthetic hotel');
+});

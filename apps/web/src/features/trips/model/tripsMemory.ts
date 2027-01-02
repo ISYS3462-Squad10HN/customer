@@ -1,4 +1,8 @@
-import type { BookingGroup, BookingPage } from './booking.types';
+import {
+  bookingGroups,
+  type BookingGroup,
+  type BookingPage,
+} from './booking.types';
 import type { BookingService } from '../services/bookingService';
 
 export type SavedTrips = { page: BookingPage; seen: string[] };
@@ -8,6 +12,7 @@ export class TripsMemory {
   returnTo: string | null = null;
   refused = false;
   private pages = new Map<BookingGroup, SavedTrips>();
+  private revisions = new Map<BookingGroup, number>();
   constructor(
     readonly service: BookingService,
     readonly sessionKey: string,
@@ -38,11 +43,15 @@ export class TripsMemory {
         seen: [...seen],
       });
   }
+  revision(group: BookingGroup) {
+    return this.revisions.get(group) ?? 0;
+  }
   forget(group: BookingGroup) {
     this.pages.delete(group);
+    this.revisions.set(group, this.revision(group) + 1);
   }
   clear() {
-    this.pages.clear();
+    bookingGroups.forEach((group) => this.forget(group));
     this.group = 'PENDING_AND_ACTIVE';
     this.returnTo = null;
   }
