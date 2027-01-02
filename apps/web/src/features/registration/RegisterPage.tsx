@@ -310,10 +310,11 @@ export function RegistrationForm({
         >
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
-        <p className="registration__live" role="status">
-          {submitting ? 'Creating your account.' : ''}
-        </p>
       </form>
+      {/* Outside the busy form, so the pending message is read while the request runs. */}
+      <p className="registration__live" role="status">
+        {submitting ? 'Creating your account.' : ''}
+      </p>
       {sso}
       <AuthSwitch>
         Already have an account?{' '}

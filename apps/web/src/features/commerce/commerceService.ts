@@ -3,7 +3,7 @@ import {
   type PaymentStatus,
 } from '../trips/model/booking.types';
 import type { RoomSelection } from '../discovery/roomList';
-import { waitMessage } from '../../shared/http';
+import { limited, waitMessage } from '../../shared/http';
 import { portalSession } from '../sign-in/session';
 import { portalKeeper, portalRequest } from '../sign-in/sessionKeeper';
 
@@ -68,14 +68,16 @@ export async function api<T>(
   signal.throwIfAborted();
   const data = await response.json().catch(() => null);
   signal.throwIfAborted();
-  if (!response.ok)
-    throw new CheckoutError(
-      response.status,
-      data?.code,
-      typeof data?.message === 'string'
-        ? data.message
-        : 'We couldn’t verify this request. Please try again.',
-    );
+  if (!response.ok) {
+    const code = typeof data?.code === 'string' ? data.code : '';
+    const message =
+      response.status === 429 && code === 'RATE_LIMITED'
+        ? waitMessage(limited(response).retryAfter)
+        : typeof data?.message === 'string'
+          ? data.message
+          : 'We couldn’t verify this request. Please try again.';
+    throw new CheckoutError(response.status, code, message);
+  }
   if (response.status !== 204 && (!data || typeof data !== 'object'))
     throw new Error('We couldn’t verify the response. Check again.');
   return data;

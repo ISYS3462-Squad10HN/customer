@@ -1,0 +1,19 @@
+# Reviewed template; no installation or activation is implied.
+[Unit]
+Description=RoomScanner Production Identity-only Google VM adapter (%i)
+Requires=roomscanner-production-google-vm@%i.socket
+After=roomscanner-production-google-vm@%i.socket
+
+[Service]
+User=rs-production-google
+EnvironmentFile=/etc/roomscanner-production/google-oauth-vm-%i.env
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/roomscanner-production-google-relay.py vm --identity-bridge ${GOOGLE_IDENTITY_BRIDGE} --identity-bind ${GOOGLE_IDENTITY_BIND} --identity-peer ${GOOGLE_IDENTITY_PEER} --link-interface ${GOOGLE_LINK_INTERFACE} --link-local ${GOOGLE_LINK_LOCAL} --link-peer ${GOOGLE_LINK_PEER} --link-port ${GOOGLE_LINK_PORT}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=8

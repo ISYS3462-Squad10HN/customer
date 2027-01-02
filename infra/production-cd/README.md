@@ -1,6 +1,6 @@
 # Automatic production delivery
 
-**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the intended controller. The customer-facing check and private artifact transfer are not yet implemented and reviewed; do not enable delivery until both meet ADR-004.
+**Not in use.** The approval workflow does not start, and the controller and the server command refuse every run before they read any key, setting or request. No file, variable or release can switch them on. The team accepted [ADR-004](../../docs/decisions/ADR-004-automatic-production-delivery.md), but switching this on takes another reviewed code change, after both signed-in checks have passed on Production. Until then every rollout needs the approval in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md), and the timer stays off. The rest of this guide describes the intended controller. The public authenticated check has source and fixture tests only; its live acceptance and the private artifact transfer are outstanding. Do not enable delivery until both meet ADR-004.
 
 Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it once in GitHub. Everything after that is automatic. Every two minutes the production controller compares the highest published version of each service with the version on each server, and deploys the approved ones that are behind.
 
@@ -22,7 +22,7 @@ Publish a stable release `COMPONENT/vX.Y.Z`, then have someone else approve it o
 7. The new version must be healthy, registered with the other services (the web app must reach the gateway), running from the attested digest and passing the local authenticated smoke test. If the local post-check fails, the server restores the previous verified digest automatically. If the public customer-facing post-check fails, stop all releases, alert the operator and require an explicit rollback decision instead of automatically rolling back on that failure alone.
 8. After any rollback, both authenticated checks must pass to verify recovery. Until then, the controller deploys nothing to any server. A failed or unverified rollback leaves delivery halted.
 
-The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and signs in with a test account each time, as ADR-004 requires. It writes nothing except that account's session, which it ends. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards. The separate customer-facing authenticated journey through the public portal is also mandatory before deployment, after deployment and after rollback. Either pre-check failing prevents deployment.
+The smoke test is the server's `production-probes/release-smoke` script. It follows the contract in [the bootstrap guide](../../scripts/release/PRODUCTION-BOOTSTRAP.md) and signs in with a test account each time, as ADR-004 requires. It writes nothing except that account's session, which it ends. The server only runs the script whose hash is in `target.json`, and checks that the same container is still running afterwards. The separate customer-facing authenticated journey through the public portal is also mandatory before deployment, after deployment and after rollback. Either pre-check failing prevents deployment. The controller also checks the public prerequisite before downloading the approved candidate, so an unavailable portal cannot cause repeated image downloads. This does not replace the public check immediately before each replacement.
 
 A release that needs a changed setting, Compose file or login on the server is never rolling-compatible, because only the image is replaced. [#389](https://github.com/ISYS3462-Squad10HN/customer/pull/389) is an example: its images and settings have to change together, in a reviewed order, with a rollback for both. Do not give such a release the compatibility line, and do not approve it.
 
@@ -32,8 +32,8 @@ Services deploy one at a time in this order: registry, backend services, gateway
 
 | Case | Result |
 |---|---|
-| Several services release together | Each deploys in order. A refused release does not block the others, unless it leaves two servers with different versions. After any failure the controller asks every server for its state, and continues only if none is stopped or silent. |
-| A server refuses a release | The other services continue, unless two servers now run different versions. Every check reports the refusal, and the release is tried again after ten minutes, because each attempt downloads the image. |
+| Several services release together | Each deploys in order. A release refused by the controller before an apply request does not block unrelated releases, unless another safety check stops them. A failed apply request holds all releases pending verified recovery. |
+| A server refuses an apply request | Hold all further releases; the response may be lost, or the server may have refused an already unhealthy baseline. The saved revision and public sign-in cannot prove local health. Follow the authorized recovery procedure before clearing the hold. |
 | Nobody has approved the release, or the approval was rejected | The controller waits, and the other services continue. To approve a rejected release after all, start its approval workflow again as described under the limits. |
 | The approval is older than one day, is for another version or digest, or was not signed by the approval workflow on `main` | Refused before the image is loaded. Start the approval workflow again to ask again. |
 | The approver drafted or published the release, or started its latest build | The approval workflow fails without signing anything, and a server refuses such an approval too. |
@@ -42,7 +42,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | The release notes have no `rolling-compatible` line | The approval workflow fails before it asks anyone. |
 | The `production` environment is missing, has no named reviewers, allows self-review or lets administrators bypass it | The approval workflow fails without signing anything. |
 | The release notes have no compatibility line, or say `coordinated` | Refused. People roll it out by hand in a reviewed order. A newer release cannot skip over it. |
-| A service succeeds on its first server and fails on the second | The second server rolls back. No other service deploys until both run the same version again, which a newer release of that service achieves. |
+| A service succeeds on its first server and fails on the second | If the second server switched, its existing recovery rule restores the previous digest. Verify recovery before clearing the hold. No other service deploys until both run the same version again. |
 | The new version is healthy but fails the local authenticated post-check | Automatically rolled back, like an unhealthy version; recovery requires both checks. |
 | The public customer-facing check fails | Before deployment, refuse. After deployment, halt all releases, alert the operator and require an explicit rollback decision. After rollback, remain halted until both checks verify recovery. |
 | The smoke script is missing or is not the reviewed one | Refused. |
@@ -55,15 +55,15 @@ Services deploy one at a time in this order: registry, backend services, gateway
 | Changed request, image, manifest or attestation, or a request for another server | Refused before the image is loaded. |
 | The release commit does not include the deployed commit | Refused. Publish a release from a later commit on `main`. |
 | GitHub is down or limits requests | Nothing changes. The next check tries again. |
-| The connection drops or stalls during the upload | Nothing changes. The server gives up after 15 minutes, and a later check tries again. |
+| The connection drops or stalls during the upload | The server gives up after 15 minutes. The controller retains the hold because it cannot prove the outcome; verify recovery before resuming. |
 | A server cannot be reached | Nothing deploys to any server, because it might be stopped after a failed rollback. |
-| A server stops answering during a deployment | The controller gives up after 45 minutes. The next check asks every server for its state first. |
-| A restart in the middle of a deployment | The next check keeps the new version if it is healthy, retries if the switch had not happened, and otherwise rolls back. |
+| A server stops answering during a deployment | The controller gives up after 45 minutes. Held checks can reconcile the existing guest operation but cannot authorize another release. |
+| A restart in the middle of a deployment | The existing guest recovery settles the previously authorized operation. The controller's durable hold remains until the operator verifies the outcome. |
 | A restart in the middle of a rollback | The server stops, as after a failed rollback, because nobody knows whether the rollback worked. |
 | The disk is nearly full | Refused before the image is loaded. |
 | The new version is unhealthy | Rolled back. The same version is not tried again, so a broken release cannot restart production every two minutes. Publish a newer release. |
 | The service is already unhealthy, or is not running its recorded build | Refused, because there would be no verified build to roll back to. Recover it by hand first. |
-| A service that it depends on is down | Refused. The next check tries again. |
+| A service that it depends on is down | Refused. If the apply request has already been sent, other releases remain held until recovery is verified. |
 | The rollback is unhealthy, cannot start, or cannot be verified | The server stops and nothing deploys anywhere until a person clears it. A restart does not clear it. |
 
 ## Not covered
@@ -73,7 +73,7 @@ Services deploy one at a time in this order: registry, backend services, gateway
 - **An approval counts for one day.** After that, start the approval workflow by hand on `main` with the ID of the release run, and have it approved again. GitHub does not let the person who starts it approve it, so the publisher starts it and someone else approves. Do not re-run the old one. A release that waits longer than a day, for example for Testing, needs this too, and no alert says so.
 - **Releases from before the approval workflow was switched on never ask for approval.** The controller lists them as waiting, which sends no alert. Start the approval workflow by hand for them.
 - **The smoke test proves only what its script does.** The script from [#448](https://github.com/ISYS3462-Squad10HN/customer/pull/448) signs in and reads a profile. It does not notice a broken feature in another service that still reports healthy. Nothing deploys without a reviewed script.
-- **The customer-facing check is not written yet.** ADR-004 also requires the signed-in journey through the portal's public address.
+- **The customer-facing check still needs live acceptance.** The controller uses [the public check](../../scripts/release/production_public_smoke.py) through the reviewed public HTTPS origin. Test it independently before activation; the local smoke cannot substitute.
 - **Without sign-in, nothing deploys automatically.** The first version with sign-in has to be rolled out by hand under the [separately authorized one-time bootstrap](https://github.com/ISYS3462-Squad10HN/customer/issues/207#issuecomment-8244283518). Reviewed account-free checks apply only to that exception, not automatic delivery acceptance.
 - **The compatibility line is a promise.** Nothing checks that it is true.
 - **An alert needs a working controller.** If the controller itself is down, nobody is told.
@@ -90,9 +90,10 @@ GitHub, before the approval workflow is switched on, because GitHub creates a mi
 
 Controller, with its own keys. Never reuse a Testing key.
 
-1. Copy `production_poll.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
+1. Copy `production_poll.py`, `production_public_smoke.py` and `testing_poll.py` from reviewed `main` to `/usr/local/lib/roomscanner-production-cd/`, owned by root.
 2. Create the system user `roomscanner-production-poll`, without a login shell, Docker or sudo.
 3. In `/etc/roomscanner-production-controller/` (mode 0750, group `roomscanner-production-poll`), put `github-read-token` (a GitHub App token with Contents and Actions read, refreshed by its own timer), `production-signing-key`, `alert-url` (a Discord webhook that the operator reads), and `ssh_config` with its `known_hosts` and transport key. Keep the token, signing key and webhook address owned by root with mode 0600, because systemd passes them on. The poll user needs to read `ssh_config` and `known_hosts`, and must own the transport key with mode 0600.
+   For the public check, prepare `public-smoke-account.json` as another private root-owned credential only after separate approval of the dedicated account and any Cloudflare Access credentials. It contains the exact reviewed public HTTPS `origin` (no path or query), `email`, `password` and `customerId`, optionally both `accessClientId` and `accessClientSecret`. Never include these values in logs or artifacts. The check identifies itself as the RoomScanner Production smoke client, does not follow redirects or use environment proxies, and requires the existing portal/Access protections to permit the explicitly authorized check. A refusal by those protections fails the check. The client identifier is not authorization. Establish and approve the dedicated monitoring account and its access under the existing edge policy, and record successful authenticated public and local checks under #207 before activation. Do not weaken Access, allow anonymous monitoring, or treat the identifier as proof of identity. Before switching on the controller, the authorized operator can independently run the reviewed `production_public_smoke.py --account` command with that private account file; this runs the check only, not a deployment.
 4. In `ssh_config`, define `roomscanner-production-backend-a`, `-backend-b`, `-infra` and `-web`. Pin each host key, and set `BatchMode yes`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`, `ConnectTimeout 10`, `ServerAliveInterval 15` and `ClearAllForwardings yes`.
 5. Install both units. Leave the timer disabled until [a rollback is verified](#before-the-timer-is-enabled).
 
@@ -130,7 +131,7 @@ A reviewed change switches the code on first. The timer does not start until `/e
 3. On that server, create `/var/lib/roomscanner-production/rehearse-rollback`.
 4. Start `roomscanner-production-poll.service` once. The new version starts and passes its checks. The server then treats it as failed, restores the previous digest and verifies it. The file on the server is used once.
 5. Confirm that the previous version is running and that `current` reports the new one as failed.
-6. Delete `/var/lib/roomscanner-production/COMPONENT.failed` on the server, and `COMPONENT.refused` in `/var/lib/roomscanner-production-poll` on the controller. Start the service again and confirm that the release stays.
+6. Follow the [held recovery procedure](#look-into-a-failure): positively verify the previous digest and expected revision, readiness and dependent services, and both authenticated checks. Only after the authorized operator records that evidence and clears the public hold, clear the failed version and applicable refusal record as part of the approved rehearsal. Start the service again and confirm that the release stays.
 7. Delete the `rehearsal` file. Create `rollback-verified` with the date and the release in it, then enable the timer. The other waiting releases deploy at the first check.
 
 ## Stop everything
@@ -139,10 +140,15 @@ Run `systemctl disable --now roomscanner-production-poll.timer` and `systemctl s
 
 ## Look into a failure
 
-The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person.
+The operator gets one message when something needs attention, one when the problem changes and one when it is over. ADR-004 names that person. A failed apply request or an unsuccessful or interrupted public post-check leaves the controller held. Even if the guest reports the expected saved revision and public sign-in works, that is not positive proof of its running digest, readiness or local authenticated journey. The guest continues to use its existing automatic rollback on a failed replacement. The `public-smoke.halted` state-file records the role, component, prior version/commit and candidate version/commit/digest. The controller writes it durably before any replacement request; if it cannot do so, no request is sent. A missing or incomplete recovery record never establishes a deployment outcome.
 
 `journalctl -u roomscanner-production-poll` on the controller shows the service, the version and the reason, including the reason that the server gave. To retry a version that failed for an outside reason, delete `/var/lib/roomscanner-production/COMPONENT.failed` on that server. The next attempt follows within ten minutes.
 
 **To stop a server at once**, write the reason to `/var/lib/roomscanner-production/halted` on it. It then refuses every release, also one that is already approved or still uploading. Only a replacement that has already started finishes or rolls back. Delete the file to continue. If the file already exists, add your reason and follow the next paragraph instead.
 
-**To clear a stop** after a failed rollback, read `/var/lib/roomscanner-production/halted` on that server and repair the cause. Then delete only that file. The next check starts the previous version again and verifies it. If that fails, the server stops again. If you deployed another build with `deploy.sh` meanwhile, the next check keeps it.
+**To recover a held deployment**, keep automatic release delivery stopped and follow the approved operator recovery procedure:
+
+1. Review the controller hold and the guest's `halted` and deployment records. Establish the expected approved revision and exact digest (the prior digest comes from its verified release record). If the public check failed, the operator must explicitly decide whether to keep the verified candidate or roll back; do not infer that decision from a healthy public endpoint.
+2. After the authorized operator fixes a failed guest rollback, clear only the guest's `halted` file as in the existing guest recovery procedure. A controller check while the public hold is present asks each server for `current`, allowing it to reconcile the previously authorized operation; it does not send another release and never clears the controller hold. The guest's recovery command verifies its existing rollback, or leaves the guest held if it cannot recover. If a separately authorized manual recovery is needed, follow the existing manual rollout guide; do not edit the release record.
+3. Confirm the actual running approved image/digest and expected revision, readiness and affected dependency routes on the target. Run its reviewed local authenticated smoke and the separate public authenticated journey, and record both passing with the expected healthy revision and rollback disposition. A `current` report alone, an account-free check or a public HTTP 200 is not sufficient. If evidence is missing or either check fails, keep the hold in place.
+4. Only the authorized operator, after recording that recovery evidence, may clear `public-smoke.halted`. Do not remove it just to retry delivery. Resume automatic delivery only after the otherwise applicable release and activation conditions are satisfied.

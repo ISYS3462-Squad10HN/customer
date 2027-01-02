@@ -120,10 +120,11 @@ export function ResetPasswordView({
         >
           {submitting ? 'Saving…' : 'Save new password'}
         </button>
-        <p className="registration__live" role="status">
-          {submitting ? 'Saving your new password.' : ''}
-        </p>
       </form>
+      {/* Outside the busy form, so the pending message is read while the request runs. */}
+      <p className="registration__live" role="status">
+        {submitting ? 'Saving your new password.' : ''}
+      </p>
     </section>
   );
 }
