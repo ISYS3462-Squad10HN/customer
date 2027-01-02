@@ -4,6 +4,7 @@
 It passes only if the service is healthy and a test account can sign in and read its own profile. It ends that session
 and changes nothing else. It does not prove that a customer can search or book.
 """
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import uuid
 PORTS = {"identity-service": 8081, "discovery-service": 8082, "commerce-service": 8083, "event-service": 8084,
          "review-service": 8085, "notification-service": 8086, "service-registry": 8761, "api-gateway": 8080,
          "web": 8080}
+PROJECT = "roomscanner-customer-deploy"
 PAGE_MARKER = b"<title>RoomScanner | Customer Portal</title>"
 WATCH_SECONDS = 10
 ACCOUNT = Path(__file__).with_name("release-smoke-account.json")
@@ -115,12 +117,26 @@ def use(component, base):
          f"the proxy did not reach the gateway, it answered {status}")
 
 
+def application_address(component, state):
+    # Match the Production Compose application boundary, not a private
+    # provider egress attachment that happens to be listed first.
+    primary = "edge" if component == "web" else "vm-link"
+    message = f"{component} primary {primary} has no usable IPv4 address"
+    try:
+        address = state["NetworkSettings"]["Networks"][f"{PROJECT}_{primary}"]["IPAddress"]
+        parsed = ipaddress.IPv4Address(address)
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError(message) from None
+    need(isinstance(address, str) and address == str(parsed) and
+         not (parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast), message)
+    return address
+
 def check(component, identifier, digest):
     first = container(identifier)
     need(first["Config"]["Labels"].get("com.docker.compose.service") == component, "another service is running")
     need(first["Config"]["Image"].endswith("@" + digest), "another image is running")
     need(first["State"]["Running"] and not first["State"]["OOMKilled"], "the container is not running")
-    address = next(net["IPAddress"] for net in first["NetworkSettings"]["Networks"].values() if net["IPAddress"])
+    address = application_address(component, first)
     base = f"http://{address}:{PORTS[component]}"
     use(component, base)
     time.sleep(WATCH_SECONDS)

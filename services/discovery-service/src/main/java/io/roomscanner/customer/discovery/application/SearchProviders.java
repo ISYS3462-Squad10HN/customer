@@ -105,6 +105,20 @@ public final class SearchProviders {
       roomTypes = Set.copyOf(roomTypes);
       amenities = Set.copyOf(amenities);
     }
+
+    public Query withMarket(String displayName, String code) {
+      return new Query(
+          displayName,
+          country,
+          code,
+          providerName,
+          categories,
+          roomTypes,
+          amenities,
+          limit,
+          stay,
+          cursor);
+    }
   }
 
   public record Stay(
@@ -118,7 +132,10 @@ public final class SearchProviders {
   public static final class InvalidSelection extends IllegalArgumentException {
     public enum Reason {
       LOCATION,
-      CURSOR
+      CURSOR,
+      PARTY,
+      STAY,
+      REQUEST
     }
 
     private final Reason reason;

@@ -6,9 +6,19 @@ import ipaddress
 import os
 import socket
 from dataclasses import dataclass
+from enum import Enum
 
 GOOGLE_HOST = "oauth2.googleapis.com"
 HTTPS_PORT = 443
+GMAIL_SUBMISSION_HOST = "smtp.gmail.com"
+GMAIL_SUBMISSION_PORT = 587
+
+
+class _GoogleService(Enum):
+    """Only reviewed fixed provider endpoints; never a client or CLI destination."""
+    OAUTH = (GOOGLE_HOST, HTTPS_PORT)
+    GMAIL_SUBMISSION = (GMAIL_SUBMISSION_HOST, GMAIL_SUBMISSION_PORT)
+
 PRIVATE = tuple(ipaddress.ip_network(value) for value in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 MAX_CONNECTIONS = 8
@@ -95,6 +105,16 @@ class Binding:
         stream_listener(listener, self.family, address, self.interface)
 
 
+class GmailSubmissionBinding(Binding):
+    """Staged fixed Identity binding; not selected by the existing relay entry point."""
+
+    def validate_listener(self, listener):
+        address = (str(self.local), GMAIL_SUBMISSION_PORT)
+        if self.family == socket.AF_INET6:
+            address += (0, 0)
+        stream_listener(listener, self.family, address, self.interface)
+
+
 @dataclass(frozen=True)
 class ScopedLink:
     """One operator-approved, interface-scoped VM-to-egress link (not a route)."""
@@ -157,14 +177,17 @@ def inherited_listener(binding):
         raise
 
 
-def public_addresses(answers):
+def _public_addresses(answers, service):
+    if type(service) is not _GoogleService:
+        raise ValueError("expected a fixed Google service")
+    _, port = service.value
     candidates = []
     try:
         for family, kind, protocol, _, endpoint in answers:
             address = ipaddress.ip_address(endpoint[0])
             expected_family = socket.AF_INET if address.version == 4 else socket.AF_INET6
             if (family != expected_family or kind != socket.SOCK_STREAM or protocol != socket.IPPROTO_TCP
-                    or endpoint[1] != HTTPS_PORT or any(endpoint[2:]) or not address.is_global
+                    or endpoint[1] != port or any(endpoint[2:]) or not address.is_global
                     or address.is_multicast or address.is_reserved or address.is_loopback or address.is_link_local
                     or getattr(address, "ipv4_mapped", None) is not None
                     or getattr(address, "scope_id", None) is not None):
@@ -179,19 +202,39 @@ def public_addresses(answers):
     return candidates
 
 
-async def connect_google():
+def public_addresses(answers):
+    return _public_addresses(answers, _GoogleService.OAUTH)
+
+
+async def _connect_google_service(service):
     # Egress role only: neither the client nor the configuration selects the destination.
+    if type(service) is not _GoogleService:
+        raise ValueError("expected a fixed Google service")
+    host, port = service.value
     loop = asyncio.get_running_loop()
-    answers = await loop.getaddrinfo(GOOGLE_HOST, HTTPS_PORT, type=socket.SOCK_STREAM,
+    answers = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM,
                                      proto=socket.IPPROTO_TCP)
-    for family, address in public_addresses(answers)[:4]:
+    for family, address in _public_addresses(answers, service)[:4]:
         try:
             async with asyncio.timeout(CONNECT_SECONDS):
-                return await asyncio.open_connection(address, HTTPS_PORT, family=family,
+                return await asyncio.open_connection(address, port, family=family,
                                                      flags=socket.AI_NUMERICHOST)
         except (OSError, TimeoutError):
             continue
     raise OSError("provider connection unavailable")
+
+
+async def connect_google():
+    return await _connect_google_service(_GoogleService.OAUTH)
+
+
+async def connect_gmail_submission():
+    """Staged fixed connector only; no existing service or listener selects it.
+
+    Identity requires STARTTLS and verifies the Gmail certificate hostname.
+    The transport remains opaque and never authenticates or reads mail.
+    """
+    return await _connect_google_service(_GoogleService.GMAIL_SUBMISSION)
 
 
 async def pump(reader, writer):

@@ -2,6 +2,9 @@
 
 Placement follows the Ultimo allocation (DEP-U01–U05) and the [M1 C4 views](../docs/design/C4-Views.md#deployment-ultimo-five-machines), with the current [M2 deployment view](../docs/design/M2-C4-Views.md#deployment-ultimo-five-machines) and [Notification boundary](../architecture/notification-boundary.md).
 
+For individual guest access, key rotation and revocation, use the
+[private guest access runbook](guest-access.md).
+
 | VM | Workloads to start | Stores on this VM | Replica placement |
 |---|---|---|---|
 | 1 · Backend A | Identity, Discovery, Commerce, Reviews | PostgreSQL (identity shard A, discovery, commerce, review shard 1), Redis for Identity sessions, Discovery, Commerce and Reviews | First Identity and Reviews instances |
@@ -31,6 +34,8 @@ The local app network supplies each instance's own address to Eureka. Each conta
 
 Commerce and Reviews run in a safe mode for now, set in [compose.vm.yml](compose.vm.yml). Neither service creates or changes tables at startup, and Reviews does not read partner ratings. Commerce also has its demo, Kafka listeners and event relay off, and every database session it opens is read-only. To take one of them live, change these settings in the same reviewed pull request that sets up its database.
 
+The proposed [fixed Gmail submission source](testing-cd/gmail-smtp-egress.md) remains disabled and has separate operator and rollback prerequisites.
+
 ### Turn on sign-in
 
 Customer accounts and sign-in are off until `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED` is `true` in `.env.vm` on VMs 1 and 2. `ROOMSCANNER_IDENTITY_PROFILE_ENABLED` turns on `/customers/me` and needs sign-in. [Identity's guide](../services/identity-service/README.md) says what each part needs first.
@@ -46,7 +51,7 @@ Customer accounts and sign-in are off until `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLE
 
 Customers cannot activate an account until Identity can send mail. These servers cannot reach a mail server yet, so do not announce sign-in before that is solved.
 
-The VM overlay passes the default-off `ROOMSCANNER_IDENTITY_MAIL_*` settings from its existing protected `.env.vm` to Identity only. Keep mail disabled on both backend VMs until an approved relay and its STARTTLS server identity, sender, sending client's DNS name and this environment's HTTPS portal origin are verified. Configure both replicas with the same accepted Production settings, not Testing settings. For an authenticated relay provide both optional credentials in the protected file; for an unauthenticated relay omit both entries entirely. The portal origin has no path and also supplies customer avatar links when the profile is enabled, even if mail is off. It is not a relay or OAuth setting. See [Identity's mail requirements](../services/identity-service/README.md#local-registration-18). Verify receipt of a private one-time activation link and the existing resend/recovery behavior with an approved test mailbox before opening registration to customers. Do not put links or secrets in evidence. SMTP acceptance alone is not mailbox receipt. No network or relay changes are authorized by this configuration template.
+The VM overlay passes the default-off `ROOMSCANNER_IDENTITY_MAIL_*` settings from its existing protected `.env.vm` to Identity only. Native deployment selects [the optional SMTP authentication overlay](compose.production-mail-auth.yml) only for a validated ordinary Identity release, prerequisite check or rollback on either backend; install that file with the same reviewed deployer and Compose revision. Unrelated releases and store initialization do not require it. The temporary Stripe sandbox never selects it and uses only its own unauthenticated synthetic sink. Do not combine the two overlays. Keep mail disabled on both backend VMs until an approved relay and its STARTTLS server identity, sender, sending client's DNS name and this environment's HTTPS portal origin are verified. Configure both replicas with the same accepted Production settings, not Testing settings. For an authenticated relay provide both optional credentials in the protected file; for an unauthenticated relay omit both entries entirely. The portal origin has no path and also supplies customer avatar links when the profile is enabled, even if mail is off. It is not a relay or OAuth setting. See [Identity's mail requirements](../services/identity-service/README.md#local-registration-18). Verify receipt of a private one-time activation link and the existing resend/recovery behavior with an approved test mailbox before opening registration to customers. Do not put links or secrets in evidence. SMTP acceptance alone is not mailbox receipt. No network or relay changes are authorized by this configuration template.
 
 Google sign-in (#20) has its own settings in the same `.env.vm`: `ROOMSCANNER_IDENTITY_SSO_ENABLED` and `ROOMSCANNER_IDENTITY_GOOGLE_*`. Only Identity gets them, and they are off by default. Use the Production client and the same values on both backend VMs. The current native release path refuses normal Production Google enablement until a separately reviewed configuration transition and rollback is implemented. After that review, turn it on only when:
 

@@ -3,6 +3,7 @@ import { useDialog } from '../../shared/headless/useDialog';
 import type { StayCriteria } from './searchCriteria';
 import './dateRange.css';
 import { marketFor } from './destinations';
+import { localStayNightLimit, stayTooLong } from './stayFeedback';
 
 const format = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' });
@@ -109,6 +110,8 @@ export function DateRange({
   const nights = draft?.departure
     ? (Date.parse(draft.departure) - Date.parse(draft.arrival)) / dayMs
     : 0;
+  const limit = localStayNightLimit(cityCode);
+  const tooLong = limit !== undefined && nights > limit;
   return (
     <>
       {onApply ? (
@@ -267,6 +270,11 @@ export function DateRange({
             </div>
             <div className="range-bottom">
               <div>
+                {tooLong && (
+                  <p role="alert" className="rs-status rs-status--error">
+                    {stayTooLong}
+                  </p>
+                )}
                 <strong role="status">
                   {nights
                     ? nights + (nights === 1 ? ' night' : ' nights')
@@ -287,7 +295,7 @@ export function DateRange({
               <button
                 type="button"
                 className="rs-button rs-button--primary"
-                disabled={!nights}
+                disabled={!nights || tooLong}
                 onClick={() => apply(draft)}
               >
                 {action ?? 'Apply dates'}

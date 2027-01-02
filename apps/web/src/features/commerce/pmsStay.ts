@@ -6,6 +6,9 @@ import type { PartnerStayRequest } from './StayFields';
 /** Stays in another squad's room, booked through the PMS. The room's owner sets the price, collects
  * the payment and pays any refund, so this page only reports what the owner decided. */
 export const partnerPath = 'demo/partner';
+/** CP order IDs are UUIDs; the owner's opaque booking reference is not normalized. */
+export const canonicalPmsOrderId = (value: unknown) =>
+  isId(value) ? value.toLowerCase() : undefined;
 export const partnerLink = (id: string) => '/trips?partner=' + id;
 export const quoteLink = (from?: string) =>
   '/checkout?partner=hanoi' + (from ? '&from=' + from : '');
@@ -85,6 +88,7 @@ function hasPrice(order: PmsOrder) {
 
 /** Accepts an order only when everything the customer decides on is present and possible. */
 export function readOrder(order: PmsOrder, id: string): PmsOrder {
+  const canonicalId = canonicalPmsOrderId(id);
   // A request nobody answered can expire, or be replaced, without a price.
   const needsPrice =
     !unpriced.includes(order?.status) &&
@@ -93,8 +97,8 @@ export function readOrder(order: PmsOrder, id: string): PmsOrder {
       order.amountMinor === null
     );
   if (
-    !isId(id) ||
-    order?.orderId !== id ||
+    !canonicalId ||
+    canonicalPmsOrderId(order?.orderId) !== canonicalId ||
     !statuses.includes(order.status) ||
     !paymentStatuses.includes(order.paymentStatus) ||
     typeof order.paymentOpened !== 'boolean' ||
@@ -105,7 +109,9 @@ export function readOrder(order: PmsOrder, id: string): PmsOrder {
     throw new Error(
       'This stay could not be verified. Try again before paying or booking elsewhere.',
     );
-  return order;
+  return order.orderId === canonicalId
+    ? order
+    : { ...order, orderId: canonicalId };
 }
 
 /** The owners' payment pages. Anything else could be an attempt to collect a card. */

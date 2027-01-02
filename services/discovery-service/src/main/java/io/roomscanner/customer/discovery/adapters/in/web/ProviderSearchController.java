@@ -1,12 +1,12 @@
 package io.roomscanner.customer.discovery.adapters.in.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.roomscanner.customer.discovery.application.ProviderMarkets;
 import io.roomscanner.customer.discovery.application.SearchProviders;
 import io.roomscanner.customer.discovery.application.SearchProviders.Amenity;
 import io.roomscanner.customer.discovery.application.SearchProviders.Catalogue;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection;
-import io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection.Reason;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.RoomType;
 import io.roomscanner.customer.discovery.application.SearchProviders.SourceUnavailable;
@@ -128,7 +128,7 @@ class ProviderSearchController {
       if (Set.of("VN", "TH", "DE", "FR").contains(query.country())) {
         if (query.providerName() != null && query.providerName().strip().length() > 100)
           throw new IllegalArgumentException("PMS query exceeds 100 characters");
-        if (SharedCatalogue.owner(query.cityCode()) == null)
+        if (query.cityCode() != null && SharedCatalogue.owner(query.cityCode()) == null)
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         var gateway = partner.getIfAvailable();
         if (gateway == null) return disconnected();
@@ -137,6 +137,7 @@ class ProviderSearchController {
         if (!Set.of("JP", "KR").contains(query.country()))
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
         source = catalogue.getIfAvailable();
+        if (source != null && kafkaExactEnabled) query = ProviderMarkets.resolveSearch(query);
       }
       if (source == null) return disconnected();
       var page = new SearchProviders(source).search(query);
@@ -145,22 +146,39 @@ class ProviderSearchController {
               .map(
                   m ->
                       ProviderSummary.from(
-                          m, SharedCatalogue.owner(query.cityCode()), pmsRatingProjectionEnabled))
+                          m, SharedCatalogue.owner(m.cityCode()), pmsRatingProjectionEnabled))
               .toList();
       return ResponseEntity.ok()
           .cacheControl(CacheControl.noStore())
           .body(new SearchPage(items, page.nextCursor(), page.nextCursor() != null, null));
     } catch (InvalidSelection invalid) {
-      boolean cursor = invalid.reason() == Reason.CURSOR;
-      var detail =
-          cursor
-              ? new Detail("cursor", "ERR_INVALID_CURSOR")
-              : new Detail("cityCode", "ERR_INVALID_LOCATION");
-      return error(
-          400,
-          "VALIDATION_FAILED",
-          cursor ? "Start the search again." : "Choose a valid destination.",
-          detail);
+      return switch (invalid.reason()) {
+        case CURSOR ->
+            error(
+                400,
+                "VALIDATION_FAILED",
+                "Start the search again.",
+                new Detail("cursor", "ERR_INVALID_CURSOR"));
+        case LOCATION ->
+            error(
+                400,
+                "VALIDATION_FAILED",
+                "Choose a valid destination.",
+                new Detail("cityCode", "ERR_INVALID_LOCATION"));
+        case PARTY ->
+            error(
+                400,
+                "VALIDATION_FAILED",
+                "Choose at least one guest per room.",
+                new Detail("roomQuantity", "ROOMS_EXCEED_GUESTS"));
+        case STAY ->
+            error(
+                400,
+                "VALIDATION_FAILED",
+                "Choose a stay of 30 nights or fewer.",
+                new Detail("checkOutDate", "STAY_TOO_LONG"));
+        case REQUEST -> error(400, "VALIDATION_FAILED", "Check your stay details and filters.");
+      };
     } catch (IllegalArgumentException | DateTimeException invalid) {
       return error(400, "VALIDATION_FAILED", "Check your search criteria and try again.");
     } catch (SourceUnavailable

@@ -4,6 +4,7 @@ import { formatBookingMoney } from '../trips/model/bookingMoney';
 import { api } from './commerceService';
 import {
   cancellationText,
+  canonicalPmsOrderId,
   partnerLink,
   partnerPath,
   paymentText,
@@ -16,16 +17,29 @@ import { useOnline } from './session';
 
 type Stays = { orders: PmsOrder[]; unreadable: number };
 
-/** Keeps the stays that can be shown, so one damaged stay doesn't hide a confirmed one. */
+/** Keeps independently readable stays and withholds ambiguous order identities. */
 function readStays(data: PmsOrder[]): Stays {
+  const occurrences = new Map<string, number>();
+  for (const order of data) {
+    const id = canonicalPmsOrderId(order?.orderId);
+    if (id) occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
+  }
   const orders = data.flatMap((order) => {
     try {
-      return [readOrder(order, order?.orderId)];
+      // Conflicting or repeated records cannot establish a current payment state.
+      const id = canonicalPmsOrderId(order?.orderId);
+      if (!id || occurrences.get(id) !== 1) return [];
+      return [readOrder(order, id)];
     } catch {
       return [];
     }
   });
-  return { orders, unreadable: data.length - orders.length };
+  // Multiple records for one ID represent one stay in the status message.
+  const repeated = [...occurrences.values()].reduce(
+    (total, count) => total + count - 1,
+    0,
+  );
+  return { orders, unreadable: data.length - orders.length - repeated };
 }
 
 export function PmsHistory() {

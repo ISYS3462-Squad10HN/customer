@@ -76,6 +76,8 @@ final class ProviderCatalogue implements SearchProviders.Catalogue {
           throw new InvalidSelection(InvalidSelection.Reason.CURSOR);
         if ("ERR_INVALID_LOCATION".equals(reply.error().errorCode()))
           throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+        if ("ERR_INVALID_REQUEST".equals(reply.error().errorCode()))
+          throw new InvalidSelection(InvalidSelection.Reason.REQUEST);
       }
       if (!"SUCCESS".equals(reply.status())
           || reply.error() != null

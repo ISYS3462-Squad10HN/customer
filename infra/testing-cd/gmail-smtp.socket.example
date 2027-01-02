@@ -1,0 +1,11 @@
+# Deliberately unconfigured, distinct from the OAuth and synthetic mail sockets.
+# No listener or install target is supplied. Complete only after normal-mode,
+# exact workload/VM source enforcement and recovery have been approved.
+[Unit]
+Description=RoomScanner managed private Gmail submission listener (disabled example)
+
+[Socket]
+# ListenStream=<approved exact private endpoint for this role>
+# BindToDevice=<approved exact workload or managed private interface>
+Accept=no
+Backlog=8

@@ -1,9 +1,10 @@
 import { RoomLocation } from './RoomLocation';
-import { sharedMarketOwner } from './destinations';
+import { registeredSharedMarketOwner, sharedMarketOwner } from './destinations';
 import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
-import { ExpiredStay, StayDates } from './StayDates';
+import { UpdateRoomStay, StayDates } from './StayDates';
+import { invalidStayMessage, stayProblem } from './stayFeedback';
 import { Amenities } from './Amenities';
 import { useEffect, useRef, useState } from 'react';
 import type { PortalPageProps } from '../../app/App';
@@ -11,6 +12,7 @@ import { followPortalLink } from '../../app/navigation';
 import {
   matchesPreferences,
   parseRoomDetailHref,
+  partnerRoomCheckoutHref,
   providerRoomsHref,
   roomCheckoutHref,
   watchRoomSelection,
@@ -66,18 +68,29 @@ export function RoomDetailFeedback({
   state,
   selection,
   retry,
+  partnerCheckoutReady = false,
 }: {
   state: RoomDetailOutcome | { kind: 'loading' };
   selection: RoomSelection;
   retry: () => void;
+  partnerCheckoutReady?: boolean;
 }) {
+  const { criteria } = selection;
+  const search = searchHref(criteria);
+  const shared = Boolean(sharedMarketOwner(criteria.cityCode));
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading room details…</p>;
+    case 'stayUnavailable':
     case 'invalid':
       return (
         <p className="rs-status rs-status--error" role="alert">
-          Check the room link and stay dates.{recoveryHint(state)}
+          {state.kind === 'stayUnavailable'
+            ? 'This room cannot accommodate your selected stay.'
+            : (invalidStayMessage(state.stayIssue) ??
+              'Check the room link and stay dates.')}
+          {recoveryHint(state)}{' '}
+          <a href={searchHref(selection.criteria)}>Edit stay in Search</a>
         </p>
       );
     case 'branchChanged':
@@ -92,6 +105,12 @@ export function RoomDetailFeedback({
         <p role="status">
           This room could not be found for the selected provider and market.
           {recoveryHint(state)}
+          {shared && (
+            <>
+              {' '}
+              <a href={search}>Find another room in Search</a>
+            </>
+          )}
         </p>
       );
     case 'unavailable':
@@ -108,9 +127,14 @@ export function RoomDetailFeedback({
     case 'detail': {
       const { room } = state;
       const requested = selection.criteria.roomQuantity ?? 1;
-      const checkout = roomCheckoutHref(selection);
-      const search = searchHref(selection.criteria);
-      const shared = Boolean(sharedMarketOwner(selection.criteria.cityCode));
+      const partnerCheckout =
+        shared &&
+        partnerCheckoutReady &&
+        (!criteria.checkInDate ||
+          criteria.checkInDate >= localToday(criteria.cityCode))
+          ? partnerRoomCheckoutHref(selection, room)
+          : undefined;
+      const checkout = shared ? partnerCheckout : roomCheckoutHref(selection);
       const canContinue =
         !shared &&
         room.stockBasis === 'STAY_AVAILABILITY' &&
@@ -157,7 +181,11 @@ export function RoomDetailFeedback({
             <Availability room={room} requested={requested} shared={shared} />
             <p>
               {shared ? (
-                'Booking for shared listings is not available here yet.'
+                partnerCheckoutReady ? (
+                  'The provider confirms the price and availability for your stay.'
+                ) : (
+                  'Booking for shared listings is not available here yet.'
+                )
               ) : policy ? (
                 <>
                   <strong>
@@ -183,7 +211,7 @@ export function RoomDetailFeedback({
                 name={room.roomName}
               />
             )}
-            {canContinue && (
+            {(canContinue || (shared && partnerCheckoutReady)) && (
               <p>
                 {checkout ? (
                   <a
@@ -191,14 +219,18 @@ export function RoomDetailFeedback({
                     href={checkout}
                     onClick={(event) => followPortalLink(event, checkout)}
                   >
-                    Continue to checkout
+                    {shared
+                      ? 'Check price and availability'
+                      : 'Continue to checkout'}
                   </a>
                 ) : (
                   <a
                     href={search}
                     onClick={(event) => followPortalLink(event, search)}
                   >
-                    Complete stay details in Search
+                    {shared
+                      ? 'Edit stay in Search'
+                      : 'Complete stay details in Search'}
                   </a>
                 )}
               </p>
@@ -233,7 +265,13 @@ function StayEstimate({
   );
 }
 
-function RoomDetails({ selection }: { selection: RoomSelection }) {
+function RoomDetails({
+  selection,
+  partnerCheckoutReady,
+}: {
+  selection: RoomSelection;
+  partnerCheckoutReady: boolean;
+}) {
   const { providerId, criteria } = selection;
   const [state, setState] = useState<RoomDetailOutcome | { kind: 'loading' }>({
     kind: 'loading',
@@ -267,6 +305,7 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
       <RoomDetailFeedback
         state={state}
         selection={selection}
+        partnerCheckoutReady={partnerCheckoutReady}
         retry={() => {
           headingRef.current?.focus();
           setState({ kind: 'loading' });
@@ -285,15 +324,38 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
   );
 }
 
-export function RoomDetailsPage({ href }: PortalPageProps) {
+type RoomDetailsPageProps = PortalPageProps & {
+  // The Checkout owner supplies this only for registered markets with a verified quote path.
+  canStartPartnerCheckout?: (cityCode: string, owner: string) => boolean;
+};
+
+export function RoomDetailsPage({
+  href,
+  canStartPartnerCheckout,
+}: RoomDetailsPageProps) {
   const selection = parseRoomDetailHref(href);
+  const problem = selection && stayProblem(selection.criteria);
+  if (selection && problem)
+    return <UpdateRoomStay {...selection} problem={problem} />;
   if (
     selection?.criteria.checkInDate &&
     !sharedMarketOwner(selection.criteria.cityCode) &&
     selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
-    return <ExpiredStay {...selection} />;
-  if (selection) return <RoomDetails key={href} selection={selection} />;
+    return <UpdateRoomStay {...selection} />;
+  if (selection) {
+    const { cityCode } = selection.criteria;
+    const owner = registeredSharedMarketOwner(cityCode);
+    return (
+      <RoomDetails
+        key={href}
+        selection={selection}
+        partnerCheckoutReady={Boolean(
+          owner && canStartPartnerCheckout?.(cityCode, owner),
+        )}
+      />
+    );
+  }
   return (
     <section className="portal-page">
       <h1>Invalid room link</h1>

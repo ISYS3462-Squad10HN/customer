@@ -1,12 +1,16 @@
+from contextlib import contextmanager
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import URLError
 from zipfile import ZipFile
 
@@ -749,11 +753,48 @@ class Alerts(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def run_main(self, state, **changes):
+    def run_main(self, state, *, only=None, rollback_verified=True, rehearsal=False, protection=None, **changes):
+        protection = protection or {}
         (state / "github-read-token").write_text("token")
         (state / "alert-url").write_text("https://chat.example/secret\n")
+        operator = state / "operator"
+        operator.mkdir(exist_ok=True)
+        if rollback_verified:
+            (operator / "rollback-verified").write_text("2027-01-03 web/v0.0.3\n")
+        if rehearsal:
+            (operator / "rehearsal").write_text(f"ONLY=--only={only}\n", newline="\n")
+        # Model the existing root-owned configuration boundary without requiring the
+        # synthetic test user to own real root directories or changing permissions.
+        real_lstat, real_fstat = Path.lstat, os.fstat
+        directories = {operator, *operator.parents}
+
+        def metadata(item, field, default_mode):
+            return SimpleNamespace(st_mode=stat.S_IFMT(item.st_mode) | protection.get(field + "_mode", default_mode),
+                                   st_uid=protection.get(field + "_owner", 0),
+                                   st_nlink=protection.get(field + "_links", getattr(item, "st_nlink", 1)),
+                                   st_size=item.st_size, st_dev=getattr(item, "st_dev", 0),
+                                   st_ino=getattr(item, "st_ino", 0))
+
+        def fixture_lstat(path):
+            if path == operator / "rehearsal" and protection.get("rehearsal_lookup_error"):
+                raise PermissionError("private fixture path")
+            item = real_lstat(path)
+            if path in directories:
+                return metadata(item, "directory" if path == operator else "parent", 0o750)
+            if path.parent == operator:
+                return metadata(item, "record", 0o640)
+            return item
+
+        def fixture_fstat(fd):
+            item = real_fstat(fd)
+            return metadata(item, "opened", 0o640)
+
         arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+        if only is not None:
+            arguments += ["--only", only]
         with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
+                patch.object(production_poll, "OPERATOR_CONFIGURATION", operator, create=True), \
+                patch.object(Path, "lstat", fixture_lstat), patch.object(os, "fstat", fixture_fstat), \
                 patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
                 patch("production_poll.require_automatic_authorization"), patch("production_poll.urlopen") as alerts:
             code = production_poll.main()
@@ -772,11 +813,193 @@ class Command(unittest.TestCase):
                 with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
                         patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
                         patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
-                        patch("production_poll.sign_manifest") as sign:
+                        patch("production_poll.sign_manifest") as sign, \
+                        patch("production_poll.require_rollout_scope") as scope:
                     self.assertEqual(production_poll.main(), 1)
                 self.assertIn("is switched off", str(output.call_args))
-                for mock in (github, ssh, state_lock, sign):
+                for mock in (github, ssh, state_lock, sign, scope):
                     mock.assert_not_called()
+
+    def test_unscoped_controller_cannot_run_before_the_operator_verified_rollback(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            poller = Mock(return_value=([], True))
+            code, output = self.run_main(state, rollback_verified=False, poll=poller)
+            self.assertEqual(code, 1)
+            self.assertIn("verified Production rollback", output)
+            poller.assert_not_called()
+
+    def test_ordinary_scope_holds_for_any_armed_or_unreadable_rehearsal_record(self):
+        for contents in (b"", b"ONLY=--only=web\n", b"invalid", None):
+            with self.subTest(contents=contents), TemporaryDirectory() as directory:
+                state = Path(directory)
+                operator = state / "operator"
+                operator.mkdir()
+                if contents is not None:
+                    (operator / "rehearsal").write_bytes(contents)
+                poller, github, ssh, lock = Mock(), Mock(), Mock(), Mock()
+                code, output = self.run_main(state, protection={"rehearsal_lookup_error": contents is None},
+                                             poll=poller, ReleaseGithub=github, SshServers=ssh, locked=lock)
+                self.assertEqual(code, 1)
+                self.assertIn("ordinary delivery held", output)
+                self.assertNotIn("private fixture path", output)
+                for operation in (poller, github, ssh, lock):
+                    operation.assert_not_called()
+
+    def test_both_scopes_require_existing_root_owned_nonwritable_configuration_and_record(self):
+        for only in (None, "web"):
+            for changes in ({"directory_owner": 1000}, {"directory_mode": 0o770},
+                            {"parent_owner": 1000}, {"parent_mode": 0o777},
+                            {"record_owner": 1000}, {"record_mode": 0o664}, {"record_links": 2}):
+                with self.subTest(only=only, changes=changes), TemporaryDirectory() as directory:
+                    poller, github, ssh, lock = Mock(), Mock(), Mock(), Mock()
+                    code, _ = self.run_main(Path(directory), only=only, rollback_verified=only is None,
+                                            rehearsal=only is not None, protection=changes, poll=poller,
+                                            ReleaseGithub=github, SshServers=ssh, locked=lock)
+                    self.assertEqual(code, 1)
+                    for operation in (poller, github, ssh, lock):
+                        operation.assert_not_called()
+
+    def test_rehearsal_refuses_unprotected_opened_record(self):
+        for changes in ({"opened_owner": 1000}, {"opened_mode": 0o662}, {"opened_links": 2}):
+            with self.subTest(changes=changes), TemporaryDirectory() as directory:
+                poller = Mock(return_value=([], True))
+                code, _ = self.run_main(Path(directory), only="web", rollback_verified=False,
+                                        rehearsal=True, protection=changes, poll=poller)
+                self.assertEqual(code, 1)
+                poller.assert_not_called()
+
+    def test_placeholder_rollback_or_rehearsal_files_do_not_establish_the_operator_record(self):
+        for name, only in (("rollback-verified", None), ("rehearsal", "web")):
+            for kind in ("empty", "directory", "symlink"):
+                with self.subTest(name=name, kind=kind), TemporaryDirectory() as directory:
+                    state = Path(directory)
+                    operator = state / "operator"
+                    operator.mkdir()
+                    marker = operator / name
+                    if kind == "empty":
+                        marker.touch()
+                    elif kind == "directory":
+                        marker.mkdir()
+                    else:
+                        target = operator / "different"
+                        target.write_text("fixture")
+                        marker.symlink_to(target)
+                    poller = Mock(return_value=([], True))
+                    code, _ = self.run_main(state, only=only, rollback_verified=False, poll=poller)
+                    self.assertEqual(code, 1)
+                    poller.assert_not_called()
+
+    def test_rehearsal_requires_the_existing_operator_record_and_a_single_placement(self):
+        for only, armed in (("web", False), ("identity-service", True), ("review-service", True)):
+            with self.subTest(only=only, armed=armed), TemporaryDirectory() as directory:
+                poller = Mock(return_value=([], True))
+                code, output = self.run_main(Path(directory), only=only, rollback_verified=False,
+                                             rehearsal=armed, poll=poller)
+                self.assertEqual(code, 1)
+                self.assertIn("rehearsal", output)
+                poller.assert_not_called()
+        with TemporaryDirectory() as directory:
+            poller = Mock(return_value=([], True))
+            code, _ = self.run_main(Path(directory), only="web", rollback_verified=False,
+                                    rehearsal=True, poll=poller)
+            self.assertEqual(code, 0)
+            self.assertEqual(poller.call_args.args[-1], "web")
+
+    def test_rehearsal_record_binds_exact_component(self):
+        for record in (b"ONLY=--only=commerce-service\n", b"invalid", b"ONLY=--only=web\nOTHER=x\n",
+                       b"ONLY=--only=web\nONLY=--only=commerce-service\n", b"ONLY=--only=web\n\n",
+                       b"ONLY=--only=web\x00", b"ONLY=--only=web" + b"x" * 1024):
+            with self.subTest(record=record), TemporaryDirectory() as directory:
+                state = Path(directory)
+                operator = state / "operator"
+                operator.mkdir()
+                (operator / "rehearsal").write_bytes(record)
+                poller = Mock(return_value=([], True))
+                with patch.dict("os.environ", {"ONLY": "--only=web"}):
+                    code, output = self.run_main(state, only="web", rollback_verified=False, poll=poller)
+                self.assertEqual(code, 1)
+                self.assertIn("rehearsal", output)
+                poller.assert_not_called()
+
+        # The documented single line is valid with or without its final newline.
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            operator = state / "operator"
+            operator.mkdir()
+            (operator / "rehearsal").write_bytes(b"ONLY=--only=web")
+            poller = Mock(return_value=([], True))
+            code, _ = self.run_main(state, only="web", rollback_verified=False, poll=poller)
+            self.assertEqual(code, 0)
+            self.assertEqual(poller.call_args.args[-1], "web")
+
+    def test_unreadable_rehearsal_record_fails_before_other_operations(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            operator = state / "operator"
+            operator.mkdir()
+            (operator / "rehearsal").write_text("ONLY=--only=web\n")
+            poller = Mock(return_value=([], True))
+            github, ssh, lock = Mock(), Mock(), Mock()
+            with patch("production_poll.os.open", side_effect=PermissionError("private fixture path")):
+                code, output = self.run_main(state, only="web", rollback_verified=False, poll=poller,
+                                             ReleaseGithub=github, SshServers=ssh, locked=lock)
+            self.assertEqual(code, 1)
+            self.assertIn("rehearsal", output)
+            self.assertNotIn("private fixture path", output)
+            for operation in (poller, github, ssh, lock):
+                operation.assert_not_called()
+
+    def test_rollout_scope_refusal_precedes_credentials_api_ssh_or_state(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+            with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
+                    patch.object(production_poll, "OPERATOR_CONFIGURATION", state, create=True), \
+                    patch("production_poll.require_automatic_authorization"), \
+                    patch("builtins.print"), patch("production_poll.ReleaseGithub") as github, \
+                    patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as lock:
+                self.assertEqual(production_poll.main(), 1)
+            for operation in (github, ssh, lock):
+                operation.assert_not_called()
+
+    def test_scope_is_rechecked_under_lock_before_any_cleanup_or_dispatch(self):
+        for change in ("arm rehearsal", "change rehearsal component", "remove rollback proof"):
+            with self.subTest(change=change), TemporaryDirectory() as directory:
+                state = Path(directory)
+                operator = state / "operator"
+                leftover = state / "release-stale"
+                leftover.mkdir()
+                (leftover / "fixture").write_bytes(b"kept if scope changes")
+                only = "web" if change == "change rehearsal component" else None
+                entered = []
+
+                @contextmanager
+                def change_at_lock(path):
+                    self.assertEqual(path, state / "production.lock")
+                    entered.append(path)
+                    if change == "arm rehearsal":
+                        (operator / "rehearsal").write_bytes(b"ONLY=--only=web\n")
+                    elif change == "change rehearsal component":
+                        (operator / "rehearsal").write_bytes(b"ONLY=--only=commerce-service\n")
+                    else:
+                        (operator / "rollback-verified").unlink()
+                    yield
+
+                poller, github, ssh, sign = Mock(), Mock(), Mock(), Mock()
+                cleanup = Mock()
+                with patch.object(production_poll.shutil, "rmtree", cleanup):
+                    code, output = self.run_main(state, only=only, rollback_verified=only is None,
+                                                 rehearsal=only is not None, locked=change_at_lock,
+                                                 poll=poller, ReleaseGithub=github, SshServers=ssh,
+                                                 sign_manifest=sign)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(output, "operator rollout scope changed before the controller acquired its lock; delivery held")
+                    self.assertEqual(entered, [state / "production.lock"])
+                    self.assertEqual((leftover / "fixture").read_bytes(), b"kept if scope changes")
+                    for operation in (poller, github, ssh, sign, cleanup):
+                        operation.assert_not_called()
+                    self.assertEqual(self.alerts, [])
 
     def test_github_outage_is_reported_without_details(self):
         def outage(*_):

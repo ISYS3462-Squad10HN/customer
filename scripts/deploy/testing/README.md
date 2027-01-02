@@ -73,7 +73,67 @@ An update that replaces all nine services takes about 15 minutes on the 2 GB gue
 
 Run `systemctl daemon-reload` on both. If an upload or an update passes its limit, the journal of the ingress service on VM6 says so.
 
+## Testing-only signer continuity
+
+The default remains one verification key and unchanged signed delivery. If an
+existing authorized controller signer is independently established as different
+from the guest pin, a separately reviewed operator maintenance window may retain
+historical verification without granting the retired signer new release authority.
+This source is not an installer or permission to migrate trust.
+
+Before enrollment, the Testing controller and guest owners and independent
+reviewer must agree the distinct active/retired public identities, prove the
+current settled receipt and exact signed rollback lineage using the original
+trust, and independently record the complete accepted state bytes' SHA-256,
+its active revision, and each accepted revision's manifest and signature SHA-256. Pause intake/retention, require no pending deployment or configuration
+recovery, and preserve the existing target, verifier, signed pairs, accepted
+receipt and rollback evidence. Do not reuse Production trust or accept previously
+rejected candidate bytes as historical evidence.
+
+The optional root-protected `retired_trust` target record has schema 1,
+`active_key_sha256`, `retired_key_sha256` (exact protected public-file bytes),
+`anchor_revision`, `accepted_state_sha256` (original accepted state bytes), and
+`records` mapping every independently verified retained revision to its
+`manifest_sha256` and `signature_sha256`. The retired public file has one fixed
+name alongside the active verifier; there is no runtime discovery or trust-record
+writer. Both public key identities must be distinct.
+Initial commissioning is a separate mandatory operator step. The local-only
+read-only `--retired-trust-preflight` selector takes the existing deployment
+lock, requires an absent commissioning marker, the original reconciled accepted
+anchor and complete historical record set, and no pending deployment,
+configuration or incompatible rehearsal enrollment. It never writes a marker,
+changes the receipt or submits a release; the existing transport cannot select it.
+Keep ordinary intake/retention quiesced after preflight. Before atomically
+installing the root-owned immutable commissioning record, the independent owner
+must hold the same deployment lock and recheck that the original receipt,
+complete signed pairs, exact protected policy and absence of pending work remain
+unchanged. The record has one fixed name (`handoff-retired-commissioned.json`)
+alongside the verifiers. It binds schema 1, `anchor_revision`, `accepted_state_sha256` and
+`trust_policy_sha256` (SHA-256 of the complete `retired_trust` object, canonical
+UTF-8 sorted-key compact JSON). The previous protected configuration must remain
+recoverable until independent readback. Ordinary current, apply, replay and
+retention refuse without the exact protected marker; a later checkpoint cannot
+self-commission. At the anchor, the guest still requires the entire original state
+and historical record set to match exactly. Subsequent new accepted releases may retain an
+anchored historical suffix until it ages out. The guest rechecks that extant
+accepted lineage before ordinary work; only its exact pinned historical pairs
+can use the retired verifier. Ordinary candidate
+and journal-replay signatures always use the active verifier, with no fallback.
+An old record outside the extant lineage gives no authority. Do not edit or delete
+signed bundles, journal or active receipt to enroll or retire trust. A missing or
+changed pin, historical pair or lineage fails closed. Any eventual removal of
+historical trust requires separate owner review after no retained rollback record
+depends on it. Signed rehearsal admission remains active-signer-only for both its current
+accepted baseline and candidate; `load_bundle` does not select historical trust.
+If the active receipt still uses the retired signer, establish a separately
+verified new active-signed ordinary checkpoint before rehearsal. An old
+historical record is not a new rehearsal candidate. Complete independent review,
+Testing-specific maintenance readback and rollback evidence before claiming
+migration or restoring automatic delivery.
+
 ## Replay a failed update
+
+The SSH response remains generic. The socket-activated guest service records only a fixed, allowlisted failure stage in its operator journal (for example, `bundle-validation`, `workload-verification`, or `rollback-verification`) or `unknown` for an older or unrecognized adapter. It never forwards captured adapter output. Intake failures have their own bounded stage labels. Use the reported stage to inspect the corresponding existing protected checks; it is not acceptance or permission to retry or alter a retained bundle. Install matching reviewed guest adapter and transport revisions through the existing operator maintenance process.
 
 Use this when the poller reports a refused update for a commit whose bundle is already in the inbox. While the original signed bundle is in the inbox, only that bundle can finish the update. The poller cannot do it: a pending journal blocks its checkpoint read, and a CI re-run changes the manifest, which the guest refuses to swap in. A VM6 administrator approves and runs the replay.
 
@@ -93,5 +153,11 @@ Use this when the poller reports a refused update for a commit whose bundle is a
 5. Start the timers again. The next poll reports `already on exact main`, or moves on to a newer commit.
 
 If the signature or a checksum is refused, the bundle has changed. Nothing is updated and the journal stays. Keep the timers stopped and investigate. If the update itself is faulty, the replay restores the previous images again. Fix the fault with a new commit on main, which gets its own bundle. Once that commit is on main and `--current` prints the previous SHA, start the timers.
+
+### Proposed rehearsal maintenance extension (not installed or authorized)
+
+[ADR-006](../../../docs/decisions/ADR-006-testing-rollback-rehearsal.md) proposes a separate operator-approved rehearsal, not rollback of an accepted release. The proposed `rehearsal_caller.py` and `rehearsal_guest.py` adapter reuse the existing guest apply, signed material, lock and runtime verifier. The adapter compares exact matched inputs and orchestrates the reviewed durable ledger while preserving the accepted active identity. It refuses a replacement without all seven actual registry-client image changes under a common configuration and unchanged fixture profile. It never commissions a ledger or publishes an active candidate.
+
+The proposed local maintenance selector on the existing apply interface requires the existing administrator to hand off the fixed root-only protected record through an inherited read-only descriptor; ordinary authenticated transport cannot select that operation or supply the record. Root-controlled enrollment fixes the two paths, the reviewed configuration revision/private fingerprint and the precommissioned ledger; the deployment identity gains no new privileges. Ordinary modes hold while either protected record exists or the ledger is missing, invalid or unresolved after enrollment. Both existing deployment and inbox locks protect the operator action. Existing engagement or Google OAuth configuration recovery markers block rehearsal; while a rehearsal is unresolved, ordinary engagement and Google configuration transitions remain blocked. If the separately reviewed Google workload overlay is already part of the installed configuration, its exact root-controlled file and rendered settings are included in the private configuration fingerprint; this does not enable or configure OAuth. The adapter checks the exact generated overlay and live Compose service configuration hashes, rechecks current application and fixture image identity, provenance and running state, and verifies controlled direct file mounts/content on running services; matching image IDs and on-disk configuration alone are insufficient. These checks fail closed on missing or unreadable evidence. Recovery also distinguishes the exact consumed transaction's intermediate candidate/baseline overlays and fixture from unrelated drift: the approved pair's effective configurations are independently rendered without changing the installed overlay, the observed application/fixture identities and hashes must match that pair, and only necessary scoped replacements plus the baseline overlay/fixture are restored. Already-correct applications and fixtures are not recreated solely because the transaction had persisted its candidate overlay. Each rehearsal-owned service update has a durable exact per-unit mutation marker before Compose is invoked; only the matching returned operation clears it. A stopped or not-yet-started matching baseline application/fixture is recoverable only with that decision's matching in-scope pending marker, approved image/provenance/configuration/mount checks, and no prior restart or OOM kill. A demonstrably absent selected application or fixture also requires its own pending unit marker; another unit's replacement or a matching candidate overlay is insufficient. Missing markers in older records provide no such authority. Unrelated supporting services must remain stable and initializers must have completed successfully. A known failed candidate is independently image-verified and may be replaced without treating its failed runtime as healthy. A full healthy-baseline verification settles any remaining unit marker but still requires explicit unsuccessful disposition after an interruption. An arbitrary overlay, stale container configuration or unapproved stopped unit stays held. Reconciliation does not publish or advance the ordinary deployment receipt. The existing transport protocol is unchanged and an enrolled, armed guest refuses an ordinary apply before replacement. A stored bundle and refusal do not mean activation. The separately reviewed [controller preparation](../../../infra/testing-cd/README.md#proposed-rehearsal-preparation-only-229388) holds the exact private signed candidate without submitting it. The existing approved transfer path must establish exact signed candidate material before any operator action. Controller hold settlement is separate from the guest's terminal disposition; neither automatic transfer nor hold disposal is included in this draft. Record publication/removal, module installation and ledger commissioning require the same protected maintenance boundary and independent acceptance; no installation or invocation instructions are authorized here. `test_rehearsal_caller.py` and `test_rehearsal_guest.py` exercise the draft with synthetic records, local ledger and mocked runtime only.
 
 Run fixture tests with python3 scripts/deploy/testing/test_apply.py. These tests do not use the Docker daemon, VM, or GitHub. The reviewed PR still needs a disposable Compose integration rehearsal and the first exact-main deployment after merge. A protected staging-domain 200 must be verified with an allowed tester and a signed-out negative test before reporting it externally live.
