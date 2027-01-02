@@ -94,6 +94,17 @@ def sha(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def path_present(path):
+    """Only a genuine absent entry is absent; unreadable protected state holds."""
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise RuntimeError("protected state entry cannot be inspected") from None
+
+
 def secure(path, owner):
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022,
@@ -705,6 +716,13 @@ class Stack:
         cmd = self.cmd + (("-f", str(self.overlay)) if overlay else ())
         return run(*cmd, *args, timeout=timeout)
 
+    def rehearsal_hashes(self, overlay):
+        """Render an independently derived pair model without altering the active overlay."""
+        with tempfile.TemporaryDirectory(prefix=".rehearsal-model-", dir=self.overlay.parent) as temporary:
+            model = Path(temporary) / "images.json"
+            model.write_text(json.dumps(overlay), encoding="utf-8")
+            return run(*self.cmd, "-f", str(model), "config", "--hash", "*")
+
     def config(self):
         config = json.loads(self.compose("config", "--format", "json"))
         need(config.get("name") == PROJECT and set(config["services"]) == set(PORTS) | {
@@ -717,9 +735,13 @@ class Stack:
         guard_ingress(config, self.directory)
         return config
 
-    def inspect(self, unit, *, allow_absent=False):
+    def inspect(self, unit, *, allow_absent=False, allow_rehearsal_absent=False):
         ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
-        if allow_absent and unit == "identity-service" and not ids:
+        # Ordinary Google maintenance keeps its existing Identity-only
+        # absence allowance. A matched, consumed rehearsal may separately
+        # account for a missing approved application/fixture, never data.
+        if not ids and ((allow_absent and unit == "identity-service") or
+                        (allow_rehearsal_absent and unit in (*PORTS, PROVIDER))):
             return None
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
@@ -922,12 +944,12 @@ class Stack:
                     raise
                 time.sleep(2)
 
-    def use_images(self, images, changed, provider=False):
+    def image_overlay(self, images, provider=False):
+        """The exact ordinary signed image/profile overlay, without side effects."""
         services = {}
         for unit, image in images.items():
             need(ID.fullmatch(image), "invalid persisted image id")
             tag = f"roomscanner/{unit}:testing-{image[7:]}"
-            run(*DOCKER, "image", "tag", image, tag)
             services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
         if provider:
             # Only the payout page needs a browser, so only its switch opens the ingress network.
@@ -971,17 +993,37 @@ class Stack:
                 "DISCOVERY_CATALOGUE_ENABLED": "true",
                 "ROOMSCANNER_TESTING_ROOMS": "true",
             }
-        elif self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
+        return {"services": services}
+
+    def use_images(self, images, changed, provider=False, *, rehearsal_mutation=None, refresh_provider=True):
+        # The ordinary path keeps its existing behavior. Only the already
+        # authenticated rehearsal supplies the durable per-unit observer.
+        need(refresh_provider or rehearsal_mutation is not None, "fixture reconciliation cannot be suppressed")
+        overlay = self.image_overlay(images, provider)
+        for unit, image in images.items():
+            run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
+        if not provider and self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
-        atomic_json(self.overlay, {"services": services})
+        atomic_json(self.overlay, overlay)
         if provider:
-            self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                         PROVIDER, overlay=True, timeout=90)
-            self.verify_provider(images)
+            if refresh_provider:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, False)
+                self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                             PROVIDER, overlay=True, timeout=90)
+                self.verify_provider(images)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, True)
+            else:
+                self.verify_provider(images)
         for unit in ORDER:
             if unit in changed:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, False)
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                              unit, overlay=True, timeout=90)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, True)
     def verify_provider(self, images):
         info = self.inspect(PROVIDER)
         need(info["Image"] == images[DISCOVERY] and info["State"]["Running"]
@@ -1298,11 +1340,17 @@ def main():
     modes.add_argument("--engagement-config", choices=("apply", "revert"))
     modes.add_argument("--google-oauth-config", choices=("apply", "revert", "reconcile"))
     modes.add_argument("--retain", choices=("preview", "apply"))
+    # Proposed local administrator maintenance only. No transport input can
+    # choose this selector; a fixed root-only inherited record must authenticate it.
+    modes.add_argument("--rehearsal", choices=("begin", "recover", "dispose"))
     modes.add_argument("--retired-trust-preflight", action="store_true")
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.engagement_config or args.google_oauth_config:
+    if args.rehearsal:
+        if args.source_sha or args.bundle:
+            parser.error("operator rehearsal does not accept a selected bundle")
+    elif args.engagement_config or args.google_oauth_config:
         if args.source_sha or args.bundle:
             parser.error("configuration does not accept a bundle")
     elif args.retain or args.retired_trust_preflight:
@@ -1333,16 +1381,16 @@ def main():
             print("Retention deferred: deployment busy")
             return
         marker = state_dir / "engagement-config.pending"
-        need(not marker.exists() or args.engagement_config in ("apply", "revert"),
+        need(not path_present(marker) or args.engagement_config in ("apply", "revert"),
              "engagement recovery is required")
         google_marker = state_dir / "google-oauth-config.pending"
-        need(not os.path.lexists(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
+        need(not path_present(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
              "Google OAuth configuration recovery is required")
         if args.retired_trust_preflight:
             FAILURE_STAGE = "bundle-signature"
-            need(not os.path.lexists(marker) and not os.path.lexists(google_marker),
+            need(not path_present(marker) and not path_present(google_marker),
                  "configuration recovery blocks trust commissioning")
-            need("rehearsal" not in target and not os.path.lexists(state_dir / "rehearsal.sqlite"),
+            need("rehearsal" not in target and not path_present(state_dir / "rehearsal.sqlite"),
                  "rehearsal enrollment requires separately reviewed trust commissioning")
             verify_migrated_lineage(state_file, target, preflight=True, journal_file=journal_file)
             FAILURE_STAGE = "current-verification"
@@ -1353,6 +1401,47 @@ def main():
         if "retired_trust" in target:
             FAILURE_STAGE = "bundle-signature"
             verify_migrated_lineage(state_file, target)
+        if "rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal:
+            # Keep the ordinary uncommissioned path unchanged. The three
+            # root-controlled modules must be installed together before enrollment.
+            from types import SimpleNamespace
+            import rehearsal_guest
+            api = SimpleNamespace(TARGET=TARGET, KEY=KEY, RETIRED_KEY=RETIRED_KEY,
+                                  TRUST_COMMISSIONED=TRUST_COMMISSIONED, root_chain=root_chain, secure=secure,
+                                  path_present=path_present,
+                                  COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
+                                  ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
+                                  GOOGLE_COMPOSE=GOOGLE_COMPOSE,
+                                  INGRESS_CONFIG=INGRESS_CONFIG, trusted_mail_store=trusted_mail_store,
+                                  sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
+                                  run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
+                                  REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
+            enrollment = rehearsal_guest.Enrollment(target, state_dir, TARGET.parent, api)
+            if not args.rehearsal:
+                enrollment.require_ordinary()
+            else:
+                need(enrollment.enabled, "operator rehearsal not commissioned")
+                inbox = Path(target["inbox"])
+                root_chain(inbox.parent)
+                info = inbox.lstat()
+                need(inbox.resolve(strict=True) == inbox and stat.S_ISDIR(info.st_mode) and
+                     info.st_uid == os.geteuid() and not info.st_mode & 0o077, "unsafe testing inbox")
+                fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    # Retention and transport use this same lock. Never wait
+                    # while holding the deployment lock (transport locks in reverse order).
+                    def exclusive():
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    exclusive()
+                    record = rehearsal_guest.run_operator(args.rehearsal, api, stack, target, state_file,
+                                                          journal_file, enrollment, exclusive)
+                    # Deliberately distinct from the ordinary successful apply receipt.
+                    print("Testing rehearsal operator result (not an active deployment).")
+                    print(json.dumps(record, sort_keys=True))
+                finally:
+                    os.close(fd)
+                return
         if args.google_oauth_config:
             FAILURE_STAGE = "configuration-verification"
             google_oauth_config(stack, state_dir, args.google_oauth_config)

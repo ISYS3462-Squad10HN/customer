@@ -73,6 +73,8 @@ jobs:
           python3 -B infra/testing-cd/test_engagement_redis_acl.py
           python3 -B infra/testing-cd/test_google_oauth_relay.py
           python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
+          python3 -B scripts/deploy/testing/test_rehearsal_caller.py -v
+          python3 -B scripts/deploy/testing/test_rehearsal_guest.py -v
           python3 -B verification/test_testing_rehearsal_observations.py -v
           python3 -B verification/test_testing_rehearsal_model.py -v
       - name: Test change routing and required check
@@ -558,6 +560,11 @@ jobs:
           path: scan-results/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Verify disposable Testing Compose config-hash compatibility
+        run: |
+          bash scripts/ci/prepare-docker.sh --config-hash-fixture
+          docker --host unix:///var/run/docker.sock pull busybox:1.37.0
+          python3 -B scripts/deploy/testing/test_rehearsal_compose_hash.py -v
 
   required:
     name: CI required

@@ -383,6 +383,162 @@ class PollTests(unittest.TestCase):
         self.assertFalse((self.path / C).exists())
 
 
+
+class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+        self.hold = self.path / testing_poll.PREPARATION
+        self.api = API()
+        self.current = A
+        self.clients = testing_poll.REGISTRY_CLIENTS
+        self.mask = sum(1 << index for index, unit in enumerate(testing_poll.UNITS) if unit in self.clients)
+        self.api.artifacts = lambda run: [
+            {"id": index + 1, "name": f"image-{unit}", "expired": False,
+             "digest": "sha256:" + f"{index + 1:064x}", "_source": run["head_sha"]}
+            for index, unit in enumerate(testing_poll.UNITS)]
+        self.transport = Mock(side_effect=self.query)
+        self.sign = Mock(side_effect=lambda _, __, dst: dst.write_bytes(b"synthetic-signature"))
+
+    def query(self, *args):
+        self.assertEqual(args, ("--current",), "preparation must not use the ordinary transport submit")
+        return self.current
+
+    def run_poll(self, prepare=False):
+        return poll(self.api, ID, self.transport, self.path, self.path / "unused-key", self.sign, prepare=prepare)
+
+    def require_hold(self):
+        before = list(self.transport.mock_calls)
+        for prepare in (False, True):
+            with self.assertRaisesRegex(Refused, "preparation requires operator disposition"):
+                self.run_poll(prepare)
+            self.assertEqual(testing_poll.CONTROLLER_STAGE, "preparation-hold")
+        self.assertEqual(self.transport.mock_calls, before)
+
+    def test_preparation_retains_exact_signed_bundle_and_never_submits(self):
+        self.api.add(C, A, self.mask, 10)
+        self.assertIn("testing prepared (not applied)", self.run_poll(True))
+        self.assertEqual(testing_poll.CONTROLLER_STAGE, "preparation-retention")
+        self.assertEqual(self.current, A)
+        self.assertEqual(len(self.transport.mock_calls), 2)
+        self.sign.assert_called_once()
+        bundle = self.hold / C
+        self.assertEqual({p.name for p in bundle.iterdir()}, {"testing-manifest.json", "testing-manifest.sig"} |
+                         {f"{unit}.tar.gz" for unit in self.clients})
+        manifest = json.loads((bundle / "testing-manifest.json").read_bytes())
+        self.assertEqual((manifest["revision"], manifest["base_revision"]), (C, A))
+        self.assertEqual(set(manifest["images"]), self.clients)
+        record = json.loads((self.hold / "prepared.json").read_text())
+        self.assertEqual((record["revision"], record["base_revision"]), (C, A))
+        self.assertEqual(record["manifest_sha256"], testing_poll.image_hash(bundle / "testing-manifest.json"))
+        self.assertEqual(record["signature_sha256"], testing_poll.image_hash(bundle / "testing-manifest.sig"))
+        self.assertEqual(set(record["artifacts"]), self.clients)
+        for unit in self.clients:
+            self.assertEqual(manifest["images"][unit]["sha256"], testing_poll.image_hash(bundle / f"{unit}.tar.gz"))
+        self.require_hold()
+        self.current, self.api.tip = B, D  # changed main and baseline must not release an old hold
+        self.require_hold()
+        self.sign.assert_called_once()
+
+    def test_preparation_refuses_subset_before_signing_or_holding(self):
+        self.api.add(C, A, WEB, 10)
+        with self.assertRaisesRegex(Refused, "all seven registry clients"):
+            self.run_poll(True)
+        self.assertFalse(self.hold.exists())
+        self.sign.assert_not_called()
+        self.assertEqual(self.api.requests, [])
+
+    def test_preparation_refuses_already_current_and_bootstrap(self):
+        self.current = C
+        with self.assertRaisesRegex(Refused, "active baseline"):
+            self.run_poll(True)
+        self.current = "bootstrap"
+        self.api.add(C, "bootstrap", FULL, 10)
+        with self.assertRaisesRegex(Refused, "active baseline"):
+            self.run_poll(True)
+        self.assertFalse(self.hold.exists())
+        self.sign.assert_not_called()
+
+    def test_superseded_preparation_retains_hold_without_publishing_bundle(self):
+        self.api.add(C, A, self.mask, 10)
+        self.api.during_download = lambda: setattr(self.api, "tip", D)
+        with self.assertRaisesRegex(Pending, "advanced while downloading"):
+            self.run_poll(True)
+        self.assertTrue(self.hold.is_dir())
+        self.assertFalse((self.hold / C).exists())
+        self.assertFalse((self.hold / "prepared.json").exists())
+        self.require_hold()
+
+    def test_preparation_storage_failure_will_not_activate_or_publish_completion(self):
+        self.api.add(C, A, self.mask, 10)
+        sync = testing_poll.sync_directory
+        def fail_after_rename(path):
+            if path == self.hold:
+                raise OSError("synthetic durable directory commit failure")
+            sync(path)
+        with patch.object(testing_poll, "sync_directory", side_effect=fail_after_rename), \
+                self.assertRaisesRegex(OSError, "durable directory commit failure"):
+            self.run_poll(True)
+        self.assertTrue((self.hold / C).is_dir())
+        self.assertFalse((self.hold / "prepared.json").exists())
+        self.require_hold()
+
+    def test_uncertain_completion_acknowledgment_does_not_release_preparation(self):
+        self.api.add(C, A, self.mask, 10)
+        sync = testing_poll.sync_directory
+        def fail_after_completion(path):
+            if path == self.hold and (self.hold / "prepared.json").exists():
+                raise OSError("synthetic final acknowledgement failure")
+            sync(path)
+        with patch.object(testing_poll, "sync_directory", side_effect=fail_after_completion), \
+                self.assertRaisesRegex(OSError, "final acknowledgement failure"):
+            self.run_poll(True)
+        self.assertTrue((self.hold / C).is_dir())
+        self.assertTrue((self.hold / "prepared.json").exists())  # existence alone is not confirmed success
+        self.require_hold()
+
+    def test_preparation_signing_failure_never_releases_hold(self):
+        self.api.add(C, A, self.mask, 10)
+        self.sign.side_effect = RuntimeError("synthetic signing failure")
+        with self.assertRaisesRegex(RuntimeError, "signing failure"):
+            self.run_poll(True)
+        self.assertTrue(self.hold.is_dir())
+        self.assertFalse((self.hold / C).exists())
+        self.require_hold()
+
+    def test_unreadable_or_unknown_hold_cannot_be_reinterpreted_as_clear(self):
+        self.hold.write_bytes(b"unexpected hold data")
+        self.require_hold()
+        self.sign.assert_not_called()
+
+    def test_root_service_mode_is_explicit_and_invalid_mode_cannot_apply(self):
+        credentials = self.path / "credentials"
+        credentials.mkdir()
+        (credentials / "github-read-token").write_text("synthetic-token")
+        argv = ["testing_poll.py", "--workflow-id", str(ID), "--state-dir", str(self.path)]
+        env = {"ROOMSCANNER_PUBLIC_SOURCE_AUDITED": "true", "CREDENTIALS_DIRECTORY": str(credentials)}
+        from contextlib import nullcontext
+        with patch.object(sys, "argv", argv), patch.object(os, "umask"), \
+                patch.object(testing_poll, "locked", return_value=nullcontext()), \
+                patch.object(testing_poll, "Github"), patch.object(testing_poll, "poll", return_value="synthetic") as run:
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(testing_poll.main(), 0)
+                self.assertEqual(run.call_args.kwargs, {"prepare": False})
+            with patch.dict(os.environ, env | {"ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY": "true"}, clear=True):
+                self.assertEqual(testing_poll.main(), 0)
+                self.assertEqual(run.call_args.kwargs, {"prepare": True})
+            with patch.dict(os.environ, env | {"ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY": "typo"}, clear=True):
+                with self.assertRaisesRegex(SystemExit, "invalid Testing preparation mode"):
+                    testing_poll.main()
+            run.side_effect = Pending("synthetic waiting")
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(testing_poll.main(), 0)
+            with patch.dict(os.environ, env | {"ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY": "true"}, clear=True):
+                self.assertEqual(testing_poll.main(), 1)
+        self.assertEqual(run.call_count, 4)
+
+
 class ControllerDiagnostics(unittest.TestCase):
     def run_main(self, environment, *, argv=None, read_error=None, poll_effect=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -431,6 +587,26 @@ class ControllerDiagnostics(unittest.TestCase):
             with self.subTest(expected=expected):
                 code, stdout, stderr, calls = self.run_main(env, poll_effect=error)
                 self.assertEqual((code, stdout, stderr, calls), (0, expected, "", 1))
+
+    def test_preparation_waiting_is_nonzero_and_never_logs_unknown_details(self):
+        env = {"ROOMSCANNER_PUBLIC_SOURCE_AUDITED": "true", "CREDENTIALS_DIRECTORY": "fixture",
+               "ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY": "true"}
+        secret = "https://signed-storage.example.invalid/private-fixture-token"
+        for error, expected in [(Pending(secret), "waiting: release pending\n"),
+                                (Pending("latest canonical attempt for this exact main is not green"),
+                                 "waiting: latest canonical attempt for this exact main is not green\n"),
+                                (BlockingIOError(secret), "waiting: controller lock or local resource busy\n")]:
+            with self.subTest(expected=expected):
+                code, stdout, stderr, calls = self.run_main(env, poll_effect=error)
+                self.assertEqual((code, stdout, stderr, calls), (1, expected, "", 1))
+
+    def test_invalid_preparation_mode_is_refused_with_fixed_stage_before_poll(self):
+        env = {"ROOMSCANNER_PUBLIC_SOURCE_AUDITED": "true", "CREDENTIALS_DIRECTORY": "fixture",
+               "ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY": "private-fixture-mode"}
+        code, stdout, stderr, calls = self.run_main(env)
+        self.assertEqual((code, stdout, calls), ("invalid Testing preparation mode", "", 0))
+        self.assertEqual(stderr, "Testing controller refused; stage=preparation-mode\n")
+        self.assertNotIn("private-fixture", stderr)
 
     def test_artifact_and_transport_stages_do_not_advance_on_failure(self):
         with TemporaryDirectory() as temp:

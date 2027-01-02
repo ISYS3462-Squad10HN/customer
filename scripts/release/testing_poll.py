@@ -32,10 +32,13 @@ MAX_BYTES = 1_800_000_000
 MAX_HISTORY = 30
 ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
 TRANSPORT_LIMIT = 60 * 60  # includes the upload
+PREPARATION = "rehearsal-preparation"
+REGISTRY_CLIENTS = frozenset(UNITS) - {"service-registry", "web"}
 # Fixed operator-only diagnostics; no stage or printed reason comes from input.
 CONTROLLER_STAGE = "arguments"
 CONTROLLER_STAGES = frozenset({"arguments", "public-source-gate", "credential-setup",
-                               "controller-lock", "controller-startup", "workflow-identity",
+                               "controller-lock", "controller-startup", "preparation-mode",
+                               "preparation-hold", "preparation-retention", "workflow-identity",
                                "protected-main", "guest-current", "source-proof", "bundle-staging",
                                "artifact-selection", "artifact-download", "artifact-digest",
                                "artifact-verification", "bundle-signing", "candidate-revalidation",
@@ -333,8 +336,110 @@ def image_id(archive, unit, source):
     return "sha256:" + check[1]
 
 
-def poll(api, workflow, transport, state, key, sign):
+def build_verified_bundle(api, workflow, transport, release, work, key, sign):
     global CONTROLLER_STAGE
+    CONTROLLER_STAGE = "bundle-staging"
+    sha, current = release.sha, release.current
+    bundle = work / sha
+    bundle.mkdir(mode=0o700)
+    identities = {}
+    images = {}
+    for unit in sorted(release.images):
+        CONTROLLER_STAGE = "artifact-selection"
+        source, run = release.images[unit]
+        artifact = select_artifact(api, run, unit)
+        identities[unit] = (artifact["id"], artifact["digest"])
+        archive_zip = work / f"{unit}.zip"
+        CONTROLLER_STAGE = "artifact-download"
+        api.download(artifact, archive_zip)
+        CONTROLLER_STAGE = "artifact-verification"
+        archive, compressed_hash = materialize(archive_zip, bundle, unit)
+        archive_zip.unlink()
+        images[unit] = {"sha256": compressed_hash, "source_revision": source,
+                        "id": image_id(archive, unit, source)}
+    CONTROLLER_STAGE = "bundle-signing"
+    manifest = {"schema": 1, "target": "roomscanner-main-testing",
+                "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
+                "revision": sha, "base_revision": current, "images": images,
+                # Each image's source_revision names the run here that built it.
+                "workflow": {"id": workflow, "path": WORKFLOW},
+                "runs": [{"revision": revision, "id": run, "attempt": attempt}
+                         for revision, run, attempt, _, _ in release.runs]}
+    data = bundle / "testing-manifest.json"
+    data.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+    sign(key, data, bundle / "testing-manifest.sig")
+    CONTROLLER_STAGE = "candidate-revalidation"
+    if api.branch() != sha:
+        raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
+    CONTROLLER_STAGE = "candidate-current-recheck"
+    if transport("--current").strip() != current:
+        raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
+    CONTROLLER_STAGE = "candidate-revalidation"
+    fresh = resolve(api, workflow, sha, current)
+    if fresh.runs != release.runs or any(
+            (item["id"], item["digest"]) != identities[unit]
+            for unit, (_, run) in fresh.images.items() for item in [select_artifact(api, run, unit)]):
+        raise Pending("another run attempt superseded the release")
+    if api.branch() != sha:
+        raise Pending("main advanced immediately before activation")
+    return bundle, images, identities
+
+
+def require_no_preparation(state):
+    # A missing hold is the normal installation. An unreadable, partial or
+    # complete preparation cannot be assumed empty or released by a poll.
+    try:
+        (state / PREPARATION).lstat()
+    except FileNotFoundError:
+        return
+    raise Refused("Testing rehearsal preparation requires operator disposition")
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def retain_preparation(hold, bundle, release, identities):
+    # Same private filesystem: the durable folder itself is the hold; a
+    # completion file is written only after the exact signed bytes are retained.
+    # Never try to resume/re-sign/clear an interrupted preparation automatically.
+    signature = bundle / "testing-manifest.sig"
+    insist(signature.is_file() and signature.stat().st_size > 0,
+           "prepared candidate signature missing")
+    record = {"schema": 1, "target": "roomscanner-main-testing",
+              "base_revision": release.current, "revision": release.sha,
+              "manifest_sha256": image_hash(bundle / "testing-manifest.json"),
+              "signature_sha256": image_hash(signature),
+              "artifacts": {unit: {"id": identifier, "digest": digest}
+                            for unit, (identifier, digest) in identities.items()}}
+    for path in bundle.iterdir():
+        with path.open("r+b") as stream:
+            os.fsync(stream.fileno())
+    sync_directory(bundle)
+    temporary_parent = bundle.parent
+    bundle.rename(hold / release.sha)
+    sync_directory(temporary_parent)
+    sync_directory(hold)
+    pending = hold / "prepared.pending"
+    with pending.open("x", encoding="utf-8") as out:
+        json.dump(record, out, sort_keys=True, separators=(",", ":"))
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+    pending.rename(hold / "prepared.json")
+    sync_directory(hold)
+    return record
+
+
+def poll(api, workflow, transport, state, key, sign, *, prepare=False):
+    global CONTROLLER_STAGE
+    # main() holds the existing controller lock for both modes.
+    CONTROLLER_STAGE = "preparation-hold"
+    require_no_preparation(state)
     CONTROLLER_STAGE = "workflow-identity"
     insist(api.workflow_id() == workflow, "installed workflow identity no longer matches GitHub")
     CONTROLLER_STAGE = "protected-main"
@@ -343,52 +448,26 @@ def poll(api, workflow, transport, state, key, sign):
     current = transport("--current").strip()
     CONTROLLER_STAGE = "source-proof"
     release = resolve(api, workflow, sha, current)
+    if prepare:
+        # This is the scoped #389 replacement proposal, not bootstrap or a
+        # general accepted-release rollback. Actual changed IDs and baseline
+        # configuration still need independent guest-side verification.
+        insist(current != "bootstrap" and release.runs and REGISTRY_CLIENTS <= release.images.keys(),
+               "preparation requires signed images for all seven registry clients against an active baseline")
+        CONTROLLER_STAGE = "bundle-staging"
+        hold = state / PREPARATION
+        hold.mkdir(mode=0o700)
+        sync_directory(state)
+        with TemporaryDirectory(prefix="candidate-", dir=hold) as tmp:
+            bundle, _, identities = build_verified_bundle(api, workflow, transport, release, Path(tmp), key, sign)
+            CONTROLLER_STAGE = "preparation-retention"
+            record = retain_preparation(hold, bundle, release, identities)
+        return f"testing prepared (not applied) {sha} from {current}; manifest sha256 {record['manifest_sha256']}"
     if not release.runs:
         return "already on exact main"
-    identities = {}
     CONTROLLER_STAGE = "bundle-staging"
     with TemporaryDirectory(prefix="candidate-", dir=state) as tmp:
-        bundle = Path(tmp) / sha
-        bundle.mkdir(mode=0o700)
-        images = {}
-        for unit in sorted(release.images):
-            CONTROLLER_STAGE = "artifact-selection"
-            source, run = release.images[unit]
-            artifact = select_artifact(api, run, unit)
-            identities[unit] = (artifact["id"], artifact["digest"])
-            archive_zip = Path(tmp) / f"{unit}.zip"
-            CONTROLLER_STAGE = "artifact-download"
-            api.download(artifact, archive_zip)
-            CONTROLLER_STAGE = "artifact-verification"
-            archive, compressed_hash = materialize(archive_zip, bundle, unit)
-            archive_zip.unlink()
-            images[unit] = {"sha256": compressed_hash, "source_revision": source,
-                            "id": image_id(archive, unit, source)}
-        CONTROLLER_STAGE = "bundle-signing"
-        manifest = {"schema": 1, "target": "roomscanner-main-testing",
-                    "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
-                    "revision": sha, "base_revision": current, "images": images,
-                    # Each image's source_revision names the run here that built it.
-                    "workflow": {"id": workflow, "path": WORKFLOW},
-                    "runs": [{"revision": revision, "id": run, "attempt": attempt}
-                             for revision, run, attempt, _, _ in release.runs]}
-        data = bundle / "testing-manifest.json"
-        data.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
-        sign(key, data, bundle / "testing-manifest.sig")
-        CONTROLLER_STAGE = "candidate-revalidation"
-        if api.branch() != sha:
-            raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
-        CONTROLLER_STAGE = "candidate-current-recheck"
-        if transport("--current").strip() != current:
-            raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
-        CONTROLLER_STAGE = "candidate-revalidation"
-        fresh = resolve(api, workflow, sha, current)
-        if fresh.runs != release.runs or any(
-                (item["id"], item["digest"]) != identities[unit]
-                for unit, (_, run) in fresh.images.items() for item in [select_artifact(api, run, unit)]):
-            raise Pending("another run attempt superseded the release")
-        if api.branch() != sha:
-            raise Pending("main advanced immediately before activation")
+        bundle, images, _ = build_verified_bundle(api, workflow, transport, release, Path(tmp), key, sign)
         CONTROLLER_STAGE = "transport-apply"
         transport("--source-sha", sha, "--bundle", str(bundle))
         CONTROLLER_STAGE = "transport-confirmation"
@@ -426,6 +505,14 @@ def main():
         print("controller disabled until existing public artifact content is reviewed", file=sys.stderr)
         report_stage()
         return 1
+    # The existing root-owned poll.env selects the reviewed preparation-only
+    # invocation during a maintenance window. Neither a manifest nor the
+    # ordinary SSH intake can select it. This does not authorize a rehearsal.
+    CONTROLLER_STAGE = "preparation-mode"
+    mode = os.environ.get("ROOMSCANNER_TESTING_REHEARSAL_PREPARE_ONLY", "false")
+    if mode not in ("true", "false"):
+        report_stage()
+        raise SystemExit("invalid Testing preparation mode")
     try:
         CONTROLLER_STAGE = "credential-setup"
         creds = Path(os.environ["CREDENTIALS_DIRECTORY"])
@@ -439,12 +526,16 @@ def main():
         with locked(args.state_dir / "testing.lock"):
             CONTROLLER_STAGE = "controller-startup"
             print(poll(Github(token), args.workflow_id, transport_cmd, args.state_dir,
-                       creds / "testing-signing-key", sign_manifest))
+                       creds / "testing-signing-key", sign_manifest, prepare=mode == "true"))
     except Pending as error:
         reason = str(error)
         print("waiting: " + (reason if reason in WAITING_REASONS else "release pending"))
+        if mode == "true":
+            return 1  # An operator preparation did not complete; not a successful service run.
     except BlockingIOError:
         print("waiting: controller lock or local resource busy")
+        if mode == "true":
+            return 1
     except Exception:
         return report_refusal()
     return 0
