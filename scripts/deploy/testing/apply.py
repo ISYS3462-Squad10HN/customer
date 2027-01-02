@@ -36,6 +36,8 @@ ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 TARGET = Path("/etc/roomscanner-testing/target.json")
 KEY = Path("/etc/roomscanner-testing/handoff.pub")
+RETIRED_KEY = KEY.with_name("handoff-retired.pub")
+MAX_TRUST_RECORDS = 1024
 MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
                  "compose.testing-ingress.yml")
@@ -115,13 +117,140 @@ def trusted_mail_store(path, owner=0):
          and 0 < info.st_size <= 1024 * 1024, "untrusted mail truststore")
 
 
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        need(key not in result, "duplicate protected JSON field")
+        result[key] = value
+    return result
+
+
+def trust_records(target):
+    """Optional root-reviewed immutable historical authority; no signer fallback."""
+    if "retired_trust" not in target:
+        need(not os.path.lexists(RETIRED_KEY), "retired trust configuration missing")
+        return None
+    trust = target["retired_trust"]
+    need(isinstance(trust, dict) and set(trust) == {
+        "schema", "active_key_sha256", "retired_key_sha256", "records"
+    } and type(trust["schema"]) is int and trust["schema"] == 1,
+         "invalid retired trust configuration")
+    canonical_keys = []
+    for field, key in (("active_key_sha256", KEY), ("retired_key_sha256", RETIRED_KEY)):
+        digest = trust[field]
+        need(isinstance(digest, str) and HEX.fullmatch(digest), "invalid verification key pin")
+        root_chain(key.parent)
+        secure(key, 0)
+        info = key.lstat()
+        need(info.st_nlink == 1 and 0 < info.st_size <= 65536 and sha(key) == digest,
+             "verification key differs from reviewed pin")
+        canonical_keys.append(run("openssl", "pkey", "-pubin", "-in", str(key), "-pubout"))
+    need(trust["active_key_sha256"] != trust["retired_key_sha256"] and all(canonical_keys)
+         and canonical_keys[0] != canonical_keys[1], "verification key pins must differ")
+    records = trust["records"]
+    need(isinstance(records, dict) and 0 < len(records) <= MAX_TRUST_RECORDS,
+         "invalid retired trust record count")
+    for revision, record in records.items():
+        need(isinstance(revision, str) and REV.fullmatch(revision) and isinstance(record, dict)
+             and set(record) == {"manifest_sha256", "signature_sha256"}
+             and all(isinstance(value, str) and HEX.fullmatch(value) for value in record.values()),
+             "invalid retired trust record")
+    return records
+
+
+def accepted_lineage(active):
+    previous = active.get("previous")
+    unchanged = active.get("unchanged", [])
+    need(isinstance(unchanged, list) and (previous is not None or not unchanged),
+         "invalid retained lineage")
+    lineage = [active.get("revision"), *unchanged]
+    if previous is not None:
+        need(isinstance(previous, dict), "invalid retained previous checkpoint")
+        lineage.append(previous.get("revision"))
+    need(all(isinstance(revision, str) and REV.fullmatch(revision) for revision in lineage)
+         and len(set(lineage)) == len(lineage), "invalid retained lineage")
+    return lineage
+
+
+def check_retained_bundle(inbox, revision, base, records):
+    """Only callers walking the current accepted rollback lineage use this path."""
+    bundle = inbox / revision
+    need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
+    manifest = bundle / "testing-manifest.json"
+    signature = bundle / "testing-manifest.sig"
+    for path in (manifest, signature):
+        secure(path, os.geteuid())
+        if records is not None:
+            need(path.stat().st_nlink == 1 and 0 < path.stat().st_size <= 65536,
+                 "invalid retained signed pair")
+    if records is not None and revision in records:
+        record = records[revision]
+        # Bind verification and JSON parsing to the same immutable pinned bytes.
+        with manifest.open("rb") as stream:
+            body = stream.read(65537)
+        with signature.open("rb") as stream:
+            signed = stream.read(65537)
+        need(0 < len(body) <= 65536 and 0 < len(signed) <= 65536
+             and hashlib.sha256(body).hexdigest() == record["manifest_sha256"]
+             and hashlib.sha256(signed).hexdigest() == record["signature_sha256"],
+             "retained signed pair differs from independently reviewed pin")
+        with tempfile.TemporaryDirectory(prefix="testing-retained-proof-") as directory:
+            exact_manifest = Path(directory) / "manifest"
+            exact_signature = Path(directory) / "signature"
+            exact_manifest.write_bytes(body)
+            exact_signature.write_bytes(signed)
+            run("openssl", "dgst", "-sha256", "-verify", str(RETIRED_KEY),
+                "-signature", str(exact_signature), str(exact_manifest))
+        need(sha(manifest) == record["manifest_sha256"] and sha(signature) == record["signature_sha256"],
+             "retained signed pair changed during verification")
+        data = json.loads(body, object_pairs_hook=unique_fields)
+    else:
+        # Ordinary and unlisted accepted records require only the active signer.
+        # Never fall back to the retired key after a verification error.
+        run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature), str(manifest))
+        data = json.loads(manifest.read_text(), object_pairs_hook=unique_fields)
+    need(data["revision"] == revision and data["target"] == TARGET_INTENT and
+         data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
+         f"wrong retained manifest: {revision}")
+    need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
+    if records is not None:
+        signed_base = data.get("base_revision")
+        need(type(data.get("schema")) is int and data["schema"] == 1 and
+             isinstance(signed_base, str) and (signed_base == "bootstrap" or REV.fullmatch(signed_base))
+             and signed_base != revision and isinstance(data.get("images"), dict),
+             "invalid retained manifest schema")
+    for unit in data["images"]:
+        need(unit in PORTS, "unknown service")
+        secure(bundle / f"{unit}.tar.gz", os.geteuid())
+    return data
+
+
+def verify_migrated_lineage(state_file, target):
+    records = trust_records(target)
+    if records is None:
+        return
+    # A transition is for settled, previously accepted records only, never bootstrap.
+    secure(state_file, os.geteuid())
+    active = json.loads(state_file.read_text(), object_pairs_hook=unique_fields)
+    lineage = accepted_lineage(active)
+    inbox = Path(target["inbox"])
+    root_chain(inbox.parent)
+    info = inbox.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+         "unsafe testing inbox")
+    for revision, base in zip(lineage, [*lineage[1:], None]):
+        check_retained_bundle(inbox, revision, base, records)
+
+
 def check_target():
     for path in (TARGET, KEY, MACHINE):
         root_chain(path.parent)
         secure(path, 0)
-    target = json.loads(TARGET.read_text())
+    need(0 < TARGET.stat().st_size <= 512 * 1024, "invalid protected target size")
+    target = json.loads(TARGET.read_text(), object_pairs_hook=unique_fields)
     need(target["machine_id"] == MACHINE.read_text().strip(), "wrong VM machine ID")
     need(target["project"] == PROJECT, "wrong Compose project")
+    trust_records(target)
     source = Path(target["stack_directory"])
     need(source.name == "roomscanner-feature-test", "unexpected stack directory")
     root_chain(source)
@@ -166,6 +295,9 @@ def load_bundle(path, target, source_sha):
         secure(file, owner)
         need(file.stat().st_size <= 65536, "oversized manifest or signature")
     FAILURE_STAGE = "bundle-signature"
+    trust_records(target)
+    # An ordinary new bundle or journal replay always requires the active signer,
+    # even when the supplied revision also appears in the historical pin set.
     run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
         str(manifest_file))
     FAILURE_STAGE = "bundle-validation"
@@ -1026,7 +1158,7 @@ def current_revision(stack, state_file, journal_file, config=None):
     return state["revision"]
 
 
-def retain(stack, state_file, journal_file, inbox, *, preview):
+def retain(stack, state_file, journal_file, inbox, *, preview, target=None):
     """Called with the deployment lock held. Uploads hold the inbox lock through apply."""
     root_chain(inbox.parent)
     info = inbox.lstat()
@@ -1051,27 +1183,11 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
         if previous["images"] == active["images"]:
             print("Retention deferred: no different release to roll back to")
             return
-        lineage = [active["revision"], *active.get("unchanged", []), previous["revision"]]
-        need(len(set(lineage)) == len(lineage), "no rollback checkpoint")
+        lineage = accepted_lineage(active)
+        records = trust_records(target) if target is not None else None
         keep, protected = set(), set()
         for revision, base in zip(lineage, [*lineage[1:], None]):
-            need(REV.fullmatch(revision), "incomplete rollback checkpoint")
-            bundle = inbox / revision
-            need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
-            manifest = bundle / "testing-manifest.json"
-            signature = bundle / "testing-manifest.sig"
-            for path in (manifest, signature):
-                secure(path, os.geteuid())
-            run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
-                str(manifest))
-            data = json.loads(manifest.read_text())
-            need(data["revision"] == revision and data["target"] == TARGET_INTENT and
-                 data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
-                 f"wrong retained manifest: {revision}")
-            need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
-            for unit in data["images"]:
-                need(unit in PORTS, "unknown service")
-                secure(bundle / f"{unit}.tar.gz", os.geteuid())
+            check_retained_bundle(inbox, revision, base, records)
             keep.add(revision)
         for release in (active, previous):
             need(set(release["images"]) == set(PORTS), "incomplete rollback checkpoint")
@@ -1168,6 +1284,9 @@ def main():
         google_marker = state_dir / "google-oauth-config.pending"
         need(not os.path.lexists(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
              "Google OAuth configuration recovery is required")
+        if "retired_trust" in target:
+            FAILURE_STAGE = "bundle-signature"
+            verify_migrated_lineage(state_file, target)
         if args.google_oauth_config:
             FAILURE_STAGE = "configuration-verification"
             google_oauth_config(stack, state_dir, args.google_oauth_config)
@@ -1180,7 +1299,7 @@ def main():
             return
         if args.retain:
             FAILURE_STAGE = "retention-verification"
-            retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")
+            retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview", target=target)
             return
         if args.current:
             FAILURE_STAGE = "current-verification"

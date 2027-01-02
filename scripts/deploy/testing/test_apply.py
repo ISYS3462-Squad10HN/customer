@@ -1312,6 +1312,185 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.kept(), {A, B, C})
 
 
+class RetiredTrustTest(unittest.TestCase):
+    """Fresh disposable signing pairs only; no deployment or real credentials."""
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.inbox = self.root / "inbox"
+        self.inbox.mkdir(mode=0o700)
+        self.state = self.root / "active.json"
+        self.old_private, self.old_public = self.root / "old.key", self.root / "old.pub"
+        self.new_private, self.new_public = self.root / "new.key", self.root / "new.pub"
+        for private, public in ((self.old_private, self.old_public), (self.new_private, self.new_public)):
+            self.openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", private)
+            self.openssl("pkey", "-in", private, "-pubout", "-out", public)
+        self.calls = []
+        for name, value in (("KEY", self.new_public), ("RETIRED_KEY", self.old_public), ("root_chain", Mock())):
+            patcher = patch.object(deploy, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        real_secure = deploy.secure
+        def fixture_secure(path, owner):
+            # CI is intentionally unprivileged. Model only root ownership of its
+            # two synthetic public files; keep the existing type/mode checks.
+            if path in (self.old_public, self.new_public):
+                self.assertEqual(owner, 0)
+                owner = os.geteuid()
+            return real_secure(path, owner)
+        patcher = patch.object(deploy, "secure", side_effect=fixture_secure)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(deploy, "run", side_effect=self.verify)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pair(A, "bootstrap", self.old_private)
+        self.pair(B, A, self.old_private)
+        self.records = {revision: self.record(revision) for revision in (A, B)}
+        self.target = {"inbox": str(self.inbox), "retired_trust": {"schema": 1,
+            "active_key_sha256": deploy.sha(self.new_public), "retired_key_sha256": deploy.sha(self.old_public),
+            "records": self.records}}
+        self.accept(B, A)
+
+    @staticmethod
+    def openssl(*args):
+        return subprocess.run(("openssl", *map(str, args)), check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def verify(self, *args, **_kwargs):
+        self.assertEqual(args[0], "openssl", "offline trust test must never call Docker or network")
+        if args[1] == "dgst":
+            self.calls.append(Path(args[args.index("-verify") + 1]))
+        return self.openssl(*args[1:])
+
+    def pair(self, revision, base, private):
+        folder = self.inbox / revision
+        folder.mkdir(mode=0o700)
+        manifest, signature = folder / "testing-manifest.json", folder / "testing-manifest.sig"
+        manifest.write_text(json.dumps({"schema": 1, "revision": revision, "base_revision": base,
+            "target": deploy.TARGET_INTENT, "repository": deploy.REPOSITORY,
+            "ref": "refs/heads/main", "images": {}}))
+        self.openssl("dgst", "-sha256", "-sign", private, "-out", signature, manifest)
+        return folder
+
+    def record(self, revision):
+        return {"manifest_sha256": deploy.sha(self.inbox / revision / "testing-manifest.json"),
+                "signature_sha256": deploy.sha(self.inbox / revision / "testing-manifest.sig")}
+
+    def accept(self, revision, previous, unchanged=()):
+        release = lambda rev, image: {"revision": rev, "images": dict.fromkeys(deploy.PORTS, image)}
+        active = release(revision, NEW) | {"previous": release(previous, OLD), "unchanged": list(unchanged)}
+        self.state.write_text(json.dumps(active))
+        self.state.chmod(0o600)
+
+    def test_exact_accepted_old_pairs_only_and_new_active_release(self):
+        deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [self.old_public, self.old_public])
+        self.calls.clear()
+        fresh = self.pair(C, B, self.new_private)
+        self.assertEqual(deploy.load_bundle(fresh, self.target, C), (C, B, {}))
+        self.assertEqual(self.calls, [self.new_public])
+        self.accept(C, B)
+        self.calls.clear()
+        deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [self.new_public, self.old_public])
+        self.pair(D, C, self.new_private)
+        self.accept(D, C)
+        self.calls.clear()
+        deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [self.new_public, self.new_public])
+
+    def test_retired_pairs_never_admit_ordinary_candidates(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            deploy.load_bundle(self.inbox / B, self.target, B)
+        self.assertEqual(self.calls, [self.new_public])
+        self.calls.clear()
+        fresh = self.pair(C, B, self.old_private)
+        with self.assertRaises(subprocess.CalledProcessError):
+            deploy.load_bundle(fresh, self.target, C)
+        self.assertEqual(self.calls, [self.new_public])
+
+    def test_exact_manifest_and_signature_pins_both_required(self):
+        for file in ("testing-manifest.json", "testing-manifest.sig"):
+            with self.subTest(file=file):
+                path = self.inbox / B / file
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "differs from independently reviewed pin"):
+                        deploy.verify_migrated_lineage(self.state, self.target)
+                    self.assertEqual(self.calls, [])
+                finally:
+                    path.write_bytes(original)
+
+    def test_missing_record_uses_active_and_fails_without_fallback(self):
+        self.records.pop(B)
+        with self.assertRaises(subprocess.CalledProcessError):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [self.new_public])
+
+    def test_missing_bundle_and_wrong_accepted_lineage_hold(self):
+        self.accept(B, C)
+        with self.assertRaisesRegex(RuntimeError, "rollback base mismatch"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.accept(B, A)
+        (self.inbox / A / "testing-manifest.sig").unlink()
+        with self.assertRaises(FileNotFoundError):
+            deploy.verify_migrated_lineage(self.state, self.target)
+
+    def test_cli_holds_current_and_fresh_apply_before_workload_on_retained_drift(self):
+        target = self.target | {"state_directory": str(self.root)}
+        lock = self.root / "lock"
+        lock.touch(mode=0o600)
+        lock.chmod(0o600)
+        fresh = self.pair(C, B, self.new_private)
+        manifest = self.inbox / B / "testing-manifest.json"
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        stack = Mock()
+        with patch.object(deploy, "check_target", return_value=(self.root, target)), \
+             patch.object(deploy, "Stack", return_value=stack), \
+             patch.object(deploy, "load_bundle") as load, \
+             patch.object(deploy, "transact") as transact:
+            for args in (["--current"], ["--source-sha", C, "--bundle", str(fresh)]):
+                with self.subTest(args=args), patch.object(deploy.sys, "argv", ["apply.py", *args]):
+                    with self.assertRaisesRegex(RuntimeError, "differs from independently reviewed pin"):
+                        deploy.main()
+                    self.assertEqual(deploy.FAILURE_STAGE, "bundle-signature")
+            load.assert_not_called()
+            transact.assert_not_called()
+            stack.config.assert_not_called()
+
+    def test_no_migration_without_existing_checkpoint(self):
+        self.state.unlink()
+        with self.assertRaises(FileNotFoundError):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.assertEqual(self.calls, [])
+
+    def test_no_implicit_retired_authority_and_key_pin_drift(self):
+        with self.assertRaisesRegex(RuntimeError, "configuration missing"):
+            deploy.trust_records({})
+        original = self.old_public.read_bytes()
+        self.old_public.write_bytes(original + b"\n")
+        with self.assertRaisesRegex(RuntimeError, "differs from reviewed pin"):
+            deploy.trust_records(self.target)
+        self.old_public.unlink()
+        with self.assertRaises(FileNotFoundError):
+            deploy.trust_records(self.target)
+        self.assertIsNone(deploy.trust_records({}))
+
+    def test_distinct_actual_public_keys_and_strict_schema(self):
+        self.old_public.write_bytes(self.new_public.read_bytes() + b"\n")
+        self.target["retired_trust"]["retired_key_sha256"] = deploy.sha(self.old_public)
+        with self.assertRaisesRegex(RuntimeError, "pins must differ"):
+            deploy.trust_records(self.target)
+        with self.assertRaisesRegex(RuntimeError, "duplicate protected JSON field"):
+            json.loads('{"schema":1,"schema":1}', object_pairs_hook=deploy.unique_fields)
+        self.target["retired_trust"]["unexpected"] = True
+        with self.assertRaisesRegex(RuntimeError, "invalid retired trust configuration"):
+            deploy.trust_records(self.target)
+
+
 class GoogleOAuthBoundaryTest(unittest.TestCase):
     def config(self):
         return {

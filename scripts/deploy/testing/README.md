@@ -73,6 +73,41 @@ An update that replaces all nine services takes about 15 minutes on the 2 GB gue
 
 Run `systemctl daemon-reload` on both. If an upload or an update passes its limit, the journal of the ingress service on VM6 says so.
 
+## Testing-only signer continuity
+
+The default remains one verification key and unchanged signed delivery. If an
+existing authorized controller signer is independently established as different
+from the guest pin, a separately reviewed operator maintenance window may retain
+historical verification without granting the retired signer new release authority.
+This source is not an installer or permission to migrate trust.
+
+Before enrollment, the Testing controller and guest owners and independent
+reviewer must agree the distinct active/retired public identities, prove the
+current settled receipt and exact signed rollback lineage using the original
+trust, and independently record each accepted revision's manifest and signature
+SHA-256. Pause intake/retention, require no pending deployment or configuration
+recovery, and preserve the existing target, verifier, signed pairs, accepted
+receipt and rollback evidence. Do not reuse Production trust or accept previously
+rejected candidate bytes as historical evidence.
+
+The optional root-protected `retired_trust` target record has schema 1,
+`active_key_sha256`, `retired_key_sha256` (exact protected public-file bytes), and
+`records` mapping each independently verified retained revision to its
+`manifest_sha256` and `signature_sha256`. The retired public file has one fixed
+name alongside the active verifier; there is no runtime discovery, provisioning
+command, or trust-record writer. Both public key identities must be distinct.
+The guest rechecks the extant accepted lineage before ordinary work; only its
+exact pinned historical pairs can use the retired verifier. Ordinary candidate
+and journal-replay signatures always use the active verifier, with no fallback.
+An old record outside the extant lineage gives no authority. Do not edit or delete
+signed bundles, journal or active receipt to enroll or retire trust. A missing or
+changed pin, historical pair or lineage fails closed. Any eventual removal of
+historical trust requires separate owner review after no retained rollback record
+depends on it. Signed rehearsal admission remains active-signer-only; an old
+historical record is not a new rehearsal candidate. Complete independent review,
+Testing-specific maintenance readback and rollback evidence before claiming
+migration or restoring automatic delivery.
+
 ## Replay a failed update
 
 The SSH response remains generic. The socket-activated guest service records only a fixed, allowlisted failure stage in its operator journal (for example, `bundle-validation`, `workload-verification`, or `rollback-verification`) or `unknown` for an older or unrecognized adapter. It never forwards captured adapter output. Intake failures have their own bounded stage labels. Use the reported stage to inspect the corresponding existing protected checks; it is not acceptance or permission to retry or alter a retained bundle. Install matching reviewed guest adapter and transport revisions through the existing operator maintenance process.
