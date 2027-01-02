@@ -88,7 +88,8 @@ jobs:
           mkdir evidence
           docker buildx imagetools inspect --raw "$image@$digest" > "evidence/$hash.manifest"
           printf '%s  %s\n' "$hash" "evidence/$hash.manifest" | sha256sum --check
-          gh api "repos/$GITHUB_REPOSITORY/attestations/$digest" --jq '.attestations[].bundle' > "evidence/$hash.jsonl"
+          # Public candidate evidence includes release provenance only, never the signed Production approval.
+          python3 -B scripts/release/verify-bootstrap-set.py --public-provenance "$digest" > "evidence/$hash.jsonl"
           # Do not publish evidence the isolated guest would reject as oversized.
           for file in "evidence/$hash.manifest" "evidence/$hash.jsonl"; do
             test -s "$file"

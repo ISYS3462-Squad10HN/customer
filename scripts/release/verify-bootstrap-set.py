@@ -2,6 +2,7 @@
 """Read-only evidence for a reviewed bootstrap set or one completed service release."""
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import io
@@ -36,6 +37,8 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 ARCHIVE_LIMIT = 32 * 1024
 PLAINTEXT_LIMIT = 8 * 1024
+PUBLIC_PROVENANCE_TYPE = "https://slsa.dev/provenance/v1"
+PUBLIC_EVIDENCE_LIMIT = 4 * 1024 * 1024
 
 
 class Refused(ValueError):
@@ -173,6 +176,39 @@ def api(path, purpose, binary=False):
     result = gh("api", "--hostname", "github.com", "--method", "GET",
                 "repos/" + REPO + "/" + path, purpose=purpose)
     return result if binary else decode(result)
+
+
+def public_provenance(digest):
+    """Collect only the permitted public release-provenance bundles, never approvals."""
+    require(matches(DIGEST, digest), "invalid provenance digest")
+    response = api(f"attestations/{digest}?predicate_type=provenance", "release-provenance lookup")
+    entries = response.get("attestations") if isinstance(response, dict) else None
+    require(isinstance(entries, list) and entries, "release provenance is missing")
+    lines = []
+    size = 0
+    for entry in entries:
+        bundle = entry.get("bundle") if isinstance(entry, dict) else None
+        envelope = bundle.get("dsseEnvelope") if isinstance(bundle, dict) else None
+        require(isinstance(envelope, dict)
+                and envelope.get("payloadType") == "application/vnd.in-toto+json"
+                and isinstance(envelope.get("payload"), str), "malformed release-provenance bundle")
+        statement = decode(base64.b64decode(envelope["payload"], validate=True))
+        require(isinstance(statement, dict)
+                and statement.get("predicateType") == PUBLIC_PROVENANCE_TYPE,
+                "public candidate contains a non-provenance attestation")
+        subjects = statement.get("subject")
+        require(isinstance(subjects, list) and any(
+            isinstance(subject, dict) and isinstance(subject.get("digest"), dict)
+            and subject["digest"].get("sha256") == digest[7:] for subject in subjects),
+            "release provenance names a different digest")
+        # The release candidate has already verified cryptographic provenance. Here the
+        # predicate check also prevents a custom approval bundle in this public archive,
+        # even if the API unexpectedly ignores its requested predicate filter.
+        line = json.dumps(bundle, separators=(",", ":"), allow_nan=False) + "\n"
+        size += len(line)
+        require(size <= PUBLIC_EVIDENCE_LIMIT, "public release provenance is oversized")
+        lines.append(line)
+    return "".join(lines)
 
 
 def verify_main(commit):
@@ -353,6 +389,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("reviewed_policy", nargs="?", help="Trusted local policy file, regular and mode 0600")
     source.add_argument("--service-run", type=int, help="Verify one candidate without granting apply rights")
+    source.add_argument("--public-provenance", help="Export only permitted public provenance for a digest")
     source.add_argument("--first-sign-in-plan", type=Path, help="Check source evidence for a manual plan only")
     source.add_argument("--latest-runs", action="store_true", help="Select successful latest stable service release runs")
     source.add_argument("--scheduled-runs", action="store_true", help="Select latest stable runs missing current evidence")
@@ -373,6 +410,9 @@ def main():
             return 0
         if args.first_sign_in_plan is not None:
             print(json.dumps(first_sign_in_plan(args.first_sign_in_plan), separators=(",", ":")))
+            return 0
+        if args.public_provenance is not None:
+            sys.stdout.write(public_provenance(args.public_provenance))
             return 0
         if args.service_run is not None:
             record = service_candidate(args.service_run)

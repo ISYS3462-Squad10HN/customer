@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the bootstrap selector entry point against fake GitHub transport."""
 
+import base64
+from contextlib import redirect_stderr, redirect_stdout
 import datetime as dt
 import hashlib
 import io
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 SELECTOR = pathlib.Path(__file__).with_name("verify-bootstrap-set.py")
@@ -48,6 +51,77 @@ elif sys.argv[1:3] == ["attestation", "verify"]:
 else:
     sys.exit(1)
 """
+
+
+class PublicProvenanceTests(unittest.TestCase):
+    digest = "sha256:" + "1" * 64
+
+    @staticmethod
+    def entry(predicate="https://slsa.dev/provenance/v1", digest="1" * 64):
+        statement = {"_type": "https://in-toto.io/Statement/v1",
+                     "predicateType": predicate,
+                     "subject": [{"name": "image", "digest": {"sha256": digest}}]}
+        return {"bundle": {"dsseEnvelope": {
+            "payloadType": "application/vnd.in-toto+json",
+            "payload": base64.b64encode(json.dumps(statement).encode()).decode("ascii")}}}
+
+    def invoke(self, entries, digest=None):
+        selector = runpy.run_path(str(SELECTOR))
+        called = []
+
+        def api(path, purpose):
+            called.append(path)
+            return {"attestations": entries}
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        main = selector["main"]
+        with patch.dict(main.__globals__, {"api": api}), patch.object(
+                sys, "argv", [str(SELECTOR), "--public-provenance", digest or self.digest]), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            code = main()
+        return code, stdout.getvalue(), stderr.getvalue(), called
+
+    def test_public_export_requests_and_emits_only_provenance(self):
+        entries = [self.entry(), self.entry()]
+        code, output, error, calls = self.invoke(entries)
+        self.assertEqual((code, error, calls), (
+            0, "", [f"attestations/{self.digest}?predicate_type=provenance"]))
+        self.assertEqual([json.loads(line) for line in output.splitlines()],
+                         [entry["bundle"] for entry in entries])
+
+    def test_public_export_refuses_approval_bundle_without_partial_output(self):
+        code, output, error, calls = self.invoke([
+            self.entry(),
+            self.entry("https://github.com/ISYS3462-Squad10HN/customer/production-approval/v1")])
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("non-provenance attestation", error)
+        self.assertEqual(calls, [f"attestations/{self.digest}?predicate_type=provenance"])
+
+    def test_public_export_refuses_missing_malformed_and_wrong_digest(self):
+        for entries in ([], [{}], [self.entry(digest="2" * 64)],
+                        [{"bundle": {"dsseEnvelope": {"payloadType": "application/vnd.in-toto+json",
+                                                       "payload": "not-base64"}}}]):
+            with self.subTest(entries=entries):
+                code, output, error, _ = self.invoke(entries)
+                self.assertEqual((code, output), (1, ""))
+                self.assertTrue(error)
+
+    def test_invalid_provenance_digest_never_calls_api(self):
+        code, output, error, calls = self.invoke([self.entry()], digest="sha256:invalid")
+        self.assertEqual((code, output, calls), (1, "", []))
+        self.assertIn("invalid provenance digest", error)
+
+    def test_public_export_refuses_oversized_bundle_without_partial_output(self):
+        entry = self.entry()
+        entry["bundle"]["verificationMaterial"] = {"oversized": "a" * (4 * 1024 * 1024)}
+        code, output, error, _ = self.invoke([self.entry(), entry])
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("oversized", error)
+
+    def test_candidate_workflow_uses_only_the_public_provenance_command(self):
+        workflow = (SELECTOR.parents[2] / ".github/workflows/production-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn('--public-provenance "$digest" > "evidence/$hash.jsonl"', workflow)
+        self.assertNotIn(".attestations[].bundle", workflow)
 
 
 class LatestReleaseTests(unittest.TestCase):
