@@ -373,6 +373,21 @@ class GuestBoundary(unittest.TestCase):
             finally:
                 metadata[path].update(st_mode=stat.S_IFREG | 0o600, st_gid=0)
 
+    def test_installed_configuration_inputs_are_pinned_even_without_render_drift(self):
+        stack, api, _, _ = self.credential_fixture()
+        _, pinned, _ = guest.configuration(api, stack)
+        for name in ("compose.dev.yml", "data/postgres.sql", "data/kafka.sh", "nginx/testing.conf"):
+            path = stack.directory / name
+            original = path.read_bytes()
+            try:
+                with self.subTest(name=name):
+                    path.write_bytes(original + b"-synthetic-change")
+                    _, changed, _ = guest.configuration(api, stack)
+                    self.assertNotEqual(pinned, changed)
+            finally:
+                path.write_bytes(original)
+            self.assertEqual(guest.configuration(api, stack)[1], pinned)
+
     def test_credential_permissions_changed_during_render_hold_before_hash(self):
         stack, api, paths, metadata = self.credential_fixture()
         def change():
@@ -640,6 +655,84 @@ class Dispatch(unittest.TestCase):
         self.fixture.target.pop("gmail_smtp")
         self.assertEqual(self.fixture.command(["--current"]).strip(), REVISION)
         self.fixture.current.assert_called_once()
+        self.fixture.read_record.assert_not_called()
+
+    @staticmethod
+    def settled_selection(mode):
+        if mode == "enabled":
+            return caller.settled(selection("disabled", "enabled"), mode)
+        return caller.settled(selection("ordinary", "disabled"), mode)
+
+    def test_settled_gmail_selection_preserved_by_current_retention_and_signed_release(self):
+        for mode in ("disabled", "enabled"):
+            with self.subTest(mode=mode):
+                record = self.settled_selection(mode)
+                selected = Mock(name=f"{mode}-stack")
+
+                def build_stack(*_, gmail_mode="ordinary"):
+                    return self.fixture.stack if gmail_mode == "ordinary" else selected
+
+                def render(_, stack_for, modes, approved):
+                    self.assertEqual(approved, APPROVED)
+                    self.assertEqual(modes, (mode,))
+                    self.assertIs(stack_for(mode), selected)
+                    return {mode: ({}, DIGESTS[mode], {})}
+
+                # All workload and network calls are replaced by the EntryTests fixture.
+                # The post-transaction browser check is also mocked for offline execution.
+                self.fixture.load.return_value = ("b" * 40, REVISION, {})
+                self.fixture.transact.return_value = []
+                with (
+                    patch.object(caller.Enrollment, "read", return_value=record),
+                    patch.object(guest, "render_pair", side_effect=render) as proof,
+                    patch.object(fixtures.deploy, "Stack", side_effect=build_stack) as stack,
+                    patch.object(fixtures.deploy, "browser_search_status", return_value="synthetic"),
+                ):
+                    state, journal = self.fixture.state / "active.json", self.fixture.state / "pending.json"
+                    self.assertEqual(self.fixture.command(["--current"]).strip(), REVISION)
+                    self.fixture.current.assert_called_with(selected, state, journal, selected.config.return_value)
+                    self.fixture.command(["--retain", "apply"])
+                    self.fixture.retain.assert_called_with(selected, state, journal, self.fixture.inbox,
+                                                          preview=False, target=self.fixture.target)
+                    bundle = self.fixture.inbox / ("b" * 40)
+                    self.fixture.command(["--source-sha", "b" * 40, "--bundle", str(bundle)])
+                    self.fixture.load.assert_called_with(bundle, self.fixture.target, "b" * 40)
+                    self.fixture.transact.assert_called_with(selected, state, journal, "b" * 40, REVISION,
+                                                             {}, selected.config.return_value)
+                    self.assertEqual(proof.call_count, 3)
+                    self.assertEqual([call.kwargs for call in stack.call_args_list], [{"gmail_mode": mode}] * 3)
+                self.fixture.read_record.assert_not_called()
+                self.fixture.engagement.assert_not_called()
+                self.fixture.google.assert_not_called()
+
+    def test_selected_gmail_protected_configuration_drift_holds_ordinary_dispatch(self):
+        for mode in ("disabled", "enabled"):
+            record = self.settled_selection(mode)
+            with (
+                patch.object(caller.Enrollment, "read", return_value=record),
+                patch.object(guest, "render_pair", return_value={mode: ({}, "f" * 64, {})}),
+            ):
+                for args in self.fixture.ordinary_modes():
+                    with self.subTest(mode=mode, args=args), self.assertRaisesRegex(
+                            RuntimeError, "accepted Gmail protected configuration changed"):
+                        self.fixture.command(args)
+        self.fixture.assert_no_ordinary_mutation()
+        self.fixture.read_record.assert_not_called()
+
+    def test_selected_gmail_refuses_unrelated_configuration_even_without_drift(self):
+        actions = [["--google-oauth-config", action] for action in ("apply", "revert", "reconcile")]
+        actions += [["--engagement-config", action] for action in ("apply", "revert")]
+        for mode in ("disabled", "enabled"):
+            record = self.settled_selection(mode)
+            with (
+                patch.object(caller.Enrollment, "read", return_value=record),
+                patch.object(guest, "render_pair", return_value={mode: ({}, DIGESTS[mode], {})}),
+            ):
+                for args in actions:
+                    with self.subTest(mode=mode, args=args), self.assertRaisesRegex(
+                            RuntimeError, "selected Gmail configuration requires separate reviewed maintenance coordination"):
+                        self.fixture.command(args)
+        self.fixture.assert_no_ordinary_mutation()
         self.fixture.read_record.assert_not_called()
 
     def test_local_dispatch_selects_only_matching_configuration_mode(self):
