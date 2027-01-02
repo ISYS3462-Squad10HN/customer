@@ -1,6 +1,6 @@
 """Offline rehearsal caller orchestration; no installed or runnable entry point.
 
-The future reviewed operator adapter must authenticate the existing maintenance
+The reviewed maintenance adapter must authenticate the existing operator
 invocation, supply the fixed protected record locations, and implement the
 Runtime contract under the existing deployment lock. Operator publication of
 the records must also be serialized with that boundary; a fresh snapshot
@@ -138,6 +138,61 @@ def read_protected_record(path):
             os.close(directory)
 
 
+def _require_inherited_descriptor(named, opened, flags):
+    _file(named)
+    _file(opened)
+    store.need(stat.S_IMODE(named.st_mode) in (0o400, 0o600) and
+               _fingerprint(named) == _fingerprint(opened) and
+               (flags & os.O_ACCMODE) == os.O_RDONLY,
+               "operator descriptor does not bind the root-only record")
+
+
+def read_inherited_record(path):
+    """Proposed existing-admin handoff: FD 3 for the fixed root-only record.
+
+    The administrator opens the existing protected record before dropping to
+    the existing deployment identity. Neither the descriptor number nor the
+    file path comes from ordinary transport or a command-line argument.
+    """
+    path = Path(path)
+    store.need(os.name == "posix" and path.is_absolute(), "invalid protected operator descriptor location")
+    import fcntl
+    try:
+        store.need(path.resolve(strict=True) == path, "invalid protected operator descriptor location")
+        for parent in (path.parent, *path.parent.parents):
+            _directory(parent.lstat())
+        named = path.lstat()
+        opened = os.fstat(3)
+        _require_inherited_descriptor(named, opened, fcntl.fcntl(3, fcntl.F_GETFL))
+        os.lseek(3, 0, os.SEEK_SET)
+        with os.fdopen(os.dup(3), "rb") as stream:
+            raw = stream.read(MAX_RECORD_BYTES + 1)
+        store.need(_fingerprint(opened) == _fingerprint(os.fstat(3)) == _fingerprint(path.lstat()) and
+                   len(raw) == opened.st_size, "operator descriptor changed during read")
+        return _decode(raw)
+    except OSError as error:
+        raise store.Held("protected operator descriptor unavailable") from error
+
+
+class InheritedRecords:
+    """Only local maintenance may select this reader; ordinary intake never does."""
+
+    def __init__(self, operation, request_path, disposition_path):
+        store.need(operation in ("begin", "recover", "dispose") and request_path != disposition_path,
+                   "invalid operator record selection")
+        self._operation = operation
+        self._request_path = request_path
+        self._disposition_path = disposition_path
+
+    def request(self):
+        store.need(self._operation in ("begin", "recover"), "request not selected by operator")
+        return read_inherited_record(self._request_path)
+
+    def disposition(self):
+        store.need(self._operation == "dispose", "disposition not selected by operator")
+        return read_inherited_record(self._disposition_path)
+
+
 class ProtectedRecords:
     """Only an authenticated future adapter may bind these fixed locations."""
 
@@ -164,11 +219,13 @@ def _scope(pair):
     return units
 
 
-def _request(value):
+def _request(value, *, fresh=True):
     store.need(isinstance(value, dict) and set(value) ==
-               {"decision", "pair", "replacement_units", "expires_at"} and
+               {"decision", "pair", "replacement_units", "expires_at", "rollback_compatible"} and
+               value["rollback_compatible"] is True and
                store.valid_id(value["decision"]) and type(value["expires_at"]) is int and
-               int(time.time()) < value["expires_at"], "invalid or expired operator request")
+               0 < value["expires_at"] and (not fresh or int(time.time()) < value["expires_at"]),
+               "invalid or expired operator request")
     store.need(value["replacement_units"] == _scope(value["pair"]), "operator replacement scope mismatch")
     return deepcopy(value)
 

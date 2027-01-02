@@ -930,10 +930,16 @@ def main():
     modes.add_argument("--current", action="store_true")
     modes.add_argument("--engagement-config", choices=("apply", "revert"))
     modes.add_argument("--retain", choices=("preview", "apply"))
+    # Proposed local administrator maintenance only. No transport input can
+    # choose this selector; a fixed root-only inherited record must authenticate it.
+    modes.add_argument("--rehearsal", choices=("begin", "recover", "dispose"))
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.engagement_config:
+    if args.rehearsal:
+        if args.source_sha or args.bundle:
+            parser.error("operator rehearsal does not accept a selected bundle")
+    elif args.engagement_config:
         if args.source_sha or args.bundle:
             parser.error("engagement configuration does not accept a bundle")
     elif args.retain:
@@ -964,6 +970,44 @@ def main():
         marker = state_dir / "engagement-config.pending"
         need(not marker.exists() or args.engagement_config in ("apply", "revert"),
              "engagement recovery is required")
+        if "rehearsal" in target or os.path.lexists(state_dir / "rehearsal.sqlite") or args.rehearsal:
+            # Keep the ordinary uncommissioned path unchanged. The three
+            # root-controlled modules must be installed together before enrollment.
+            from types import SimpleNamespace
+            import rehearsal_guest
+            api = SimpleNamespace(TARGET=TARGET, KEY=KEY, root_chain=root_chain, secure=secure,
+                                  COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
+                                  ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
+                                  INGRESS_CONFIG=INGRESS_CONFIG, trusted_mail_store=trusted_mail_store,
+                                  sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
+                                  run=run, DISCOVERY=DISCOVERY, PROVIDER_LABEL=PROVIDER_LABEL,
+                                  REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
+            enrollment = rehearsal_guest.Enrollment(target, state_dir, TARGET.parent, api)
+            if not args.rehearsal:
+                enrollment.require_ordinary()
+            else:
+                need(enrollment.enabled, "operator rehearsal not commissioned")
+                inbox = Path(target["inbox"])
+                root_chain(inbox.parent)
+                info = inbox.lstat()
+                need(inbox.resolve(strict=True) == inbox and stat.S_ISDIR(info.st_mode) and
+                     info.st_uid == os.geteuid() and not info.st_mode & 0o077, "unsafe testing inbox")
+                fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    # Retention and transport use this same lock. Never wait
+                    # while holding the deployment lock (transport locks in reverse order).
+                    def exclusive():
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    exclusive()
+                    record = rehearsal_guest.run_operator(args.rehearsal, api, stack, target, state_file,
+                                                          journal_file, enrollment, exclusive)
+                    # Deliberately distinct from the ordinary successful apply receipt.
+                    print("Testing rehearsal operator result (not an active deployment).")
+                    print(json.dumps(record, sort_keys=True))
+                finally:
+                    os.close(fd)
+                return
         if args.engagement_config:
             engagement_config(stack, state_dir, args.engagement_config)
             print("Testing engagement configuration verified.")

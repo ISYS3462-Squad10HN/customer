@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import time
@@ -105,7 +107,7 @@ class CallerTests(unittest.TestCase):
 
     def request(self, decision=A, pair=PAIR):
         return {"decision": decision, "pair": deepcopy(pair), "replacement_units": SCOPE.copy(),
-                "expires_at": int(time.time()) + 300}
+                "expires_at": int(time.time()) + 300, "rollback_compatible": True}
 
     def disposition(self, terminal="restored", disposition=C):
         return {"decision": A, "pair": deepcopy(PAIR), "terminal": terminal,
@@ -151,6 +153,9 @@ class CallerTests(unittest.TestCase):
             lambda r: r.update(expires_at=True),
             lambda r: r.update(decision="bad"),
             lambda r: r.update(extra=True),
+            lambda r: r.pop("rollback_compatible"),
+            lambda r: r.update(rollback_compatible=False),
+            lambda r: r.update(rollback_compatible="true"),
             lambda r: r.update(replacement_units=SCOPE[:-1]),
             lambda r: r["pair"].update(target="production"),
             lambda r: r["pair"]["candidate"].update(configuration_revision="e" * 40),
@@ -450,6 +455,22 @@ class RecordTests(unittest.TestCase):
             with self.assertRaises(store.Held):
                 caller._directory(SimpleNamespace(st_mode=mode, st_uid=uid))
 
+    def test_inherited_descriptor_requires_root_only_exact_read_only_record(self):
+        values = dict(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1, st_size=9,
+                      st_dev=1, st_ino=2, st_mtime_ns=3, st_ctime_ns=4)
+        record = SimpleNamespace(**values)
+        with patch.object(caller.os, "O_ACCMODE", 3, create=True):  # POSIX flag fixture on Windows too.
+            caller._require_inherited_descriptor(record, record, os.O_RDONLY)
+            for changed, flags in (({"st_mode": stat.S_IFREG | 0o640}, os.O_RDONLY),
+                                   ({"st_ino": 9}, os.O_RDONLY), ({"st_uid": 123}, os.O_RDONLY),
+                                   ({"st_nlink": 2}, os.O_RDONLY), ({}, os.O_RDWR)):
+                with self.assertRaises(store.Held):
+                    caller._require_inherited_descriptor(record, SimpleNamespace(**(values | changed)), flags)
+                if "st_mode" in changed:
+                    with self.assertRaises(store.Held):
+                        group_readable = SimpleNamespace(**(values | changed))
+                        caller._require_inherited_descriptor(group_readable, group_readable, flags)
+
     def test_records_read_only_fixed_distinct_paths_from_trusted_adapter(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -519,16 +540,63 @@ class RecordTests(unittest.TestCase):
                 with self.assertRaises(store.Held):
                     caller.read_protected_record(p)
 
+    @unittest.skipUnless(os.name == "posix", "Linux inherited-descriptor fixture")
+    def test_inherited_reader_actual_descriptor_matches_only_fixed_record(self):
+        # The child alone maps its synthetic file onto FD 3. Real descriptor
+        # identity/access mode are exercised; ownership of the temporary root
+        # chain is simulated, no privileged operation or host path is needed.
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            p, other = directory / "request", directory / "other"
+            p.write_bytes(b'{"key":1}')
+            other.write_bytes(b'{"key":2}')
+            p.chmod(0o600)
+            other.chmod(0o600)
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                code = r"""
+import os, stat, sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import rehearsal_caller as caller
+import rehearsal_ledger as store
+fd = int(sys.argv[3])
+if fd != 3:
+    os.dup2(fd, 3)
+path, other = Path(sys.argv[1]), Path(sys.argv[2])
+real_fstat, real_lstat = os.fstat, Path.lstat
+def approved(info):
+    mode = stat.S_IFDIR | 0o755 if stat.S_ISDIR(info.st_mode) else info.st_mode
+    return SimpleNamespace(st_mode=mode, st_uid=0, st_nlink=info.st_nlink, st_size=info.st_size,
+                           st_dev=info.st_dev, st_ino=info.st_ino, st_mtime_ns=info.st_mtime_ns,
+                           st_ctime_ns=info.st_ctime_ns)
+with patch.object(caller.os, 'fstat', side_effect=lambda fd: approved(real_fstat(fd))), \
+     patch.object(Path, 'lstat', lambda path: approved(real_lstat(path))):
+    assert caller.read_inherited_record(path) == {'key': 1}
+    try:
+        caller.read_inherited_record(other)
+    except store.Held:
+        pass
+    else:
+        raise AssertionError('descriptor must not select another operator record')
+"""
+                subprocess.run([sys.executable, "-B", "-c", code, str(p), str(other), str(fd)],
+                               cwd=Path(__file__).resolve().parent, pass_fds=(fd,), check=True)
+            finally:
+                os.close(fd)
+
     def test_ordinary_entrypoints_have_no_caller_selection(self):
-        # This establishes source isolation, NOT an authenticated operator entry
-        # point. No operational adapter has been implemented in this revision.
+        # No remote intake can select the proposed local-only maintenance mode.
+        # Actual guest invocation is exercised separately with synthetic fixtures.
         source = Path(__file__).resolve().parent
         root = source.parents[2]
-        for path in (source / "apply.py", root / "scripts/release/testing_transport.py",
+        for path in (root / "scripts/release/testing_transport.py",
                      root / "scripts/release/testing_ingress.py", root / "scripts/release/testing_poll.py"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("rehearsal_caller", text)
             self.assertNotIn("ProtectedRecords", text)
+            self.assertNotIn('"--rehearsal"', text)
         self.assertNotIn('if __name__ == "__main__"', (source / "rehearsal_caller.py").read_text(encoding="utf-8"))
 
 
