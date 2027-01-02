@@ -6,6 +6,7 @@ import {
   checkoutSelection,
   matchesPreferences,
   fetchRoomDetail,
+  fetchRoomList,
   parseRoomDetailHref,
   roomDetailApiUrl,
   roomDetailHref,
@@ -104,6 +105,27 @@ test('party-ready detail forwards the selected room, quantity and branch only to
   ).toBe('/api' + path + '?cityCode=VN-HAN');
 });
 
+test('an out-of-scope room refusal remains retryable', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({ code: 'ROOM_UNAVAILABLE' }, { status: 422 }),
+    ),
+  );
+  const signal = new AbortController().signal;
+  const list = `/api/providers/${providerId}/rooms?cityCode=JP-TYO&adults=4`;
+  const pms = `/api${path}?cityCode=VN-HAN&roomQuantity=3`;
+  const branchOnly = api + '&branchId=' + providerId;
+  expect((await fetchRoomList(list, providerId, signal)).kind).toBe(
+    'unavailable',
+  );
+  for (const url of [api, pms, branchOnly]) {
+    expect((await fetchRoomDetail(url, roomId, signal)).kind).toBe(
+      'unavailable',
+    );
+  }
+});
+
 test.each([
   ['ROOM_UNAVAILABLE', 'stayUnavailable'],
   ['UNRELATED', 'unavailable'],
@@ -115,7 +137,7 @@ test.each([
       vi.fn(async () => Response.json({ code }, { status: 422 })),
     );
     const result = await fetchRoomDetail(
-      api,
+      api + '&adults=4&children=1&roomQuantity=3',
       roomId,
       new AbortController().signal,
     );

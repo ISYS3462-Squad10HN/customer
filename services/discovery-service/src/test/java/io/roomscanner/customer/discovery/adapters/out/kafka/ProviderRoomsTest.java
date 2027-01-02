@@ -44,7 +44,7 @@ class ProviderRoomsTest {
               return RESPONSE.getBytes(StandardCharsets.UTF_8);
             },
             false,
-            route::get);
+            shape -> route.get());
     assertThatThrownBy(() -> adapter.detail(selection, ROOM)).isInstanceOf(InvalidReply.class);
     assertThat(requests).isEmpty();
     route.set("verified-route");
@@ -90,7 +90,7 @@ class ProviderRoomsTest {
 
   private static ProviderRooms compatible(String reply) {
     return new ProviderRooms(
-        body -> reply.getBytes(StandardCharsets.UTF_8), false, () -> "verified-route");
+        body -> reply.getBytes(StandardCharsets.UTF_8), false, shape -> "verified-route");
   }
 
   @Test
@@ -125,8 +125,82 @@ class ProviderRoomsTest {
               return RESPONSE.getBytes(StandardCharsets.UTF_8);
             },
             false,
-            () -> "verified-route");
+            shape -> "verified-route");
     assertThat(adapter.detail(selection, ROOM)).isPresent();
+  }
+
+  @Test
+  void genericProofCannotAuthorizeAnExplicitQuantityWithNoPartyOrBranch() {
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 2, true, null, null, null);
+    var requests = new ArrayList<byte[]>();
+    var adapter =
+        new ProviderRooms(
+            body -> {
+              requests.add(body);
+              return RESPONSE.getBytes(StandardCharsets.UTF_8);
+            },
+            false,
+            shape -> shape == RoomRequestShape.PARTY_OR_SCOPED_QUANTITY ? "generic" : null);
+    assertThatThrownBy(() -> adapter.detail(selection, ROOM)).isInstanceOf(InvalidReply.class);
+    assertThat(requests).isEmpty();
+  }
+
+  @Test
+  void branchOnlyColdDetailUsesItsProofAndPreservesZeroStock() throws Exception {
+    var selection =
+        new Selection(
+            "JP-TYO", PROVIDER, STAY.arrival(), STAY.departure(), 1, false, null, null, BRANCH);
+    var requests = new ArrayList<tools.jackson.databind.JsonNode>();
+    var revision = new java.util.concurrent.atomic.AtomicReference<String>();
+    var changeDuringRequest = new java.util.concurrent.atomic.AtomicBoolean();
+    var adapter =
+        new ProviderRooms(
+            body -> {
+              requests.add(ProviderCatalogue.JSON.readTree(body));
+              if (changeDuringRequest.get()) revision.set(null);
+              return RESPONSE
+                  .replace("\"availableQuantity\":3", "\"availableQuantity\":0")
+                  .getBytes(StandardCharsets.UTF_8);
+            },
+            false,
+            shape -> shape == RoomRequestShape.BRANCH_ONLY ? revision.get() : null);
+    assertThat(adapter.detail(selection, ROOM).orElseThrow().room().quantity()).isZero();
+    assertThat(requests.getFirst().has("branchId")).isFalse();
+    revision.set("branch-ready");
+    assertThat(adapter.detail(selection, ROOM).orElseThrow().room().quantity()).isZero();
+    var sent = requests.getLast();
+    assertThat(sent.path("branchId").asString()).isEqualTo(BRANCH.toString());
+    assertThat(sent.has("roomQuantity") || sent.has("adults") || sent.has("children")).isFalse();
+    changeDuringRequest.set(true);
+    assertThatThrownBy(() -> adapter.detail(selection, ROOM)).isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
+  void legacyNotFoundAcceptsAbsentEchoesButRejectsContradictoryScopeAndType() throws Exception {
+    var missing =
+        """
+        {"status":"NOT_FOUND","cityCode":"JP-TYO","providerId":"%s","rooms":[]}
+        """
+            .formatted(PROVIDER);
+    assertThat(source(missing).detail(STAY, ROOM)).isEmpty();
+    assertThatThrownBy(
+            () ->
+                source(missing.replace("\"rooms\"", "\"roomId\":\"" + PROVIDER + "\",\"rooms\""))
+                    .detail(STAY, ROOM))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(
+            () ->
+                source(missing.replace("\"rooms\"", "\"branchId\":\"" + BRANCH + "\",\"rooms\""))
+                    .detail(STAY, ROOM))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(
+            () ->
+                source(
+                        missing.replace(
+                            "\"rooms\"",
+                            "\"error\":{\"errorCode\":\"ERR_INVALID_REQUEST\"},\"rooms\""))
+                    .detail(STAY, ROOM))
+        .isInstanceOf(InvalidReply.class);
   }
 
   @Test

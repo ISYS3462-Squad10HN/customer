@@ -109,9 +109,9 @@ class SearchKafkaConfiguration {
     return new ProviderRooms(
         exchange::rooms,
         testingMarkets,
-        () -> {
+        shape -> {
           var verified = route.getIfAvailable();
-          return verified == null ? null : verified.verifiedRevision();
+          return verified == null ? null : verified.verifiedRevision(shape);
         });
   }
 

@@ -290,6 +290,7 @@ async function fetchRoomResource<T>(
     hasStayDates: boolean,
     cityCode: string,
   ) => T | undefined,
+  acceptsStayRefusal = false,
 ): Promise<T | RoomFailure> {
   try {
     const response = await requestApi(url, {
@@ -304,7 +305,7 @@ async function fetchRoomResource<T>(
             ? 'invalid'
             : response.status === 404
               ? 'missing'
-              : failure.roomUnavailable
+              : acceptsStayRefusal && failure.roomUnavailable
                 ? 'stayUnavailable'
                 : 'unavailable',
         ...failure,
@@ -384,14 +385,23 @@ export function fetchRoomDetail(
   roomId: string,
   signal: AbortSignal,
 ): Promise<RoomDetailOutcome> {
-  return fetchRoomResource(url, signal, (body, hasStayDates) =>
-    isRoom(body, hasStayDates) &&
-    (!('providerId' in body) ||
-      (typeof body.providerId === 'string' &&
-        body.providerId.toLowerCase() === url.split('/')[3]?.toLowerCase())) &&
-    body.roomId.toLowerCase() === roomId.toLowerCase()
-      ? { kind: 'detail', room: body }
-      : undefined,
+  const params = new URLSearchParams(url.split('?')[1]);
+  const acceptsStayRefusal =
+    /^(JP|KR)-/.test(params.get('cityCode') ?? '') &&
+    (params.has('adults') || params.has('roomQuantity'));
+  return fetchRoomResource(
+    url,
+    signal,
+    (body, hasStayDates) =>
+      isRoom(body, hasStayDates) &&
+      (!('providerId' in body) ||
+        (typeof body.providerId === 'string' &&
+          body.providerId.toLowerCase() ===
+            url.split('/')[3]?.toLowerCase())) &&
+      body.roomId.toLowerCase() === roomId.toLowerCase()
+        ? { kind: 'detail', room: body }
+        : undefined,
+    acceptsStayRefusal,
   );
 }
 

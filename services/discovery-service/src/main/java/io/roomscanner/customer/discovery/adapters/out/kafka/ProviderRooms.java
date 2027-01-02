@@ -20,7 +20,7 @@ final class ProviderRooms
   }
 
   ProviderRooms(ProviderCatalogue.Exchange exchange, boolean testingMarkets) {
-    this(exchange, testingMarkets, () -> null);
+    this(exchange, testingMarkets, shape -> null);
   }
 
   ProviderRooms(
@@ -43,9 +43,12 @@ final class ProviderRooms
   private Optional<Listing> lookup(Selection q, UUID id) throws TimeoutException {
     if (!io.roomscanner.customer.discovery.application.ProviderMarkets.allows(
         q.cityCode(), testingMarkets)) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
-    boolean extended = q.extended(id != null);
-    var revision = extended ? route.verifiedRevision() : null;
-    if (extended && (revision == null || revision.isBlank())) throw new InvalidReply();
+    var shape = requestShape(q, id);
+    var revision = shape == null ? null : route.verifiedRevision(shape);
+    boolean extended = revision != null && !revision.isBlank();
+    if (q.hasDemand() && !extended) throw new InvalidReply();
+    // A branch on a legacy link can still be checked locally against the returned room.
+    var forwardedBranch = extended ? q.branchId() : null;
     var request = new LinkedHashMap<String, Object>();
     request.put("cityCode", q.cityCode());
     request.put("providerId", q.providerId());
@@ -59,9 +62,9 @@ final class ProviderRooms
       request.put("adults", q.adults());
       if (q.children() != null) request.put("children", q.children());
     }
-    if (extended && q.branchId() != null) request.put("branchId", q.branchId());
+    if (forwardedBranch != null) request.put("branchId", forwardedBranch);
     byte[] bytes = exchange.request(ProviderCatalogue.JSON.writeValueAsBytes(request));
-    if (extended && !revision.equals(route.verifiedRevision())) throw new InvalidReply();
+    if (extended && !revision.equals(route.verifiedRevision(shape))) throw new InvalidReply();
     if (bytes == null || bytes.length > 262144) throw new InvalidReply();
     try {
       var r = ProviderCatalogue.JSON.readValue(bytes, Response.class);
@@ -69,19 +72,17 @@ final class ProviderRooms
           || !q.cityCode().equals(r.cityCode())
           || r.rooms() == null) throw new InvalidReply();
       if ("NOT_FOUND".equals(r.status()) && r.rooms().isEmpty()) {
-        if (extended) {
-          if (r.error() == null || !"ERR_ROOM_NOT_FOUND".equals(r.error().errorCode()))
-            throw new InvalidReply();
-          if (id != null) {
-            if (!id.equals(uuid(r.roomId()))
-                || (q.branchId() == null
-                    ? r.branchId() != null
-                    : !q.branchId().equals(uuid(r.branchId())))) throw new InvalidReply();
-          } else if (r.roomId() != null || r.branchId() != null) throw new InvalidReply();
-        }
+        if ((r.error() == null && extended)
+            || (r.error() != null && !"ERR_ROOM_NOT_FOUND".equals(r.error().errorCode())))
+          throw new InvalidReply();
+        if ((extended && id != null && r.roomId() == null)
+            || (r.roomId() != null && !uuid(r.roomId()).equals(id))
+            || (forwardedBranch != null && !forwardedBranch.equals(uuid(r.branchId())))
+            || (forwardedBranch == null && r.branchId() != null)) throw new InvalidReply();
         return Optional.empty();
       }
       if (extended
+          && q.hasDemand()
           && id != null
           && "FAILURE".equals(r.status())
           && r.rooms().isEmpty()
@@ -108,7 +109,7 @@ final class ProviderRooms
             || (r.branchId() != null && !uuid(r.branchId()).equals(room.branchId()))
             || (extended
                 && (room.branchId() == null
-                    || room.quantity() < q.quantity()
+                    || (q.hasDemand() && room.quantity() < q.quantity())
                     || (q.branchId() != null && !q.branchId().equals(room.branchId())))))
           throw new InvalidReply();
       }
@@ -119,6 +120,15 @@ final class ProviderRooms
     } catch (RuntimeException malformed) {
       throw new InvalidReply();
     }
+  }
+
+  private static RoomRequestShape requestShape(Selection selection, UUID roomId) {
+    if (roomId != null
+        && selection.explicitQuantity()
+        && selection.adults() == null
+        && selection.branchId() == null) return RoomRequestShape.BRANCHLESS_QUANTITY;
+    if (selection.hasDemand()) return RoomRequestShape.PARTY_OR_SCOPED_QUANTITY;
+    return roomId != null && selection.branchId() != null ? RoomRequestShape.BRANCH_ONLY : null;
   }
 
   static UUID uuid(String raw) {

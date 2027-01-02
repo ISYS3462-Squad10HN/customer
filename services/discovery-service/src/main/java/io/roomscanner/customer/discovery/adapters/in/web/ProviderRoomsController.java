@@ -106,7 +106,7 @@ class ProviderRoomsController {
               detailQuantity,
               adults,
               children,
-              detailQuantity || adults != null ? branch : null);
+              branch);
     } catch (IllegalArgumentException | DateTimeException ex) {
       return invalid();
     }

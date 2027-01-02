@@ -45,17 +45,23 @@ public final class RoomLookup {
       this(cityCode, providerId, arrival, departure, quantity, false, null, null, null);
     }
 
-    public boolean extended(boolean detail) {
-      return adults != null || (detail && explicitQuantity);
+    public boolean hasDemand() {
+      return adults != null || explicitQuantity;
     }
   }
 
   public static final class UnavailableStay extends RuntimeException {}
 
-  /** A new revision on every route change, or null unless all active readers are verified. */
+  public enum RoomRequestShape {
+    PARTY_OR_SCOPED_QUANTITY,
+    BRANCH_ONLY,
+    BRANCHLESS_QUANTITY
+  }
+
+  /** A new revision on every route change, or null unless the route is verified for the shape. */
   @FunctionalInterface
   public interface CompatibleRoute {
-    String verifiedRevision();
+    String verifiedRevision(RoomRequestShape shape);
   }
 
   public record Listing(
