@@ -72,8 +72,10 @@ data before either reader is enabled.
   separate evidence from the PMS owner.
 - Record the scoped deployment identity and host-key verification, the allowed
   application paths and the denied guest, share and unrelated network paths.
-  Verify the actual guest and workload boundaries through the approved
-  operator procedure. A missing mount alone does not establish network denial.
+  Verify the actual guest, workload and storage boundaries through the
+  approved operator procedure. Historical host-level denial and absent mounts
+  do not establish workload or storage denial, PMS-owner acceptance, or
+  completed credential rotation.
 - Verify encrypted private transport for each approved cross-VM path that
   carries credentials or customer data without application-layer TLS. Record
   the result for the actual environment without publishing private endpoints.
