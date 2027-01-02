@@ -1323,10 +1323,15 @@ test.each([id.toUpperCase(), id.replace('af', 'aF')])(
   'a pasted payment return with UUID spelling %s only reads the stay',
   async (variant) => {
     current = opened;
-    replies['POST /' + id + '/payment-return'] = () => json(waiting);
+    replies['POST /' + id + '/payment-return'] = () =>
+      json((current = waiting));
     await mount('/trips?partner=' + variant + '&payment=returned');
     expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(heading()).toBe('Review your price');
+    await setOnline(false);
+    await setOnline(true);
     expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+    expect(leavePortal).not.toHaveBeenCalled();
     expect(
       request.mock.calls.every(
         ([, init]) => !init.method || init.method === 'GET',
@@ -1342,6 +1347,23 @@ test('a canonical registered payment return reports once', async () => {
   expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
   expect(location.pathname + location.search).toBe(page);
   expect(heading()).toBe('Checking your payment');
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+});
+
+test('noncanonical cold link does not inherit an unresolved canonical return intent', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = lost;
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  await act(async () =>
+    navigate('/trips?partner=' + id.toUpperCase() + '&payment=returned'),
+  );
+  expect(sent('GET', '/' + id)).toHaveLength(1);
+  await setOnline(false);
+  await setOnline(true);
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
 });
 
 test('cold partner detail normalizes only the same UUID in the read reply', async () => {

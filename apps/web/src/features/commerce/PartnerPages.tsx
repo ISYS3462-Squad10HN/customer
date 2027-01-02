@@ -93,20 +93,18 @@ export function PartnerOrderPage({
   id: string;
   search: URLSearchParams;
 }) {
-  const hasReturned = search.get('payment') === 'returned';
-  // Trips admits only UUIDs. Canonicalize its PMS path, not simulated partner IDs.
+  // Trips admits only UUIDs. Canonicalize its PMS read path, not simulated IDs.
   const pmsId = canonicalPmsOrderId(id);
   if (!pmsId) return null;
-  // Only the registered, canonical return URL may report a payment return.
+  // The registered success URL has a canonical UUID. A pasted case variant must
+  // not report a payment return, even when it includes the return query string.
+  const hasReturned = id === pmsId && search.get('payment') === 'returned';
+  // The raw route key prevents a pasted spelling inheriting a pending return.
   return (
     <PartnerMode hasReturned={hasReturned}>
       {(mode) =>
         mode === 'PMS' ? (
-          <PmsOrderPage
-            key={pmsId}
-            id={pmsId}
-            hasReturned={hasReturned && id === pmsId}
-          />
+          <PmsOrderPage key={id} id={pmsId} hasReturned={hasReturned} />
         ) : (
           <PartnerOrder key={id} id={id} />
         )
