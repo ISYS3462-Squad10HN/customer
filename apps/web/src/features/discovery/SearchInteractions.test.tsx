@@ -596,6 +596,29 @@ test('a failed page keeps its providers, shows a safe reference and retries the 
   expect(host.querySelectorAll('.discovery-provider')).toHaveLength(2);
 });
 
+test('a three-room Search link omits an unspecified party until the form is submitted', async () => {
+  const href = stay.replace(
+    'roomQuantity=2&adults=3&children=1',
+    'roomQuantity=3',
+  );
+  await render(href);
+  expect(host.textContent).toContain('Stays in Tokyo');
+  expect(host.textContent).not.toContain('Choose at least one guest per room');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/providers' + href);
+  expect(input('adults').value).toBe('2');
+  expect(input('children').value).toBe('0');
+
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(host.querySelector('.party-trigger'));
+  expect(host.textContent).toContain('Choose at least one guest per room');
+
+  await click('[aria-label="Increase adults"]');
+  await click('.discovery-stay-form button[type=submit]');
+  expect(navigate).toHaveBeenCalledWith(href + '&adults=3&children=0');
+});
+
 test('excess rooms focus the party control and can be corrected without losing dates', async () => {
   await render(stay);
   for (let i = 0; i < 3; i++) await click('[aria-label="Increase rooms"]');
@@ -609,6 +632,49 @@ test('excess rooms focus the party control and can be corrected without losing d
   expect(navigate).toHaveBeenCalledWith(
     stay.replace('roomQuantity=2', 'roomQuantity=4'),
   );
+});
+
+test.each([
+  ['roomQuantity', 'ROOMS_EXCEED_GUESTS', 'Choose at least one guest per room'],
+  ['checkOutDate', 'STAY_TOO_LONG', 'Choose a stay of 30 nights or fewer'],
+])(
+  'explains a typed validation error for %s without offering outage retry',
+  async (field, issue, message) => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json(
+        { code: 'VALIDATION_FAILED', details: [{ field, issue }] },
+        { status: 400 },
+      ),
+    );
+    await render(stay);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      message,
+    );
+    expect(host.textContent).not.toContain('Retry search');
+  },
+);
+
+test('the local calendar accepts 30 nights and explains why 31 cannot be applied', async () => {
+  await render(stay);
+  const dialog = host.querySelector('dialog.range-dialog')!;
+  Object.assign(dialog, {
+    showModal: () => dialog.setAttribute('open', ''),
+    close: () => dialog.removeAttribute('open'),
+  });
+  await click('.date-launch');
+  await click('[data-date="2027-01-12"]');
+  await click('[aria-label="Next month"]');
+  await click('[data-date="2027-02-12"]');
+  const apply = host.querySelector<HTMLButtonElement>(
+    '.range-bottom .rs-button',
+  )!;
+  expect(apply.disabled).toBe(true);
+  expect(host.querySelector('dialog [role="alert"]')?.textContent).toContain(
+    '30 nights or fewer',
+  );
+  await click('.range-pair button:last-child');
+  await click('[data-date="2027-02-11"]');
+  expect(apply.disabled).toBe(false);
 });
 
 test.each([

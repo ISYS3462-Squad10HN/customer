@@ -82,17 +82,34 @@ def replacements(pair):
     return sorted(changed)
 
 
+def mutation_units(record):
+    units = set(record["replacement_units"])
+    pair = record["pair"]
+    if pair["baseline"]["fixture"] and pair["candidate"]["fixture"] and "discovery-service" in units:
+        units.add("provider-fixture")
+    return units
+
+
 def valid_record(record):
-    need(isinstance(record, dict) and set(record) == {
-        "decision", "pair", "replacement_units", "consumed_at", "expires_at", "stage", "disposition",
-        "reconciled_disposition"
-    }, "invalid rehearsal record")
+    fields = {"decision", "pair", "replacement_units", "consumed_at", "expires_at",
+              "stage", "disposition", "reconciled_disposition"}
+    # Previously written records remain readable, but absence of the optional
+    # progress field confers no stopped-container restoration authority.
+    need(isinstance(record, dict) and set(record) in (fields, fields | {"pending_mutations"}),
+         "invalid rehearsal record")
     need(valid_id(record["decision"]) and record["replacement_units"] == replacements(record["pair"]),
          "invalid rehearsal record identity")
     need(type(record["consumed_at"]) is int and type(record["expires_at"]) is int and
          0 < record["consumed_at"] < record["expires_at"], "invalid rehearsal lifetime")
     stage, disposition = record["stage"], record["disposition"]
     need(isinstance(stage, str) and stage in PENDING | TERMINAL, "invalid rehearsal stage")
+    mutations = record.get("pending_mutations", {})
+    permitted_directions = ({"candidate"} if stage == "consumed" else
+                            {"baseline"} if stage == "candidate-verified" else
+                            {"candidate", "baseline"} if stage == "failed" else set())
+    need(isinstance(mutations, dict) and set(mutations) <= mutation_units(record) and
+         all(isinstance(direction, str) and direction in permitted_directions for direction in mutations.values()),
+         "invalid rehearsal per-unit mutation record")
     need(disposition is None or (stage in TERMINAL and valid_id(disposition)),
          "invalid rehearsal disposition")
     reconciled = record["reconciled_disposition"]
@@ -229,7 +246,8 @@ class Ledger:
             need(self._held_record(records) is None, "another rehearsal is held")
             records.append({"decision": decision, "pair": pair, "replacement_units": changed,
                             "consumed_at": int(time.time()), "expires_at": expires_at,
-                            "stage": "consumed", "disposition": None, "reconciled_disposition": None})
+                            "stage": "consumed", "disposition": None, "reconciled_disposition": None,
+                            "pending_mutations": {}})
 
         self._mutate(add)
 
@@ -240,11 +258,34 @@ class Ledger:
             update(record)
         self._mutate(change)
 
+    def begin_mutation(self, decision, pair, unit, direction):
+        """Persist the exact scoped unit immediately before its existing Compose update."""
+        def change(record):
+            permitted = ((direction == "candidate" and record["stage"] == "consumed") or
+                         (direction == "baseline" and record["stage"] in ("candidate-verified", "failed")))
+            need(record["pair"] == pair and permitted and unit in mutation_units(record),
+                 "unmatched rehearsal mutation intent")
+            mutations = record.setdefault("pending_mutations", {})
+            need(direction == "baseline" or unit not in mutations, "candidate mutation cannot be repeated")
+            mutations[unit] = direction
+        self._transition(decision, change)
+
+    def finish_mutation(self, decision, pair, unit, direction):
+        """Clear only the explicitly matched unit after its Compose update returns."""
+        def change(record):
+            permitted = ((direction == "candidate" and record["stage"] == "consumed") or
+                         (direction == "baseline" and record["stage"] in ("candidate-verified", "failed")))
+            mutations = record.get("pending_mutations", {})
+            need(record["pair"] == pair and permitted and mutations.get(unit) == direction,
+                 "unmatched rehearsal mutation completion")
+            del mutations[unit]
+        self._transition(decision, change)
+
     def candidate_verified(self, decision, observed):
         def change(record):
             checkpoint(observed)
-            need(record["stage"] == "consumed" and observed == record["pair"]["candidate"],
-                 "candidate verification not matched")
+            need(record["stage"] == "consumed" and observed == record["pair"]["candidate"] and
+                 not record.get("pending_mutations"), "candidate verification not matched")
             record["stage"] = "candidate-verified"
         self._transition(decision, change)
 
@@ -262,6 +303,10 @@ class Ledger:
                  observed == record["pair"]["baseline"], "baseline recovery not matched")
             need(not successful or record["stage"] == "candidate-verified",
                  "candidate success was not durably recorded")
+            # A complete freshly verified baseline settles leftover ambiguous
+            # per-unit responses, not the separate operator disposition.
+            if "pending_mutations" in record:
+                record["pending_mutations"] = {}
             record["stage"] = "restored" if successful else "unsuccessful"
         self._transition(decision, change)
 

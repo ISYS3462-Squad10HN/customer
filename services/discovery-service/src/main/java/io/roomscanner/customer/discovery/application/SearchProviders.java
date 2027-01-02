@@ -132,7 +132,10 @@ public final class SearchProviders {
   public static final class InvalidSelection extends IllegalArgumentException {
     public enum Reason {
       LOCATION,
-      CURSOR
+      CURSOR,
+      PARTY,
+      STAY,
+      REQUEST
     }
 
     private final Reason reason;

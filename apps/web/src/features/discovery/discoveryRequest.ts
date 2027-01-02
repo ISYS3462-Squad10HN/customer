@@ -4,6 +4,8 @@ export type FailureInfo = {
   timedOut?: boolean;
   disconnected?: boolean;
   invalidField?: 'cursor' | 'cityCode';
+  stayIssue?: 'roomQuantity' | 'checkOutDate';
+  roomUnavailable?: boolean;
   retryAt?: number;
 };
 
@@ -22,6 +24,14 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
   }
   try {
     const body: unknown = await response.json();
+    if (
+      response.status === 422 &&
+      body &&
+      typeof body === 'object' &&
+      'code' in body &&
+      body.code === 'ROOM_UNAVAILABLE'
+    )
+      info.roomUnavailable = true;
     if (
       response.status === 503 &&
       body &&
@@ -63,6 +73,18 @@ export async function failureInfo(response: Response): Promise<FailureInfo> {
         matches(details[0], 'cursor', 'ERR_INVALID_CURSOR')
       )
         info.invalidField = 'cursor';
+      if (
+        details.some((detail) =>
+          matches(detail, 'roomQuantity', 'ROOMS_EXCEED_GUESTS'),
+        )
+      )
+        info.stayIssue = 'roomQuantity';
+      else if (
+        details.some((detail) =>
+          matches(detail, 'checkOutDate', 'STAY_TOO_LONG'),
+        )
+      )
+        info.stayIssue = 'checkOutDate';
     }
     if (
       typeof body === 'object' &&

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -38,6 +39,7 @@ RELEASE_WORKFLOW = ".github/workflows/release.yml"
 # Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
 APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
 APPROVAL_EVENTS = ("workflow_run", "workflow_dispatch")
+OPERATOR_CONFIGURATION = Path("/etc/roomscanner-production-controller")
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
@@ -449,6 +451,61 @@ def require_automatic_authorization():
     raise Refused("automatic delivery is switched off: the signed-in checks of ADR-004 have not passed on Production")
 
 
+def require_operator_directory():
+    reason = "the operator configuration directory is not protected"
+    try:
+        insist(OPERATOR_CONFIGURATION.is_absolute() and ".." not in OPERATOR_CONFIGURATION.parts, reason)
+        for directory in (OPERATOR_CONFIGURATION, *OPERATOR_CONFIGURATION.parents):
+            item = directory.lstat()
+            insist(stat.S_ISDIR(item.st_mode) and item.st_uid == 0 and not item.st_mode & 0o022, reason)
+    except OSError:
+        raise Refused(reason) from None
+
+
+def protected_operator_record(item):
+    return (stat.S_ISREG(item.st_mode) and item.st_uid == 0 and not item.st_mode & 0o022
+            and item.st_nlink == 1 and item.st_size > 0)
+
+
+def require_rollout_scope(only):
+    # Mirror the existing timer and one-off rehearsal policy at the command entry point.
+    # These fixed, operator-controlled records are not created here and do not establish approval.
+    require_operator_directory()
+    if only is None:
+        # The operator has to explicitly finish/clear rehearsal selection before an ordinary poll.
+        try:
+            (OPERATOR_CONFIGURATION / "rehearsal").lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise Refused("the operator rehearsal record cannot be inspected; ordinary delivery held") from None
+        else:
+            raise Refused("the operator rehearsal record is still present; ordinary delivery held")
+        name = "rollback-verified"
+        reason = "ordinary delivery requires the operator's verified Production rollback record"
+    else:
+        insist(sum(only in components for components in HOSTS.values()) == 1,
+               "a rehearsal must select one service that runs on exactly one server")
+        name = "rehearsal"
+        reason = "the operator rehearsal record is missing or unusable"
+    path = OPERATOR_CONFIGURATION / name
+    try:
+        record = path.lstat()
+        insist(protected_operator_record(record), reason)
+        if only is not None:
+            expected = f"ONLY=--only={only}".encode("ascii")
+            # Existing EnvironmentFile selection is a single canonical line. Check the actual
+            # record, not an environment variable that a direct invocation could supply itself.
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                insist(protected_operator_record(opened) and (record.st_dev, record.st_ino) ==
+                       (opened.st_dev, opened.st_ino), reason)
+                insist(stream.read(len(expected) + 2) in (expected, expected + b"\n"),
+                       "the operator rehearsal record does not select the requested service")
+    except OSError:
+        raise Refused(reason) from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
@@ -457,16 +514,25 @@ def main():
     args = parser.parse_args()
     try:
         require_automatic_authorization()
+        require_rollout_scope(args.only)
     except Refused as error:
         print(str(error), file=sys.stderr)
         return 1
     os.umask(0o077)
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     token = (credentials / "github-read-token").read_text().strip()
-    servers = SshServers(lambda role: ["/usr/bin/ssh", "-F", str(args.ssh_config), "-T",
-                                       f"roomscanner-production-{role}"])
     try:
         with locked(args.state_dir / "production.lock"):
+            # The authorized operator serializes changes to these records with the controller.
+            # Still recheck after acquiring the lock: the early check may no longer be current.
+            try:
+                require_rollout_scope(args.only)
+            except Refused:
+                print("operator rollout scope changed before the controller acquired its lock; delivery held",
+                      file=sys.stderr)
+                return 1
+            servers = SshServers(lambda role: ["/usr/bin/ssh", "-F", str(args.ssh_config), "-T",
+                                               f"roomscanner-production-{role}"])
             for left_over in args.state_dir.glob("release-*"):
                 shutil.rmtree(left_over)
             try:

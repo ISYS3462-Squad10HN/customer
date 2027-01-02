@@ -1,0 +1,21 @@
+# Deliberately not runnable. Separate reviewed VM and egress instances only.
+# Existing protected role authority and the normal-mode configuration lifecycle
+# must be accepted before completing any of these operator-owned fields.
+[Unit]
+Description=RoomScanner managed private Gmail submission role (disabled example)
+
+[Service]
+Environment=ROOMSCANNER_GMAIL_SUBMISSION_ENABLED=false
+Environment=ROOMSCANNER_GMAIL_SUBMISSION_MODE=disabled
+# User=<approved existing constrained managed identity>
+# EnvironmentFile=<protected per-environment, per-role normal-mode settings>
+# ExecStart=<reviewed fixed Gmail entry point and approved role-specific scope>
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=8

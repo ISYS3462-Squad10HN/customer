@@ -35,7 +35,21 @@ const room: Room = {
   amenities: ['FREE_WIFI'],
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+test('party-ready lists forward only the explicitly entered guest counts', () => {
+  vi.stubEnv('VITE_PP_ROOM_PARTY', 'true');
+  expect(roomListApiUrl(id, stay)).toBe(apiUrl + '&adults=3&children=0');
+  expect(roomListApiUrl(id, { cityCode: 'JP-TYO', adults: 2 })).toBe(
+    '/api' + path + '?cityCode=JP-TYO&adults=2',
+  );
+  expect(roomListApiUrl(id, { ...stay, cityCode: 'VN-HAN' })).toBe(
+    '/api' + path + '?cityCode=VN-HAN',
+  );
+});
 
 test('a fresh room-list link restores the original provider and all stay details', () => {
   const href = providerRoomsHref(id, stay)!;

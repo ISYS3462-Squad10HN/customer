@@ -1,7 +1,8 @@
 import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
-import { ExpiredStay, StayDates } from './StayDates';
+import { UpdateRoomStay, StayDates } from './StayDates';
+import { invalidStayMessage, stayProblem } from './stayFeedback';
 import { Amenities } from './Amenities';
 import { HotelRating } from './HotelRating';
 import {
@@ -40,10 +41,14 @@ export function RoomListFeedback({
   switch (state.kind) {
     case 'loading':
       return <p role="status">Loading rooms…</p>;
+    case 'stayUnavailable':
     case 'invalid':
       return (
         <p role="alert" className="rs-status rs-status--error">
-          Check the dates and room count and try again.{recoveryHint(state)}
+          {invalidStayMessage(state.stayIssue) ??
+            'Check the dates and room count and try again.'}
+          {recoveryHint(state)}{' '}
+          <a href={searchHref(criteria)}>Edit stay in Search</a>
         </p>
       );
     case 'missing':
@@ -307,12 +312,15 @@ export function ProviderRoomsPage({
   reviewsClient,
 }: PortalPageProps & { reviewsClient?: HotelReviewClient }) {
   const selection = parseRoomListHref(href);
+  const problem = selection && stayProblem(selection.criteria);
+  if (selection && problem)
+    return <UpdateRoomStay {...selection} problem={problem} />;
   if (
     selection?.criteria.checkInDate &&
     !sharedMarketOwner(selection.criteria.cityCode) &&
     selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
-    return <ExpiredStay {...selection} />;
+    return <UpdateRoomStay {...selection} />;
   if (selection)
     return <RoomList key={href} {...selection} reviewsClient={reviewsClient} />;
   return (

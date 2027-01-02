@@ -229,6 +229,24 @@ class ProviderSearchHttpTest {
   }
 
   @Test
+  void distinguishesInvalidPartyAndStayLengthFromAnOutage() throws Exception {
+    var party = get(TOKYO + "&roomQuantity=3&adults=1&children=1");
+    assertError(party, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(party.body()).at("/details/0/issue").asText())
+        .isEqualTo("ROOMS_EXCEED_GUESTS");
+
+    var thirty = "&checkInDate=2027-01-12&checkOutDate=2027-02-11";
+    assertThat(get(TOKYO + thirty).statusCode()).isEqualTo(200);
+    var thirtyOne = thirty.replace("02-11", "02-12");
+    var longStay = get(TOKYO + thirtyOne);
+    assertError(longStay, 400, "VALIDATION_FAILED");
+    assertThat(json.readTree(longStay.body()).at("/details/0/issue").asText())
+        .isEqualTo("STAY_TOO_LONG");
+    assertThat(get("?city=Hanoi&country=VN&cityCode=VN-HAN" + thirtyOne).statusCode())
+        .isEqualTo(get("?city=Hanoi&country=VN&cityCode=VN-HAN").statusCode());
+  }
+
+  @Test
   void rejectsAnUnconfiguredMarketAndResolvesAnOmittedCode() throws Exception {
     assertError(get("?city=Kyoto&country=JP&cityCode=JP-TYO"), 400, "VALIDATION_FAILED");
     assertThat(get("?city=Tokyo&country=JP" + EXACT).body())

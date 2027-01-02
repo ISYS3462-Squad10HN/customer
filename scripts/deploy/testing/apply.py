@@ -36,6 +36,9 @@ ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 TARGET = Path("/etc/roomscanner-testing/target.json")
 KEY = Path("/etc/roomscanner-testing/handoff.pub")
+RETIRED_KEY = KEY.with_name("handoff-retired.pub")
+TRUST_COMMISSIONED = KEY.with_name("handoff-retired-commissioned.json")
+MAX_TRUST_RECORDS = 1024
 MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
                  "compose.testing-ingress.yml")
@@ -43,6 +46,8 @@ ENGAGEMENT_COMPOSE = "compose.engagement.yml"
 GOOGLE_COMPOSE = "compose.google-oauth.yml"
 GOOGLE_NETWORK = "google-oauth"
 GOOGLE_HOST = "oauth2.googleapis.com"
+GMAIL_COMPOSE = "compose.gmail-smtp.yml"
+GMAIL_ACTIVE_COMPOSE = "compose.gmail-smtp-active.yml"
 ENGAGEMENT_ROOT = Path("/etc/roomscanner-testing/engagement")
 ENGAGEMENT_ENVS = (".env.testing-engagement-gateway", ".env.testing-engagement-event",
                    ".env.testing-engagement-notification", ".env.testing-engagement-redis")
@@ -91,6 +96,17 @@ def sha(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def path_present(path):
+    """Only a genuine absent entry is absent; unreadable protected state holds."""
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise RuntimeError("protected state entry cannot be inspected") from None
+
+
 def secure(path, owner):
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022,
@@ -115,13 +131,192 @@ def trusted_mail_store(path, owner=0):
          and 0 < info.st_size <= 1024 * 1024, "untrusted mail truststore")
 
 
-def check_target():
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        need(key not in result, "duplicate protected JSON field")
+        result[key] = value
+    return result
+
+
+def trust_policy_digest(trust):
+    return hashlib.sha256(json.dumps(trust, sort_keys=True, separators=(",", ":"),
+                                    allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def require_commissioned_trust(trust):
+    """Root-owned installation attestation, never created by guest deployment code."""
+    need(os.path.lexists(TRUST_COMMISSIONED), "retired trust has not been commissioned")
+    root_chain(TRUST_COMMISSIONED.parent)
+    secure(TRUST_COMMISSIONED, 0)
+    info = TRUST_COMMISSIONED.lstat()
+    need(info.st_nlink == 1 and 0 < info.st_size <= 4096, "invalid trust commissioning marker")
+    with TRUST_COMMISSIONED.open("rb") as stream:
+        raw = stream.read(4097)
+    need(0 < len(raw) <= 4096, "invalid trust commissioning marker")
+    marker = json.loads(raw, object_pairs_hook=unique_fields)
+    expected = {"schema": 1, "anchor_revision": trust["anchor_revision"],
+                "accepted_state_sha256": trust["accepted_state_sha256"],
+                "trust_policy_sha256": trust_policy_digest(trust)}
+    need(isinstance(marker, dict) and type(marker.get("schema")) is int and marker == expected,
+         "trust commissioning marker differs from reviewed policy")
+
+
+def trust_records(target, *, preflight=False):
+    """Optional root-reviewed immutable historical authority; no signer fallback."""
+    if "retired_trust" not in target:
+        need(not preflight and not os.path.lexists(RETIRED_KEY) and not os.path.lexists(TRUST_COMMISSIONED),
+             "retired trust configuration missing")
+        return None
+    trust = target["retired_trust"]
+    need(isinstance(trust, dict) and set(trust) == {
+        "schema", "active_key_sha256", "retired_key_sha256", "anchor_revision", "accepted_state_sha256", "records"
+    } and type(trust["schema"]) is int and trust["schema"] == 1,
+         "invalid retired trust configuration")
+    canonical_keys = []
+    for field, key in (("active_key_sha256", KEY), ("retired_key_sha256", RETIRED_KEY)):
+        digest = trust[field]
+        need(isinstance(digest, str) and HEX.fullmatch(digest), "invalid verification key pin")
+        root_chain(key.parent)
+        secure(key, 0)
+        info = key.lstat()
+        need(info.st_nlink == 1 and 0 < info.st_size <= 65536 and sha(key) == digest,
+             "verification key differs from reviewed pin")
+        canonical_keys.append(run("openssl", "pkey", "-pubin", "-in", str(key), "-pubout"))
+    need(trust["active_key_sha256"] != trust["retired_key_sha256"] and all(canonical_keys)
+         and canonical_keys[0] != canonical_keys[1], "verification key pins must differ")
+    records = trust["records"]
+    anchor, state_digest = trust["anchor_revision"], trust["accepted_state_sha256"]
+    need(isinstance(records, dict) and 0 < len(records) <= MAX_TRUST_RECORDS,
+         "invalid retired trust record count")
+    need(isinstance(anchor, str) and REV.fullmatch(anchor) and anchor in records
+         and isinstance(state_digest, str) and HEX.fullmatch(state_digest), "invalid retired trust anchor")
+    for revision, record in records.items():
+        need(isinstance(revision, str) and REV.fullmatch(revision) and isinstance(record, dict)
+             and set(record) == {"manifest_sha256", "signature_sha256"}
+             and all(isinstance(value, str) and HEX.fullmatch(value) for value in record.values()),
+             "invalid retired trust record")
+    if preflight:
+        need(not os.path.lexists(TRUST_COMMISSIONED), "retired trust is already commissioned")
+    else:
+        require_commissioned_trust(trust)
+    return records
+
+
+def accepted_lineage(active):
+    need(isinstance(active, dict), "invalid accepted deployment state")
+    previous = active.get("previous")
+    unchanged = active.get("unchanged", [])
+    need(isinstance(unchanged, list) and (previous is not None or not unchanged),
+         "invalid retained lineage")
+    lineage = [active.get("revision"), *unchanged]
+    if previous is not None:
+        need(isinstance(previous, dict), "invalid retained previous checkpoint")
+        lineage.append(previous.get("revision"))
+    need(all(isinstance(revision, str) and REV.fullmatch(revision) for revision in lineage)
+         and len(set(lineage)) == len(lineage), "invalid retained lineage")
+    return lineage
+
+
+def check_retained_bundle(inbox, revision, base, records):
+    """Only callers walking the current accepted rollback lineage use this path."""
+    bundle = inbox / revision
+    need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
+    manifest = bundle / "testing-manifest.json"
+    signature = bundle / "testing-manifest.sig"
+    for path in (manifest, signature):
+        secure(path, os.geteuid())
+        if records is not None:
+            need(path.stat().st_nlink == 1 and 0 < path.stat().st_size <= 65536,
+                 "invalid retained signed pair")
+    if records is not None and revision in records:
+        record = records[revision]
+        # Bind verification and JSON parsing to the same immutable pinned bytes.
+        with manifest.open("rb") as stream:
+            body = stream.read(65537)
+        with signature.open("rb") as stream:
+            signed = stream.read(65537)
+        need(0 < len(body) <= 65536 and 0 < len(signed) <= 65536
+             and hashlib.sha256(body).hexdigest() == record["manifest_sha256"]
+             and hashlib.sha256(signed).hexdigest() == record["signature_sha256"],
+             "retained signed pair differs from independently reviewed pin")
+        with tempfile.TemporaryDirectory(prefix="testing-retained-proof-") as directory:
+            exact_manifest = Path(directory) / "manifest"
+            exact_signature = Path(directory) / "signature"
+            exact_manifest.write_bytes(body)
+            exact_signature.write_bytes(signed)
+            run("openssl", "dgst", "-sha256", "-verify", str(RETIRED_KEY),
+                "-signature", str(exact_signature), str(exact_manifest))
+        need(sha(manifest) == record["manifest_sha256"] and sha(signature) == record["signature_sha256"],
+             "retained signed pair changed during verification")
+        data = json.loads(body, object_pairs_hook=unique_fields)
+    else:
+        # Ordinary and unlisted accepted records require only the active signer.
+        # Never fall back to the retired key after a verification error.
+        run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature), str(manifest))
+        data = json.loads(manifest.read_text(), object_pairs_hook=unique_fields)
+    need(data["revision"] == revision and data["target"] == TARGET_INTENT and
+         data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
+         f"wrong retained manifest: {revision}")
+    need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
+    if records is not None:
+        signed_base = data.get("base_revision")
+        need(type(data.get("schema")) is int and data["schema"] == 1 and
+             isinstance(signed_base, str) and (signed_base == "bootstrap" or REV.fullmatch(signed_base))
+             and signed_base != revision and isinstance(data.get("images"), dict),
+             "invalid retained manifest schema")
+    for unit in data["images"]:
+        need(unit in PORTS, "unknown service")
+        secure(bundle / f"{unit}.tar.gz", os.geteuid())
+    return data
+
+
+def verify_migrated_lineage(state_file, target, *, preflight=False, journal_file=None):
+    records = trust_records(target, preflight=preflight)
+    if records is None:
+        return
+    if preflight:
+        need(journal_file is not None and not os.path.lexists(journal_file),
+             "pending deployment blocks trust commissioning")
+    # A transition is for settled, previously accepted records only, never bootstrap.
+    secure(state_file, os.geteuid())
+    with state_file.open("rb") as stream:
+        state_bytes = stream.read(1024 * 1024 + 1)
+    need(0 < len(state_bytes) <= 1024 * 1024, "invalid accepted deployment state size")
+    active = json.loads(state_bytes, object_pairs_hook=unique_fields)
+    lineage = accepted_lineage(active)
+    trust = target["retired_trust"]
+    anchor = trust["anchor_revision"]
+    if preflight:
+        need(lineage[0] == anchor, "trust commissioning must start at original accepted anchor")
+    if lineage[0] == anchor:
+        # Initial enrollment must preserve every previously accepted record, not
+        # just whichever old pairs happen still to verify against either key.
+        need(hashlib.sha256(state_bytes).hexdigest() == trust["accepted_state_sha256"]
+             and set(lineage) == set(records), "initial retired trust anchor or lineage differs from reviewed pin")
+    else:
+        historical = [revision for revision in lineage if revision in records]
+        need(lineage[0] not in records and (not historical or
+             (historical[0] == anchor and lineage[-len(historical):] == historical)),
+             "invalid historical continuation of accepted lineage")
+    inbox = Path(target["inbox"])
+    root_chain(inbox.parent)
+    info = inbox.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+         "unsafe testing inbox")
+    for revision, base in zip(lineage, [*lineage[1:], None]):
+        check_retained_bundle(inbox, revision, base, records)
+
+
+def check_target(*, trust_preflight=False):
     for path in (TARGET, KEY, MACHINE):
         root_chain(path.parent)
         secure(path, 0)
-    target = json.loads(TARGET.read_text())
+    need(0 < TARGET.stat().st_size <= 512 * 1024, "invalid protected target size")
+    target = json.loads(TARGET.read_text(), object_pairs_hook=unique_fields)
     need(target["machine_id"] == MACHINE.read_text().strip(), "wrong VM machine ID")
     need(target["project"] == PROJECT, "wrong Compose project")
+    trust_records(target, preflight=trust_preflight)
     source = Path(target["stack_directory"])
     need(source.name == "roomscanner-feature-test", "unexpected stack directory")
     root_chain(source)
@@ -166,6 +361,9 @@ def load_bundle(path, target, source_sha):
         secure(file, owner)
         need(file.stat().st_size <= 65536, "oversized manifest or signature")
     FAILURE_STAGE = "bundle-signature"
+    trust_records(target)
+    # An ordinary new bundle or journal replay always requires the active signer,
+    # even when the supplied revision also appears in the historical pin set.
     run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
         str(manifest_file))
     FAILURE_STAGE = "bundle-validation"
@@ -501,7 +699,7 @@ def guard_ingress(config, directory):
 
 
 class Stack:
-    def __init__(self, directory, state_dir, engagement=None):
+    def __init__(self, directory, state_dir, engagement=None, *, gmail_mode="ordinary"):
         self.directory = directory
         self.engagement = os.path.lexists(directory / ENGAGEMENT_COMPOSE) if engagement is None else engagement
         self.google_oauth = os.path.lexists(directory / GOOGLE_COMPOSE)
@@ -514,11 +712,38 @@ class Stack:
         if self.google_oauth:
             self.cmd += ("-f", str(directory / GOOGLE_COMPOSE))
 
+        need(gmail_mode in ("ordinary", "disabled", "enabled"), "invalid selected Gmail configuration")
+        self.gmail_mode = gmail_mode
+        self.gmail_files = (() if gmail_mode == "ordinary" else (GMAIL_COMPOSE,) if gmail_mode == "disabled"
+                            else (GMAIL_COMPOSE, GMAIL_ACTIVE_COMPOSE))
+        for name in self.gmail_files:
+            secure(directory / name, 0)
+            self.cmd += ("-f", str(directory / name))
         self.overlay = state_dir / "images.json"
 
+    def _guard_selected_gmail_credentials(self):
+        pinned = getattr(self, "gmail_credential_snapshot", None)
+        if self.gmail_mode != "ordinary" or pinned is not None:
+            # A selected mode may be preserved by unattended signed images,
+            # but never render or recreate from a widened credential file.
+            from types import SimpleNamespace
+            import gmail_smtp_guest
+            observed = gmail_smtp_guest.credential_inputs(
+                SimpleNamespace(root_chain=root_chain, secure=secure, path_present=path_present), self)
+            need(pinned is None or observed == pinned, "Gmail credential input protections changed before Compose")
+
     def compose(self, *args, overlay=False, timeout=60):
+        self._guard_selected_gmail_credentials()
         cmd = self.cmd + (("-f", str(self.overlay)) if overlay else ())
         return run(*cmd, *args, timeout=timeout)
+
+    def rehearsal_hashes(self, overlay):
+        """Render an independently derived pair model without altering the active overlay."""
+        self._guard_selected_gmail_credentials()
+        with tempfile.TemporaryDirectory(prefix=".rehearsal-model-", dir=self.overlay.parent) as temporary:
+            model = Path(temporary) / "images.json"
+            model.write_text(json.dumps(overlay), encoding="utf-8")
+            return run(*self.cmd, "-f", str(model), "config", "--hash", "*")
 
     def config(self):
         config = json.loads(self.compose("config", "--format", "json"))
@@ -529,12 +754,25 @@ class Stack:
              "unexpected Compose configuration")
         guard_compose(config, self.directory)
         guard_google_oauth(config, self.google_oauth)
+        if self.gmail_mode == "ordinary":
+            need("gmail-smtp" not in (config.get("networks") or {}) and
+                 not any("gmail-smtp" in (service.get("networks") or {}) or
+                         any(entry.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower() == "smtp.gmail.com"
+                             for entry in service.get("extra_hosts", []) or [])
+                         for service in config["services"].values()), "unexpected unselected Gmail path")
+        else:
+            import gmail_smtp_guest
+            gmail_smtp_guest.guard_presence(config, True)
         guard_ingress(config, self.directory)
         return config
 
-    def inspect(self, unit, *, allow_absent=False):
+    def inspect(self, unit, *, allow_absent=False, allow_rehearsal_absent=False):
         ids = self.compose("ps", "--all", "--quiet", unit, overlay=unit == PROVIDER).splitlines()
-        if allow_absent and unit == "identity-service" and not ids:
+        # Ordinary Google maintenance keeps its existing Identity-only
+        # absence allowance. A matched, consumed rehearsal may separately
+        # account for a missing approved application/fixture, never data.
+        if not ids and ((allow_absent and unit == "identity-service") or
+                        (allow_rehearsal_absent and unit in (*PORTS, PROVIDER))):
             return None
         need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{12,64}", ids[0]),
              f"expected one test container: {unit}")
@@ -665,6 +903,18 @@ class Stack:
              endpoint.get("IPAddress") == address and endpoint.get("IPPrefixLen") == 29,
              "unexpected live Google OAuth network peer")
 
+    def verify_gmail(self, config, identity):
+        if self.gmail_mode == "ordinary":
+            networks = identity.get("NetworkSettings", {}).get("Networks") or {}
+            entries = (identity.get("HostConfig") or {}).get("ExtraHosts") or []
+            need(f"{PROJECT}_gmail-smtp" not in networks and not any(
+                entry.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower() == "smtp.gmail.com"
+                for entry in entries), "unexpected unselected live Gmail path")
+        else:
+            from types import SimpleNamespace
+            import gmail_smtp_guest
+            gmail_smtp_guest.verify_network(SimpleNamespace(PROJECT=PROJECT, DOCKER=DOCKER, run=run),
+                                            self, config, identity)
     def address(self, unit):
         network = self.inspect(unit)["NetworkSettings"]["Networks"][f"{PROJECT}_app"]
         address = network["IPAddress"]
@@ -687,6 +937,7 @@ class Stack:
                          data["RestartCount"] == 0, f"unexpected runtime state: {unit}")
                     if unit == "identity-service":
                         self.verify_google_oauth(config, data)
+                        self.verify_gmail(config, data)
                 for unit, port in PORTS.items():
                     if unit in ("web", "service-registry"):
                         continue
@@ -737,12 +988,12 @@ class Stack:
                     raise
                 time.sleep(2)
 
-    def use_images(self, images, changed, provider=False):
+    def image_overlay(self, images, provider=False):
+        """The exact ordinary signed image/profile overlay, without side effects."""
         services = {}
         for unit, image in images.items():
             need(ID.fullmatch(image), "invalid persisted image id")
             tag = f"roomscanner/{unit}:testing-{image[7:]}"
-            run(*DOCKER, "image", "tag", image, tag)
             services[unit] = {"image": tag, "pull_policy": "never", "restart": "unless-stopped"}
         if provider:
             # Only the payout page needs a browser, so only its switch opens the ingress network.
@@ -786,17 +1037,37 @@ class Stack:
                 "DISCOVERY_CATALOGUE_ENABLED": "true",
                 "ROOMSCANNER_TESTING_ROOMS": "true",
             }
-        elif self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
+        return {"services": services}
+
+    def use_images(self, images, changed, provider=False, *, rehearsal_mutation=None, refresh_provider=True):
+        # The ordinary path keeps its existing behavior. Only the already
+        # authenticated rehearsal supplies the durable per-unit observer.
+        need(refresh_provider or rehearsal_mutation is not None, "fixture reconciliation cannot be suppressed")
+        overlay = self.image_overlay(images, provider)
+        for unit, image in images.items():
+            run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
+        if not provider and self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
-        atomic_json(self.overlay, {"services": services})
+        atomic_json(self.overlay, overlay)
         if provider:
-            self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                         PROVIDER, overlay=True, timeout=90)
-            self.verify_provider(images)
+            if refresh_provider:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, False)
+                self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                             PROVIDER, overlay=True, timeout=90)
+                self.verify_provider(images)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(PROVIDER, True)
+            else:
+                self.verify_provider(images)
         for unit in ORDER:
             if unit in changed:
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, False)
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                              unit, overlay=True, timeout=90)
+                if rehearsal_mutation is not None:
+                    rehearsal_mutation(unit, True)
     def verify_provider(self, images):
         info = self.inspect(PROVIDER)
         need(info["Image"] == images[DISCOVERY] and info["State"]["Running"]
@@ -1021,12 +1292,14 @@ def current_revision(stack, state_file, journal_file, config=None):
         data = stack.inspect(unit)
         need(data["Image"] == image and data["State"]["Running"] and
              not data["State"]["OOMKilled"], f"runtime drift: {unit}")
-        if unit == "identity-service" and config is not None:
-            stack.verify_google_oauth(config, data)
+        if unit == "identity-service" and (config is not None or getattr(stack, "gmail_mode", "ordinary") != "ordinary"):
+            selected = config if config is not None else stack.config()
+            stack.verify_google_oauth(selected, data)
+            stack.verify_gmail(selected, data)
     return state["revision"]
 
 
-def retain(stack, state_file, journal_file, inbox, *, preview):
+def retain(stack, state_file, journal_file, inbox, *, preview, target=None):
     """Called with the deployment lock held. Uploads hold the inbox lock through apply."""
     root_chain(inbox.parent)
     info = inbox.lstat()
@@ -1051,27 +1324,11 @@ def retain(stack, state_file, journal_file, inbox, *, preview):
         if previous["images"] == active["images"]:
             print("Retention deferred: no different release to roll back to")
             return
-        lineage = [active["revision"], *active.get("unchanged", []), previous["revision"]]
-        need(len(set(lineage)) == len(lineage), "no rollback checkpoint")
+        lineage = accepted_lineage(active)
+        records = trust_records(target) if target is not None else None
         keep, protected = set(), set()
         for revision, base in zip(lineage, [*lineage[1:], None]):
-            need(REV.fullmatch(revision), "incomplete rollback checkpoint")
-            bundle = inbox / revision
-            need(bundle.is_dir() and not bundle.is_symlink(), f"missing retained bundle: {revision}")
-            manifest = bundle / "testing-manifest.json"
-            signature = bundle / "testing-manifest.sig"
-            for path in (manifest, signature):
-                secure(path, os.geteuid())
-            run("openssl", "dgst", "-sha256", "-verify", str(KEY), "-signature", str(signature),
-                str(manifest))
-            data = json.loads(manifest.read_text())
-            need(data["revision"] == revision and data["target"] == TARGET_INTENT and
-                 data["repository"] == REPOSITORY and data["ref"] == "refs/heads/main",
-                 f"wrong retained manifest: {revision}")
-            need(base is None or data["base_revision"] == base, f"rollback base mismatch: {revision}")
-            for unit in data["images"]:
-                need(unit in PORTS, "unknown service")
-                secure(bundle / f"{unit}.tar.gz", os.geteuid())
+            check_retained_bundle(inbox, revision, base, records)
             keep.add(revision)
         for release in (active, previous):
             need(set(release["images"]) == set(PORTS), "incomplete rollback checkpoint")
@@ -1129,24 +1386,31 @@ def main():
     modes.add_argument("--engagement-config", choices=("apply", "revert"))
     modes.add_argument("--google-oauth-config", choices=("apply", "revert", "reconcile"))
     modes.add_argument("--retain", choices=("preview", "apply"))
+    # Proposed local administrator maintenance only. No transport input can
+    # choose this selector; a fixed root-only inherited record must authenticate it.
+    modes.add_argument("--rehearsal", choices=("begin", "recover", "dispose"))
+    modes.add_argument("--retired-trust-preflight", action="store_true")
+    modes.add_argument("--gmail-smtp-config", choices=("apply", "recover"))
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.engagement_config or args.google_oauth_config:
+    if args.rehearsal or args.gmail_smtp_config:
+        if args.source_sha or args.bundle:
+            parser.error("operator configuration does not accept a selected bundle")
+    elif args.engagement_config or args.google_oauth_config:
         if args.source_sha or args.bundle:
             parser.error("configuration does not accept a bundle")
-    elif args.retain:
+    elif args.retain or args.retired_trust_preflight:
         if args.source_sha or args.bundle:
-            parser.error("retention does not accept a bundle")
+            parser.error("retention or trust preflight does not accept a bundle")
     elif args.current and (args.source_sha or args.bundle) or not args.current and not (
             args.source_sha and args.bundle and args.bundle.is_absolute()):
         parser.error("use --current or --source-sha FULL_SHA --bundle /absolute/path")
     os.umask(0o077)
     FAILURE_STAGE = "target-validation"
-    stack_dir, target = check_target()
+    stack_dir, target = check_target(trust_preflight=args.retired_trust_preflight)
     state_dir = Path(target["state_directory"])
     need(state_dir.resolve(strict=True) == state_dir, "deployment state path not canonical")
-    stack = Stack(stack_dir, state_dir)
     info = state_dir.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
          "deployment state directory not private")
@@ -1163,11 +1427,118 @@ def main():
             print("Retention deferred: deployment busy")
             return
         marker = state_dir / "engagement-config.pending"
-        need(not marker.exists() or args.engagement_config in ("apply", "revert"),
+        need(not path_present(marker) or args.engagement_config in ("apply", "revert"),
              "engagement recovery is required")
         google_marker = state_dir / "google-oauth-config.pending"
-        need(not os.path.lexists(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
+        need(not path_present(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
              "Google OAuth configuration recovery is required")
+        rehearsal_enrolled = ("rehearsal" in target or path_present(state_dir / "rehearsal.sqlite") or args.rehearsal)
+        gmail_enrolled = ("gmail_smtp" in target or path_present(state_dir / "gmail-smtp-config.json") or
+                          path_present(TARGET.parent / "gmail-smtp-config-request.json") or args.gmail_smtp_config)
+        if args.retired_trust_preflight:
+            FAILURE_STAGE = "bundle-signature"
+            need(not path_present(marker) and not path_present(google_marker),
+                 "configuration recovery blocks trust commissioning")
+            need(not rehearsal_enrolled,
+                 "rehearsal enrollment requires separately reviewed trust commissioning")
+            need(not gmail_enrolled,
+                 "Gmail configuration enrollment requires separately reviewed trust commissioning")
+            verify_migrated_lineage(state_file, target, preflight=True, journal_file=journal_file)
+            FAILURE_STAGE = "current-verification"
+            stack = Stack(stack_dir, state_dir)
+            need(current_revision(stack, state_file, journal_file, stack.config()) ==
+                 target["retired_trust"]["anchor_revision"], "original accepted runtime anchor is not reconciled")
+            print("Testing historical trust preflight verified; operator commissioning still required.")
+            return
+        if "retired_trust" in target:
+            FAILURE_STAGE = "bundle-signature"
+            verify_migrated_lineage(state_file, target)
+        if rehearsal_enrolled or gmail_enrolled:
+            from types import SimpleNamespace
+            api = SimpleNamespace(TARGET=TARGET, KEY=KEY, RETIRED_KEY=RETIRED_KEY,
+                                  TRUST_COMMISSIONED=TRUST_COMMISSIONED, root_chain=root_chain, secure=secure,
+                                  path_present=path_present, atomic_json=atomic_json, PROJECT=PROJECT,
+                                  COMPOSE_FILES=COMPOSE_FILES, ENGAGEMENT_COMPOSE=ENGAGEMENT_COMPOSE,
+                                  ENGAGEMENT_ENVS=ENGAGEMENT_ENVS, ENGAGEMENT_ROOT=ENGAGEMENT_ROOT,
+                                  GOOGLE_COMPOSE=GOOGLE_COMPOSE,
+                                  INGRESS_CONFIG=INGRESS_CONFIG, trusted_mail_store=trusted_mail_store,
+                                  sha=sha, load_bundle=load_bundle, PORTS=PORTS, DOCKER=DOCKER,
+                                  run=run, DISCOVERY=DISCOVERY, PROVIDER=PROVIDER, PROVIDER_LABEL=PROVIDER_LABEL,
+                                  REPOSITORY=REPOSITORY, accepted_image=accepted_image, verify_recovery=verify_recovery)
+        mode = "ordinary"
+        stacks = {}
+        def stack_for(selected):
+            # Preserve the existing stack constructor for all unselected
+            # actions; the proved selected stack retains its credential snapshot.
+            if selected not in stacks:
+                stacks[selected] = (Stack(stack_dir, state_dir) if selected == "ordinary" else
+                                    Stack(stack_dir, state_dir, gmail_mode=selected))
+            return stacks[selected]
+        if gmail_enrolled:
+            import gmail_smtp_caller
+            import gmail_smtp_guest
+            gmail = gmail_smtp_caller.Enrollment(target, state_dir, TARGET.parent, api)
+            if not args.gmail_smtp_config:
+                record = gmail.ordinary()
+                if record is not None and record.get("mode", "ordinary") != "ordinary":
+                    mode = record["mode"]
+                    snapshots = gmail_smtp_guest.render_pair(api, stack_for, (mode,), gmail.approved)
+                    need(snapshots[mode][1] == record["configuration"], "accepted Gmail protected configuration changed")
+                    need(not (args.google_oauth_config or args.engagement_config),
+                         "selected Gmail configuration requires separate reviewed maintenance coordination")
+        stack = stack_for(mode)
+        if rehearsal_enrolled:
+            import rehearsal_guest
+            enrollment = rehearsal_guest.Enrollment(target, state_dir, TARGET.parent, api)
+            if not args.rehearsal:
+                enrollment.require_ordinary()
+            else:
+                need(enrollment.enabled, "operator rehearsal not commissioned")
+                inbox = Path(target["inbox"])
+                root_chain(inbox.parent)
+                info = inbox.lstat()
+                need(inbox.resolve(strict=True) == inbox and stat.S_ISDIR(info.st_mode) and
+                     info.st_uid == os.geteuid() and not info.st_mode & 0o077, "unsafe testing inbox")
+                fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    # Retention and transport use this same lock. Never wait
+                    # while holding the deployment lock (transport locks in reverse order).
+                    def exclusive():
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    exclusive()
+                    record = rehearsal_guest.run_operator(args.rehearsal, api, stack, target, state_file,
+                                                          journal_file, enrollment, exclusive)
+                    # Deliberately distinct from the ordinary successful apply receipt.
+                    print("Testing rehearsal operator result (not an active deployment).")
+                    print(json.dumps(record, sort_keys=True))
+                finally:
+                    os.close(fd)
+                return
+        if args.gmail_smtp_config:
+            FAILURE_STAGE = "configuration-verification"
+            need(gmail.enabled, "Gmail configuration not commissioned")
+            inbox = Path(target["inbox"])
+            root_chain(inbox.parent)
+            info = inbox.lstat()
+            need(inbox.resolve(strict=True) == inbox and stat.S_ISDIR(info.st_mode) and
+                 info.st_uid == os.geteuid() and not info.st_mode & 0o077, "unsafe testing inbox")
+            fd = os.open(inbox, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                def exclusive():
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                exclusive()
+                runtime = gmail_smtp_guest.Runtime(api, stack_for, target, state_file, journal_file, gmail, exclusive)
+                operator = gmail_smtp_caller.Caller(gmail, runtime)
+                if args.gmail_smtp_config == "apply":
+                    operator.apply()
+                else:
+                    operator.recover()
+                print("Testing Gmail configuration verified (not an image deployment or mailbox receipt).")
+            finally:
+                os.close(fd)
+            return
         if args.google_oauth_config:
             FAILURE_STAGE = "configuration-verification"
             google_oauth_config(stack, state_dir, args.google_oauth_config)
@@ -1180,7 +1551,7 @@ def main():
             return
         if args.retain:
             FAILURE_STAGE = "retention-verification"
-            retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview")
+            retain(stack, state_file, journal_file, Path(target["inbox"]), preview=args.retain == "preview", target=target)
             return
         if args.current:
             FAILURE_STAGE = "current-verification"

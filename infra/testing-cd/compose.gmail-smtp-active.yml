@@ -1,0 +1,7 @@
+# Source-only companion selected by a separately reviewed protected caller.
+# The ordinary Gmail overlay remains disabled even with ambient settings.
+services:
+  identity-service:
+    environment:
+      roomscanner.identity.mail.enabled: "true"
+      ROOMSCANNER_IDENTITY_MAIL_ENABLED: "true"

@@ -16,6 +16,8 @@ import io.roomscanner.customer.discovery.application.RoomLookup.Detail;
 import io.roomscanner.customer.discovery.application.RoomLookup.Discount;
 import io.roomscanner.customer.discovery.application.RoomLookup.Listing;
 import io.roomscanner.customer.discovery.application.RoomLookup.Room;
+import io.roomscanner.customer.discovery.application.RoomLookup.Selection;
+import io.roomscanner.customer.discovery.application.RoomLookup.UnavailableStay;
 import io.roomscanner.customer.discovery.application.SearchProviders.Category;
 import io.roomscanner.customer.discovery.application.SearchProviders.Match;
 import io.roomscanner.customer.discovery.application.SearchProviders.Page;
@@ -275,6 +277,16 @@ class RoomLookupHttpTest {
   }
 
   @Test
+  void localRoomListAndDetailRejectOverlongStaysBeforeLookup() throws Exception {
+    var stay = "?cityCode=JP-TYO&checkInDate=2027-01-12&checkOutDate=2027-02-12";
+    for (var path : List.of("/providers/" + PROVIDER + "/rooms", DETAIL)) {
+      var failure = get(path + stay, 400);
+      assertThat(failure.at("/details/0/issue").asText()).isEqualTo("STAY_TOO_LONG");
+    }
+    verifyNoInteractions(catalogue, gateway);
+  }
+
+  @Test
   void remoteRoomsAndColdDetailRejectBranchesOutsideTheProvider() throws Exception {
     when(gateway.cities("SQUAD-10")).thenReturn(List.of(new Market("VN-HAN", "Hanoi", "SQUAD-9")));
     when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
@@ -478,11 +490,10 @@ class RoomLookupHttpTest {
   }
 
   @Test
-  void legacyLookupsKeepPositiveListQuantityAndRejectUnsupportedExtensions() throws Exception {
+  void legacyLookupsKeepPositiveListQuantityAndRejectUnsupportedParameters() throws Exception {
     when(catalogue.list(any())).thenReturn(Optional.of(listing(room(Basis.CATALOGUE, 2, null))));
-    assertThat(get(LIST + MARKET + "&roomQuantity=21", 200).path("rooms").isEmpty()).isTrue();
+    get(LIST + MARKET + "&roomQuantity=21", 200);
     for (String path : List.of(LIST, DETAIL)) {
-      get(path + MARKET + "&adults=2", 400);
       get(path + MARKET + "&children=0", 400);
     }
     get(LIST + MARKET + "&branchId=" + UUID.randomUUID(), 400);
@@ -558,9 +569,25 @@ class RoomLookupHttpTest {
       })
   void rejectsInvalidRequestBeforeLookup(String suffix) throws Exception {
     get(LIST + suffix, 400);
-    get(DETAIL + MARKET + "&roomQuantity=1", 400);
+    get(DETAIL + MARKET + "&roomQuantity=21", 400);
     get(LIST + "/1-2-3-4-5" + MARKET, 400);
     verifyNoInteractions(catalogue, gateway);
+  }
+
+  @Test
+  void partyAndQuantityAreValidatedAndBoundBeforeOwnerLookup() throws Exception {
+    get(LIST + MARKET + "&children=1", 400);
+    get(DETAIL + MARKET + "&adults=31", 400);
+    get(DETAIL + MARKET + "&adults=1&children=0&roomQuantity=2", 400);
+    verifyNoInteractions(catalogue, gateway);
+    var branch = UUID.randomUUID();
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, true, 2, 1, branch);
+    when(catalogue.detail(selection, ROOM)).thenThrow(new UnavailableStay());
+    var reply =
+        get(DETAIL + MARKET + "&roomQuantity=1&adults=2&children=1&branchId=" + branch, 422);
+    assertThat(reply.path("code").asText()).isEqualTo("ROOM_UNAVAILABLE");
+    verify(catalogue).detail(selection, ROOM);
+    verifyNoInteractions(gateway);
   }
 
   @ParameterizedTest
