@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 import socket
+import stat
 import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -351,6 +352,126 @@ class GmailSubmissionRelayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(upstream.data, customer_payload)
         self.assertEqual(downstream.data, peer_payload)
         self.assertTrue(upstream.closed and downstream.closed)
+
+
+class ManagedGmailRoleTest(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("gmail_roles", Path(__file__).with_name("gmail-smtp-relay.py"))
+        cls.roles = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.roles)
+
+    def approved_args(self, role):
+        args = [role, "--link-interface", "fixture-link", "--link-local", "fe80::1",
+                "--link-peer", "fe80::2", "--link-port", "9443"]
+        if role == "vm":
+            args += ["--identity-bridge", "fixture-bridge", "--identity-bind", BIND, "--identity-peer", PEER]
+        return args
+
+    def approved_env(self):
+        return {self.roles.ENABLE: "true", self.roles.MODE: "normal"}
+
+    async def test_disabled_or_sandbox_cannot_load_source_or_start_listener(self):
+        for enabled, mode in ((None, None), ("false", "normal"), ("true", None),
+                              ("true", "sandbox"), ("TRUE", "normal")):
+            env = {k: v for k, v in ((self.roles.ENABLE, enabled), (self.roles.MODE, mode)) if v is not None}
+            with self.subTest(enabled=enabled, mode=mode), patch.dict(os.environ, env, clear=True), \
+                    patch.object(self.roles, "_load_transport") as load, \
+                    patch.object(self.roles.asyncio, "start_server", new_callable=AsyncMock) as serve:
+                with self.assertRaisesRegex(RuntimeError, "disabled"):
+                    await self.roles.main(self.approved_args("vm"))
+                load.assert_not_called()
+                serve.assert_not_awaited()
+
+    async def test_managed_roles_use_separate_fixed_connector_and_exact_inherited_socket(self):
+        for role in ("vm", "egress"):
+            with self.subTest(role=role), patch.dict(os.environ, self.approved_env(), clear=True), \
+                    patch.object(self.roles, "_load_transport", return_value=relay), \
+                    patch.object(relay.ScopedLink, "approved") as scoped, \
+                    patch.object(relay.GmailSubmissionBinding, "approved") as gmail, \
+                    patch.object(relay.Binding, "approved", side_effect=AssertionError("OAuth binding selected")) as oauth, \
+                    patch.object(relay, "GoogleRelay") as service, \
+                    patch.object(relay, "inherited_listener") as inherited, \
+                    patch.object(self.roles.asyncio, "start_server", new_callable=AsyncMock) as start:
+                link, listener, server = scoped.return_value, inherited.return_value, start.return_value
+                server.__aenter__ = AsyncMock(return_value=server)
+                server.__aexit__ = AsyncMock(return_value=False)
+                server.serve_forever = AsyncMock()
+                await self.roles.main(self.approved_args(role))
+                scoped.assert_called_once_with("fe80::1", "fe80::2", "fixture-link", 9443)
+                if role == "vm":
+                    gmail.assert_called_once_with(BIND, PEER, "fixture-bridge")
+                    binding, connector = gmail.return_value, link.connect
+                else:
+                    gmail.assert_not_called()
+                    binding, connector = link, relay.connect_gmail_submission
+                oauth.assert_not_called()
+                service.assert_called_once_with(binding, connector)
+                inherited.assert_called_once_with(binding)
+                start.assert_awaited_once_with(service.return_value.handle, sock=listener)
+                server.serve_forever.assert_awaited_once_with()
+                listener.close.assert_called_once_with()
+
+    async def test_missing_inherited_socket_or_client_destination_never_starts(self):
+        with patch.dict(os.environ, self.approved_env(), clear=True), \
+                patch.object(self.roles, "_load_transport", return_value=relay) as load, \
+                patch.object(relay, "interface_index", return_value=7), \
+                patch.object(self.roles.asyncio, "start_server", new_callable=AsyncMock) as serve:
+            with self.assertRaisesRegex(RuntimeError, "approved managed listener"):
+                await self.roles.main(self.approved_args("egress"))
+            serve.assert_not_awaited()
+            load.reset_mock()
+            with self.assertRaises(SystemExit):
+                await self.roles.main(self.approved_args("egress") + ["--provider", "arbitrary"])
+            load.assert_not_called()
+            serve.assert_not_awaited()
+
+    def test_fixed_helper_source_is_verified_before_load(self):
+        with patch.object(self.roles, "_protected_source") as verify:
+            transport = self.roles._load_transport()
+        self.assertEqual([call.args[0].name for call in verify.call_args_list],
+                         ["gmail-smtp-relay.py", "google-oauth-relay.py"])
+        self.assertEqual(transport.GMAIL_SUBMISSION_HOST, "smtp.gmail.com")
+        self.assertEqual(transport.GMAIL_SUBMISSION_PORT, 587)
+        self.assertEqual(transport.GOOGLE_HOST, "oauth2.googleapis.com")
+        with patch.object(self.roles, "_protected_source", side_effect=RuntimeError("untrusted")), \
+                patch.object(self.roles, "ModuleType") as load:
+            with self.assertRaisesRegex(RuntimeError, "untrusted"):
+                self.roles._load_transport()
+            load.assert_not_called()
+
+    def test_service_and_socket_examples_cannot_install_or_enable_a_listener(self):
+        directory = Path(__file__).parent
+        def settings(name):
+            return [line.strip() for line in (directory / name).read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")]
+        service = settings("gmail-smtp-managed.service.example")
+        listener = settings("gmail-smtp.socket.example")
+        self.assertIn("Environment=ROOMSCANNER_GMAIL_SUBMISSION_ENABLED=false", service)
+        self.assertIn("Environment=ROOMSCANNER_GMAIL_SUBMISSION_MODE=disabled", service)
+        self.assertNotIn("[Install]", service + listener)
+        self.assertFalse(any(line.startswith(("ExecStart=", "EnvironmentFile=")) for line in service))
+        self.assertFalse(any(line.startswith(("ListenStream=", "BindToDevice=")) for line in listener))
+
+    def test_protected_source_refuses_untrusted_parent_or_source_metadata(self):
+        path, parent = Mock(), Mock()
+        path.is_absolute.return_value = True
+        path.resolve.return_value = path
+        path.parent = parent
+        parent.parents = ()
+        parent.lstat.return_value = Mock(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        path.lstat.return_value = Mock(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_nlink=1)
+        with patch.object(self.roles.os, "name", "posix"):
+            self.roles._protected_source(path)
+            for info in (Mock(st_mode=stat.S_IFREG | 0o666, st_uid=0, st_nlink=1),
+                         Mock(st_mode=stat.S_IFREG | 0o644, st_uid=1001, st_nlink=1),
+                         Mock(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_nlink=2)):
+                path.lstat.return_value = info
+                with self.assertRaisesRegex(RuntimeError, "not protected"):
+                    self.roles._protected_source(path)
+            parent.lstat.return_value = Mock(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
+            with self.assertRaisesRegex(RuntimeError, "directory is not protected"):
+                self.roles._protected_source(path)
 
 
 if __name__ == "__main__":
