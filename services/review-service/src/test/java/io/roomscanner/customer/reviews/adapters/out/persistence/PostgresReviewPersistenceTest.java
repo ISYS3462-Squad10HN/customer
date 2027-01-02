@@ -11,6 +11,11 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void pmsSourceReadsActualEditTimeAndSkipsArchivedRows() throws Exception {
+    PostgresReviewPersistenceChecks.pmsSourceReadsActualEditTimeAndSkipsArchivedRows();
+  }
+
+  @Test
   void ownedUxPatchesAndArchiveReachTheRatingWire() throws Exception {
     PostgresReviewPersistenceChecks.ownedUxPatchesAndArchiveReachTheRatingWire();
   }
@@ -35,6 +40,11 @@ class PostgresReviewPersistenceTest {
   void aRebuiltProjectionSettlesOnTheLatestStateWhenAnOlderOneArrivesLast() throws Exception {
     PostgresReviewPersistenceChecks
         .aRebuiltProjectionSettlesOnTheLatestStateWhenAnOlderOneArrivesLast();
+  }
+
+  @Test
+  void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    PostgresReviewPersistenceChecks.conflictingCommerceIdentitySurvivesRestart();
   }
 
   @Test
@@ -86,6 +96,11 @@ class PostgresReviewPersistenceTest {
   @Test
   void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
     PostgresReviewPersistenceChecks.earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence();
+  }
+
+  @Test
+  void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    PostgresReviewPersistenceChecks.primaryRefusesIncompleteStorageUntilTheMigrationsArePresent();
   }
 
   @Test

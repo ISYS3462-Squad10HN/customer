@@ -440,7 +440,11 @@ function EditorReady(
       const value = props.original
         ? 'eligible'
         : await eligibility(props.bookingId, signal);
-      if (value !== 'eligible' && value !== 'ineligible')
+      if (
+        value !== 'eligible' &&
+        value !== 'ineligible' &&
+        value !== 'check-on-publish'
+      )
         throw new ReviewFailure('unavailable');
       return value;
     },

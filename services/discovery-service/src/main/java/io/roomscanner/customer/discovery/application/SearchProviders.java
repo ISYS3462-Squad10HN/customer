@@ -144,7 +144,35 @@ public final class SearchProviders {
       Set<Amenity> amenities,
       StockBasis stockBasis,
       int quantity,
-      BigDecimal fromPrice) {}
+      BigDecimal fromPrice,
+      ProviderRating rating) {
+    public Match(
+        String id,
+        String name,
+        Category category,
+        String city,
+        String country,
+        String cityCode,
+        Set<RoomType> roomTypes,
+        Set<Amenity> amenities,
+        StockBasis stockBasis,
+        int quantity,
+        BigDecimal fromPrice) {
+      this(
+          id,
+          name,
+          category,
+          city,
+          country,
+          cityCode,
+          roomTypes,
+          amenities,
+          stockBasis,
+          quantity,
+          fromPrice,
+          null);
+    }
+  }
 
   /** Application projection only; not the public OpenAPI response DTO. */
   public record Page(List<Match> matches, String nextCursor) {

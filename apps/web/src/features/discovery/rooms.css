@@ -639,3 +639,43 @@
     align-self: center;
   }
 }
+
+.hotel-rating,
+.hotel-reviews {
+  margin-block: 1.5rem;
+}
+.room-page .hotel-rating h2,
+.room-page .hotel-reviews h2 {
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+}
+.hotel-rating__source-time,
+.hotel-review time {
+  color: var(--rs-color-muted);
+  font-size: 0.875rem;
+}
+.hotel-reviews__source {
+  margin-block: 1rem;
+}
+.hotel-reviews__list {
+  margin-block: 0.5rem 1rem;
+  padding-inline-start: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.75rem;
+}
+.hotel-review {
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  color: var(--rs-color-ink);
+}
+.hotel-review p {
+  margin-block: 0 0.5rem;
+}
+.hotel-review__attributes {
+  margin-block: 0.5rem;
+}
+.hotel-review__comment {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

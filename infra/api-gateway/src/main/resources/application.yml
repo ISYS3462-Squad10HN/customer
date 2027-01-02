@@ -81,6 +81,9 @@ roomscanner:
     # The addresses of those proxies, or networks that hold nothing else. What any other address says
     # about its client is ignored, and so is everything while this is empty.
     trusted-peers: "${GATEWAY_TRUSTED_PEERS:}"
+    private-reviews:
+      enabled: ${GATEWAY_PRIVATE_REVIEWS_ENABLED:false}
+      secret: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:}
     # BE-U04: requests in any 60 seconds to everything except /api/auth and /api/webhooks. The first is
     # for one customer with a valid session, the second for one address otherwise.
     limits:

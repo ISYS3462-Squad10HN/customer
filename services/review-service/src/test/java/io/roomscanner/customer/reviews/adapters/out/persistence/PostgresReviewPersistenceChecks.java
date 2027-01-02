@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
 import io.roomscanner.customer.reviews.application.CustomerReviewService;
+import io.roomscanner.customer.reviews.application.PmsSourceReviewFeed;
 import io.roomscanner.customer.reviews.application.ProviderRatingService;
 import io.roomscanner.customer.reviews.application.PublicReviewFeed;
 import io.roomscanner.customer.reviews.application.RatingCalculator;
@@ -80,6 +81,79 @@ final class PostgresReviewPersistenceChecks {
               .map(r -> r.position().reviewId())
               .toList());
       check(db.shard.transaction(tx -> tx.publicReviewRows("unrelated", null, 10)).isEmpty());
+    }
+  }
+
+  static void pmsSourceReadsActualEditTimeAndSkipsArchivedRows() throws Exception {
+    try (var db = new Fixture()) {
+      var provider = UUID.fromString(PROVIDER);
+      var firstId = UUID.fromString("f1111111-1111-4111-8111-111111111111");
+      var secondId = UUID.fromString("01111111-1111-4111-8111-111111111111");
+      var firstOrder = UUID.randomUUID();
+      var secondOrder = UUID.randomUUID();
+      var newerOrder = UUID.randomUUID();
+      db.projection.apply(evidence(firstOrder, 1, ReservationStatus.CONFIRMED));
+      db.projection.apply(evidence(secondOrder, 1, ReservationStatus.CONFIRMED));
+      db.projection.apply(evidence(newerOrder, 1, ReservationStatus.CONFIRMED));
+      new CustomerReviewService(db.shard, CLOCK, () -> firstId).create(OWNER, firstOrder, CONTENT);
+      new CustomerReviewService(db.shard, CLOCK, () -> secondId)
+          .create(OWNER, secondOrder, CONTENT);
+      var cursors = new java.util.HashMap<UUID, ReviewShardRepository.Cursor>();
+      var feed =
+          new PmsSourceReviewFeed(
+              Map.of(provider, List.of(db.shard)),
+              new PmsSourceReviewFeed.Cursors() {
+                @Override
+                public java.util.Optional<ReviewShardRepository.Cursor> resolve(
+                    UUID owner, String token) {
+                  return provider.equals(owner)
+                      ? java.util.Optional.ofNullable(cursors.get(UUID.fromString(token)))
+                      : java.util.Optional.empty();
+                }
+
+                @Override
+                public UUID issue(UUID owner, ReviewShardRepository.Cursor position) {
+                  var token = UUID.randomUUID();
+                  cursors.put(token, position);
+                  return token;
+                }
+              },
+              provider::equals);
+      var first = feed.read(provider, null, 1, (rows, more) -> rows.size());
+      assertEquals(PublicReviewFeed.Status.OK, first.status());
+      assertEquals(firstId, first.items().getFirst().reviewId());
+      assertEquals(CLOCK.instant(), first.items().getFirst().updatedAt());
+
+      var editAt = CLOCK.instant().plusSeconds(60);
+      var later =
+          new CustomerReviewService(
+              db.shard, Clock.fixed(editAt, ZoneOffset.UTC), UUID::randomUUID);
+      later.edit(OWNER, secondId, old -> new ReviewContent(old.scores(), old.feedback(), null));
+      later.delete(OWNER, firstId);
+      var newest = later.create(OWNER, newerOrder, CONTENT);
+
+      var next = feed.read(provider, first.nextCursor(), 10, (rows, more) -> rows.size());
+      assertEquals(PublicReviewFeed.Status.OK, next.status());
+      assertEquals(1, next.items().size());
+      var item = next.items().getFirst();
+      assertEquals(secondId, item.reviewId());
+      assertEquals(CLOCK.instant(), item.createdAt());
+      assertEquals(editAt, item.updatedAt());
+      assertEquals(null, item.comment());
+      assertEquals(
+          Map.of(RatingCategory.SERVICE, 4, RatingCategory.ROOM, 3), item.subcategoryScores());
+      assertEquals(
+          List.of(
+              new PmsSourceReviewFeed.Preset(
+                  RatingCategory.SERVICE, FeedbackOption.SERVICE_CONVENIENT.label())),
+          item.presetFeedback());
+      assertEquals(null, next.nextCursor());
+      later.delete(OWNER, secondId);
+      assertEquals(
+          List.of(newest.reviewId()),
+          feed.read(provider, null, 10, (rows, more) -> rows.size()).items().stream()
+              .map(PmsSourceReviewFeed.Item::reviewId)
+              .toList());
     }
   }
 
@@ -204,6 +278,21 @@ final class PostgresReviewPersistenceChecks {
           "Synthetic review");
 
   private static final String COMMENT_MIGRATION = "/db/migration/V3__review_comment_word_limit.sql";
+
+  static void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    try (var db = new Fixture(false)) {
+      var config = new ReviewPrimaryConfiguration();
+      assertThrows(IllegalArgumentException.class, () -> config.reviewPrimary(db.shardSource, ""));
+      String url = System.getenv("REVIEW_TEST_JDBC_URL");
+      assertEquals(
+          "Apply Reviews migrations V1 through V3 before enabling the primary",
+          assertThrows(IllegalStateException.class, () -> config.reviewPrimary(db.shardSource, url))
+              .getMessage());
+      db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+      db.shardSource.migrate(COMMENT_MIGRATION);
+      check(config.reviewPrimary(db.shardSource, url) instanceof JdbcReviewShardRepository);
+    }
+  }
 
   static void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
     try (var db = new Fixture(false)) {
@@ -335,8 +424,16 @@ final class PostgresReviewPersistenceChecks {
       check(db.count("review") == 0 && db.count("review_index_change") == 0);
       var foreign =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OTHER, order, CONTENT));
-      assertEquals(Kind.NOT_FOUND, foreign.kind());
+      assertEquals(Kind.UNAVAILABLE, foreign.kind());
+      check(foreign.isEligibilityUnavailable());
       check(foreign.eligibleFrom().isEmpty());
+      var missing =
+          assertThrows(
+              ReviewFailure.class,
+              () -> service(db.shard).create(OTHER, UUID.randomUUID(), CONTENT));
+      assertEquals(foreign.kind(), missing.kind());
+      check(missing.isEligibilityUnavailable() && missing.eligibleFrom().isEmpty());
+      check(db.count("review") == 0 && db.count("review_index_change") == 0);
       db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
       var revoked =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OWNER, order, CONTENT));
@@ -604,6 +701,40 @@ final class PostgresReviewPersistenceChecks {
       assertEquals(ReservationStatus.CONFIRMED, open.evidence().reservationStatus());
       check(!open.conflictingRevision());
       service(db.shard).create(OWNER, confirmed, CONTENT);
+    }
+  }
+
+  static void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      var trusted = evidence(order, 2, ReservationStatus.CONFIRMED);
+      db.projection.applyTrusted(trusted);
+      var wrongOwner =
+          new BookingEligibilityEvidence(
+              order,
+              UUID.randomUUID(),
+              trusted.providerId(),
+              4,
+              trusted.reservationStatus(),
+              trusted.eligibleFrom(),
+              trusted.propertyTimeZone());
+      var quarantine = db.projection.applyTrusted(wrongOwner);
+      assertEquals(trusted, quarantine.evidence());
+      assertEquals(4, quarantine.highestObservedRevision());
+      check(quarantine.conflictingRevision());
+
+      var reopened = new JdbcReviewShardRepository(db.shardSource);
+      var projection = new ReviewEligibilityProjectionService(reopened);
+      assertEquals(quarantine, projection.applyTrusted(trusted));
+      assertEquals(
+          quarantine, projection.applyTrusted(evidence(order, 4, ReservationStatus.CONFIRMED)));
+      fail(Kind.UNAVAILABLE, () -> service(reopened).create(OWNER, order, CONTENT));
+
+      var corrected = projection.applyTrusted(evidence(order, 5, ReservationStatus.CONFIRMED));
+      check(!corrected.conflictingRevision());
+      var review = service(reopened).create(OWNER, order, CONTENT);
+      assertEquals(OWNER, review.customerId());
+      assertEquals(PROVIDER, review.providerId());
     }
   }
 

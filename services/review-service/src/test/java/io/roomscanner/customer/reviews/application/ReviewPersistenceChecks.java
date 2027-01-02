@@ -58,12 +58,20 @@ public final class ReviewPersistenceChecks {
     var confirmed = evidence(3, ReservationStatus.CONFIRMED, true);
     projection.apply(confirmed);
     check(projection.apply(confirmed).equals(ReviewEligibility.initial(confirmed)));
-    check(
+    var foreign =
         fails(
-                Kind.NOT_FOUND,
-                () -> service(store, MIDNIGHT.minusNanos(1)).create(OTHER, ORDER, CONTENT))
-            .eligibleFrom()
-            .isEmpty());
+            Kind.UNAVAILABLE,
+            () -> service(store, MIDNIGHT.minusNanos(1)).create(OTHER, ORDER, CONTENT));
+    check(foreign.isEligibilityUnavailable());
+    check(foreign.eligibleFrom().isEmpty());
+    // Even a preflight that proved ownership cannot authorize an insert after the locked
+    // evidence changes. This artificial repository transition exercises the recheck.
+    store.afterNextTransaction = () -> store.evidence.remove(ORDER);
+    check(
+        fails(Kind.UNAVAILABLE, () -> service.create(OWNER, ORDER, CONTENT))
+            .isEligibilityUnavailable());
+    check(store.active.isEmpty());
+    projection.apply(confirmed);
     var early =
         fails(
             Kind.INELIGIBLE,
@@ -280,8 +288,7 @@ public final class ReviewPersistenceChecks {
     }
   }
 
-  private static final class FakeShard
-      implements ReviewShardRepository, ReviewShardRepository.Session {
+  static final class FakeShard implements ReviewShardRepository, ReviewShardRepository.Session {
     private final Map<UUID, ReviewEligibility> evidence = new HashMap<>();
     private final Map<UUID, Review> active = new HashMap<>();
     private final Map<UUID, Review> archived = new HashMap<>();
