@@ -33,14 +33,18 @@ class ProviderRoomsController {
   private static final Set<String> FIELDS = Set.of("cityCode", "checkInDate", "checkOutDate");
   private final ObjectProvider<Catalogue> source;
   private final boolean testingMarkets;
+  private final boolean pmsRatingProjectionEnabled;
 
   private final ObjectProvider<SharedCatalogue.Gateway> partner;
 
   ProviderRoomsController(
       ObjectProvider<Catalogue> source,
       ObjectProvider<SharedCatalogue.Gateway> partner,
-      @Value("${discovery.catalogue.testing-markets:false}") boolean testingMarkets) {
+      @Value("${discovery.catalogue.testing-markets:false}") boolean testingMarkets,
+      @Value("${discovery.pms.rating-projection-enabled:false}")
+          boolean pmsRatingProjectionEnabled) {
     this.testingMarkets = testingMarkets;
+    this.pmsRatingProjectionEnabled = pmsRatingProjectionEnabled;
     this.partner = partner;
     this.source = source;
   }
@@ -80,7 +84,8 @@ class ProviderRoomsController {
       return invalid();
     }
     Catalogue catalogue;
-    if (SharedCatalogue.owner(query.cityCode()) != null) {
+    boolean shared = SharedCatalogue.owner(query.cityCode()) != null;
+    if (shared) {
       var gateway = partner.getIfAvailable();
       if (gateway == null) return unavailable();
       catalogue = new SharedCatalogue(gateway);
@@ -104,7 +109,10 @@ class ProviderRoomsController {
                           list.providerId(),
                           list.providerName(),
                           list.category(),
-                          list.rooms().stream().map(RoomView::from).toList())))
+                          list.rooms().stream().map(RoomView::from).toList(),
+                          shared && pmsRatingProjectionEnabled
+                              ? ProviderRatingView.from(list.rating())
+                              : null)))
           .orElseGet(ProviderRoomsController::missing);
     } catch (
         io.roomscanner.customer.discovery.application.SearchProviders.InvalidSelection unknown) {
@@ -148,7 +156,12 @@ class ProviderRoomsController {
 
   record ErrorBody(String code, String message, String traceId) {}
 
-  record Rooms(UUID providerId, String providerName, Category category, List<RoomView> rooms) {}
+  record Rooms(
+      UUID providerId,
+      String providerName,
+      Category category,
+      List<RoomView> rooms,
+      @JsonInclude(JsonInclude.Include.NON_NULL) ProviderRatingView rating) {}
 
   record Policy(
       String policyId,

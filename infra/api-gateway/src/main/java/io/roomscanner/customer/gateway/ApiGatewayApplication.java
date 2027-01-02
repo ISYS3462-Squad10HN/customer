@@ -122,7 +122,11 @@ public class ApiGatewayApplication {
                             filters
                                 .setPath("/reviews/feedback-options")
                                 .removeRequestHeader("Authorization")
-                                .removeRequestHeader("Cookie"))
+                                .removeRequestHeader("Cookie")
+                                .removeRequestHeader(
+                                    IdentitySessionGatewayFilterFactory.CUSTOMER_HEADER)
+                                .removeRequestHeader(PrivateReviewRoutes.CREDENTIAL)
+                                .removeRequestHeader("X-Commerce-Gateway"))
                     .metadata(CONNECT_TIMEOUT_ATTR, 2000)
                     .metadata(RESPONSE_TIMEOUT_ATTR, 5000)
                     .uri("lb://review-service"))
