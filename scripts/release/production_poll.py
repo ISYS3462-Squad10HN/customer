@@ -451,10 +451,36 @@ def require_automatic_authorization():
     raise Refused("automatic delivery is switched off: the signed-in checks of ADR-004 have not passed on Production")
 
 
+def require_operator_directory():
+    reason = "the operator configuration directory is not protected"
+    try:
+        insist(OPERATOR_CONFIGURATION.is_absolute() and ".." not in OPERATOR_CONFIGURATION.parts, reason)
+        for directory in (OPERATOR_CONFIGURATION, *OPERATOR_CONFIGURATION.parents):
+            item = directory.lstat()
+            insist(stat.S_ISDIR(item.st_mode) and item.st_uid == 0 and not item.st_mode & 0o022, reason)
+    except OSError:
+        raise Refused(reason) from None
+
+
+def protected_operator_record(item):
+    return (stat.S_ISREG(item.st_mode) and item.st_uid == 0 and not item.st_mode & 0o022
+            and item.st_nlink == 1 and item.st_size > 0)
+
+
 def require_rollout_scope(only):
     # Mirror the existing timer and one-off rehearsal policy at the command entry point.
     # These fixed, operator-controlled records are not created here and do not establish approval.
+    require_operator_directory()
     if only is None:
+        # The operator has to explicitly finish/clear rehearsal selection before an ordinary poll.
+        try:
+            (OPERATOR_CONFIGURATION / "rehearsal").lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise Refused("the operator rehearsal record cannot be inspected; ordinary delivery held") from None
+        else:
+            raise Refused("the operator rehearsal record is still present; ordinary delivery held")
         name = "rollback-verified"
         reason = "ordinary delivery requires the operator's verified Production rollback record"
     else:
@@ -465,13 +491,15 @@ def require_rollout_scope(only):
     path = OPERATOR_CONFIGURATION / name
     try:
         record = path.lstat()
-        insist(stat.S_ISREG(record.st_mode) and record.st_size > 0, reason)
+        insist(protected_operator_record(record), reason)
         if only is not None:
             expected = f"ONLY=--only={only}".encode("ascii")
             # Existing EnvironmentFile selection is a single canonical line. Check the actual
             # record, not an environment variable that a direct invocation could supply itself.
             with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-                insist(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), reason)
+                opened = os.fstat(stream.fileno())
+                insist(protected_operator_record(opened) and (record.st_dev, record.st_ino) ==
+                       (opened.st_dev, opened.st_ino), reason)
                 insist(stream.read(len(expected) + 2) in (expected, expected + b"\n"),
                        "the operator rehearsal record does not select the requested service")
     except OSError:
