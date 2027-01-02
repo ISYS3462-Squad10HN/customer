@@ -16,10 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Local Provider stock plus reviewed PMS city registrations for catalogue reads. */
 @Component
 public final class RegisteredMarketDirectory implements MarketDirectory {
-  private static final List<Market> LOCAL =
-      List.of(
-          new Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul")),
-          new Market("Tokyo", "JP", "JP-TYO", ZoneId.of("Asia/Tokyo")));
+  private static final List<Market> LOCAL = List.of(Market.SEOUL, Market.TOKYO);
 
   private static final Map<String, String> OWNERS =
       Map.of("VN", "SQUAD-9", "TH", "SQUAD-9", "FR", "SQUAD-4", "DE", "SQUAD-4");
@@ -65,7 +62,7 @@ public final class RegisteredMarketDirectory implements MarketDirectory {
 
   /** Registration alone does not provide a dated suggestion route. */
   public static boolean supportsSuggestions(Market market) {
-    return LOCAL.contains(market);
+    return market != null && market.supportsLocalSuggestions();
   }
 
   public static boolean localDestination(String city, String country, String code) {

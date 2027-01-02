@@ -1,5 +1,6 @@
 package io.roomscanner.customer.event.adapters.out.postgres;
 
+import io.roomscanner.customer.event.application.EventFavouriteService;
 import io.roomscanner.customer.event.application.EventFavouriteService.Favourite;
 import io.roomscanner.customer.event.application.EventFavouriteService.Page;
 import io.roomscanner.customer.event.application.EventFavouriteService.Store;
@@ -30,7 +31,13 @@ public final class JdbcEventFavouriteStore implements Store {
   public Optional<Favourite> save(UUID customerId, UUID eventId, UUID newFavouriteId, Instant now) {
     return transactions.execute(
         status ->
-            lockLiveEvent(eventId).map(event -> activate(customerId, newFavouriteId, now, event)));
+            lockLiveEvent(eventId)
+                .map(
+                    event -> {
+                      // Under the event lock: do not promise work the dispatcher cannot claim.
+                      EventFavouriteService.requireSuggestionMarket(event);
+                      return activate(customerId, newFavouriteId, now, event);
+                    }));
   }
 
   private Favourite activate(

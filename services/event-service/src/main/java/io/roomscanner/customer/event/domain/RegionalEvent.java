@@ -7,7 +7,15 @@ import java.util.UUID;
 
 public record RegionalEvent(
     UUID id, Details details, int revision, int scheduleVersion, Instant deletedAt) {
-  public record Market(String city, String country, String cityCode, ZoneId timeZone) {}
+  public record Market(String city, String country, String cityCode, ZoneId timeZone) {
+    public static final Market SEOUL = new Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul"));
+    public static final Market TOKYO = new Market("Tokyo", "JP", "JP-TYO", ZoneId.of("Asia/Tokyo"));
+
+    /** Registration of a shared city does not establish a dated suggestion route. */
+    public boolean supportsLocalSuggestions() {
+      return SEOUL.equals(this) || TOKYO.equals(this);
+    }
+  }
 
   public record Details(
       String name, String description, Market market, LocalDate startDate, LocalDate endDate) {

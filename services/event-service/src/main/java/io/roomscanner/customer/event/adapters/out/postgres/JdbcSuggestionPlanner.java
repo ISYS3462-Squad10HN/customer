@@ -40,7 +40,7 @@ public final class JdbcSuggestionPlanner {
     // Favourite writes and event edits take this same event lock. Collapse queued edits to
     // the current revision, leaving other favourites' in-flight correlations intact.
     var schedule = FavouriteSuggestionSchedule.plan(event, now);
-    if (schedule.isEmpty()) {
+    if (!event.details().market().supportsLocalSuggestions() || schedule.isEmpty()) {
       sql.sql(
               """
               UPDATE regional_event_suggestion_job SET status = 'CANCELLED'

@@ -91,6 +91,71 @@ class CustomerEventControllerTest {
   }
 
   @Test
+  void retainedSharedMarketsCannotQueueAnUnsupportableFavourite() throws Exception {
+    for (var market :
+        java.util.List.of(
+            new RegionalEvent.Market("Hanoi", "VN", "VN-HAN", ZoneId.of("Asia/Ho_Chi_Minh")),
+            new RegionalEvent.Market("Bangkok", "TH", "TH-BKK", ZoneId.of("Asia/Bangkok")),
+            new RegionalEvent.Market("Paris", "FR", "FR-PAR", ZoneId.of("Europe/Paris")),
+            new RegionalEvent.Market("Berlin", "DE", "DE-BER", ZoneId.of("Europe/Berlin")),
+            new RegionalEvent.Market("Tokyo", "JP", "JP-TYO", ZoneId.of("Asia/Seoul")))) {
+      var shared =
+          RegionalEvent.create(
+              UUID.randomUUID(),
+              new RegionalEvent.Details(
+                  "Retained event",
+                  "",
+                  market,
+                  LocalDate.of(2099, 4, 12),
+                  LocalDate.of(2099, 4, 18)));
+      events.insert(shared);
+      String path = "/events/" + shared.id() + "/favorite";
+      mvc.perform(user(put(path)))
+          .andExpect(status().isServiceUnavailable())
+          .andExpect(jsonPath("$.code").value("UNAVAILABLE"))
+          .andExpect(jsonPath("$.notificationStatus").doesNotExist());
+    }
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_favourite").query(Integer.class).single())
+        .isZero();
+    assertThat(
+            sql.sql("SELECT COUNT(*) FROM regional_event_suggestion_job")
+                .query(Integer.class)
+                .single())
+        .isZero();
+    // An old favourite remains removable but cannot promise a new suggestion or replan.
+    mvc.perform(user(put(favorite()))).andExpect(status().isOk());
+    var planner = new JdbcSuggestionPlanner(sql, tx);
+    assertThat(planner.planNext(Instant.now())).isTrue();
+    var details = event.details();
+    var shared =
+        event.update(
+            new RegionalEvent.Details(
+                details.name(),
+                details.description(),
+                new RegionalEvent.Market("Paris", "FR", "FR-PAR", ZoneId.of("Europe/Paris")),
+                details.startDate(),
+                details.endDate()));
+    assertThat(events.replace(shared, event.revision(), ScheduleChange.SUPERSEDE)).isTrue();
+    mvc.perform(user(put(favorite())))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("UNAVAILABLE"));
+    mvc.perform(user(get("/events/favorites")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].cityCode").value("FR-PAR"));
+    assertThat(planner.planNext(Instant.now())).isTrue();
+    assertThat(
+            sql.sql("SELECT status FROM regional_event_suggestion_job")
+                .query(String.class)
+                .single())
+        .isEqualTo("CANCELLED");
+    mvc.perform(user(delete(favorite()))).andExpect(status().isNoContent());
+    mvc.perform(user(get("/events/favorites")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(0));
+  }
+
+  @Test
   void adminManagesRegisteredMarketsWithoutPremium() throws Exception {
     outage = true;
     var markets = new RegisteredMarketDirectory("[]");
@@ -138,8 +203,8 @@ class CustomerEventControllerTest {
                     .contentType("application/merge-patch+json")
                     .content(
                         """
-        {"name":"Seoul Lanterns","city":"Seoul","country":"KR","cityCode":"KR-SEL","timeZone":"Asia/Seoul"}
-        """),
+                        {"name":"Seoul Lanterns","city":"Seoul","country":"KR","cityCode":"KR-SEL","timeZone":"Asia/Seoul"}
+                        """),
                 owner,
                 "ADMIN"))
         .andExpect(status().isOk());

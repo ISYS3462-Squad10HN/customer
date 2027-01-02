@@ -1,6 +1,7 @@
 package io.roomscanner.customer.event.application;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,6 +50,31 @@ class EventFavouriteServiceTest {
   EventFavouriteServiceTest() {
     store.events.put(EVENT, RegionalEvent.create(EVENT, details("Spring festival", START)));
     store.events.put(OTHER_EVENT, RegionalEvent.create(OTHER_EVENT, details("Food market", START)));
+  }
+
+  @Test
+  void retainedSharedEventCannotReportScheduledOrRequestedOrAuthorizeAnOldReply() {
+    Favourite original = service.save(CUSTOMER, EVENT);
+    UUID correlation = store.dispatchSuggestion(CUSTOMER, EVENT);
+    var market = new RegionalEvent.Market("Hanoi", "VN", "VN-HAN", ZoneId.of("Asia/Ho_Chi_Minh"));
+    // Deliberately preserve the generation to prove the market guard is required on its own.
+    var shared =
+        RegionalEvent.create(EVENT, new RegionalEvent.Details("Festival", "", market, START, END));
+    store.events.put(EVENT, shared);
+    assertThrows(
+        EventFavouriteService.SuggestionUnavailable.class, () -> service.save(CUSTOMER, EVENT));
+    assertEquals(1, store.planningRequests);
+    assertThrows(
+        EventFavouriteService.SuggestionUnavailable.class,
+        () -> service.notification(new Favourite(original.id(), shared, NOW)));
+    assertThrows(
+        EventFavouriteService.SuggestionUnavailable.class,
+        () -> service.notification(new Favourite(original.id(), shared, NOW, NOW)));
+    assertTrue(service.eligibleSuggestionRecipient(correlation).isEmpty());
+    assertFalse(service.authorizesSuggestion(CUSTOMER, EVENT, correlation));
+    assertEquals(original.id(), service.list(CUSTOMER, null, 10).items().getFirst().id());
+    service.remove(CUSTOMER, EVENT);
+    assertTrue(service.list(CUSTOMER, null, 10).items().isEmpty());
   }
 
   @Test
@@ -255,6 +281,7 @@ class EventFavouriteServiceTest {
       saveCalls++;
       RegionalEvent event = events.get(eventId);
       if (event == null || event.deletedAt() != null) return Optional.empty();
+      EventFavouriteService.requireSuggestionMarket(event);
 
       Key key = new Key(customerId, eventId);
       Selection saved = selections.get(key);

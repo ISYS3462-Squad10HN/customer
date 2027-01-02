@@ -145,6 +145,7 @@ public final class CustomerEventController {
 
   @ExceptionHandler({
     EventFavouriteService.EntitlementUnavailable.class,
+    EventFavouriteService.SuggestionUnavailable.class,
     DataAccessException.class,
     TransactionException.class
   })

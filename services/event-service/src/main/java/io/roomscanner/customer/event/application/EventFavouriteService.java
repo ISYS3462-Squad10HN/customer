@@ -41,6 +41,15 @@ public final class EventFavouriteService {
     }
   }
 
+  /** A successful favourite would promise a suggestion without an agreed route. */
+  public static final class SuggestionUnavailable extends RuntimeException {
+    @Serial private static final long serialVersionUID = 1L;
+
+    public SuggestionUnavailable() {
+      super("Event suggestions are unavailable for this market");
+    }
+  }
+
   public record PremiumPeriod(Instant startsAt, Instant validUntil) {
     private boolean includes(Instant now) {
       return !now.isBefore(startsAt) && now.isBefore(validUntil);
@@ -75,8 +84,9 @@ public final class EventFavouriteService {
   }
 
   public interface Store {
-    // Atomically check the event, upsert by customer and event, and record planning work
-    // only when activating a favourite. Keep its ID and activation time on retries.
+    // Atomically check the event and its suggestion route before mutating any favourite.
+    // Reject an unsupported market with SuggestionUnavailable. Upsert and record planning
+    // work only when activating a favourite; keep its ID and activation time on retries.
     Optional<Favourite> save(UUID customerId, UUID eventId, UUID newFavouriteId, Instant now);
 
     // Atomically remove the customer's favourite and cancel its current job.
@@ -117,7 +127,12 @@ public final class EventFavouriteService {
 
   public record Notification(String status, Instant notifyAt) {}
 
+  public static void requireSuggestionMarket(RegionalEvent event) {
+    if (!event.details().market().supportsLocalSuggestions()) throw new SuggestionUnavailable();
+  }
+
   public Notification notification(Favourite saved) {
+    requireSuggestionMarket(saved.event());
     if (saved.publishedAt() != null) return new Notification("REQUESTED", saved.publishedAt());
     Instant now = clock.instant();
     var plan =
@@ -174,7 +189,9 @@ public final class EventFavouriteService {
 
   private static boolean currentEventAllowsSuggestion(SuggestionRecipient target, Instant now) {
     RegionalEvent event = target.event();
-    if (event.deletedAt() != null || event.scheduleVersion() != target.requestedScheduleVersion()) {
+    if (event.deletedAt() != null
+        || event.scheduleVersion() != target.requestedScheduleVersion()
+        || !event.details().market().supportsLocalSuggestions()) {
       return false;
     }
     LocalDate localDate = LocalDate.ofInstant(now, event.details().market().timeZone());
