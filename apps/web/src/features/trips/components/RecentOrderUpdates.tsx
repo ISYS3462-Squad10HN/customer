@@ -17,16 +17,17 @@ export function RecentOrderUpdates({
 }) {
   const { value, error, loading, retry } = useRecentOrders(service);
   const heading = useRef<HTMLHeadingElement>(null);
+  const title = service.recent ? 'Recent order updates' : 'Pending payments';
   const refresh = () => focusBeforeRefresh(heading.current, retry);
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
   // Only the list is busy while a read runs, so the heading stays live.
   return (
-    <section className="trips-panel" aria-label="Recent order updates">
+    <section className="trips-panel" aria-label={title}>
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
-          Recent order updates
+          {title}
         </h2>
         {service.recent && !loading && !error && (
           <button className="rs-button" type="button" onClick={refresh}>
@@ -43,9 +44,9 @@ export function RecentOrderUpdates({
           loading messages each time Trips opens. */}
       {!service.recent && (
         <p>
-          Recent order recovery is not connected yet. Some unresolved orders may
-          not appear in the booking groups. If an earlier payment is uncertain,
-          do not pay again to recover it.
+          Some orders with pending payments may be missing from this list. If
+          you’re unsure whether you paid, check the original order status. Don’t
+          pay again.
         </p>
       )}
       <LoadingState

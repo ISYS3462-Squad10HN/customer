@@ -47,9 +47,7 @@ test('shows a skeleton while bookings load', async () => {
     .map((node) => node.textContent)
     .filter(Boolean);
   expect(announced).toEqual(['Loading bookings…']);
-  expect(host.textContent).toContain(
-    'Recent order recovery is not connected yet',
-  );
+  expect(host.textContent).toContain('Some orders with pending payments');
 });
 
 test('offers a room search when a group is empty', async () => {

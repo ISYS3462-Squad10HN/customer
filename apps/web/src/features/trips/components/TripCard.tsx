@@ -20,10 +20,15 @@ function Total({ currency, amountMinor }: Booking) {
 export function TripCard({
   booking,
   onOpen,
+  fullReference = false,
 }: {
   booking: Booking;
   onOpen: (id: string) => void;
+  fullReference?: boolean;
 }) {
+  const reference = fullReference
+    ? booking.bookingId
+    : booking.bookingId.slice(-8);
   return (
     <tr className="trips-card" role="row">
       <td role="cell">
@@ -52,12 +57,13 @@ export function TripCard({
             Total
           </span>
           <Total {...booking} />
+          <p>Order {reference}</p>
           <p>{reviewStatus(booking)}</p>
           <button
             type="button"
             className="rs-button"
             data-trip-open={booking.bookingId}
-            aria-label={`View order status ${booking.bookingId.slice(-8)}`}
+            aria-label={`View order status ${reference}`}
             onClick={() => onOpen(booking.bookingId)}
           >
             View order status

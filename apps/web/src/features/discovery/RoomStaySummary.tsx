@@ -39,8 +39,9 @@ export function StaySummary({
   return (
     <div className="stay-summary">
       <p className="stay-place">
-        {market ? destinationLabel(market) : stay.city},{' '}
-        {countryName(stay.country)}
+        {(market ? destinationLabel(market) : stay.city) +
+          ', ' +
+          countryName(stay.country)}
       </p>
       {!catalogueOnly && stay.checkInDate && stay.checkOutDate && (
         <p className="stay-period">

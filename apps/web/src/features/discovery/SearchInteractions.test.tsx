@@ -135,6 +135,9 @@ test('a typed destination must resolve and keyboard selection replaces any stale
   await key('Escape');
   expect(field.getAttribute('aria-expanded')).toBe('false');
   await type('Japan');
+  const first = host.querySelector('[role=option]')!;
+  expect(first.getAttribute('aria-posinset')).toBe('1');
+  expect(Number(first.getAttribute('aria-setsize'))).toBeGreaterThan(25);
   await act(() => {
     host.querySelector('[role=listbox]')!.dispatchEvent(new Event('scroll'));
   });
@@ -809,6 +812,38 @@ test.each([
     await click('.discovery-matches button');
     expect(requests.mock.calls[2]?.[0]).toBe(requests.mock.calls[1]?.[0]);
     expect(host.textContent).toContain('Second');
+  },
+);
+
+test.each([
+  ['Hanoi', 'VN-HAN', null],
+  ['Seoul', 'KR-SEL', 'FULL_TEXT_V1'],
+])(
+  'changing a ranked search to %s keeps compatible filters',
+  async (city, code, mode) => {
+    vi.stubEnv('VITE_PP_FULL_TEXT', 'true');
+    await render(stay + '&q=Lotus&matchMode=FULL_TEXT_V1&amenities=FREE_WIFI');
+    const field = host.querySelector<HTMLInputElement>('[role=combobox]')!;
+    await act(() => field.focus());
+    await act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!.call(field, city);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('[role=option]');
+    await click('.discovery-stay-form button[type=submit]');
+    expect(navigate).toHaveBeenCalledTimes(1);
+    const params = new URL(
+      navigate.mock.calls[0]![0],
+      'https://roomscanner.invalid',
+    ).searchParams;
+    expect(params.get('cityCode')).toBe(code);
+    expect(params.get('matchMode')).toBe(mode);
+    expect(params.get('q')).toBe('Lotus');
+    expect(params.get('amenities')).toBe('FREE_WIFI');
+    expect(params.get('checkInDate')).toBe('2027-01-12');
   },
 );
 

@@ -221,6 +221,7 @@ export function readStayForm(
   params.set('city', city.city);
   params.set('country', city.country);
   params.set('cityCode', city.cityCode);
+  if (!fullTextAvailable(city.country)) params.delete('matchMode');
   for (const key of stayKeys) {
     const value = form.get(key);
     if (typeof value === 'string' && value) params.set(key, value);

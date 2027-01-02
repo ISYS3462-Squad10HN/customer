@@ -45,6 +45,24 @@ test('shows a rejected booking and pending refund independently', () => {
   expect(markup.replace(/<[^>]+>/g, '')).not.toContain(order.bookingId);
   expect(markup).not.toContain('Pay again');
 });
+test('distinguishes orders with the same short reference, including mixed case IDs', () => {
+  const first = { ...order, bookingId: '019af234-5100-7000-8d00-0000abcdef01' };
+  const second = {
+    ...order,
+    bookingId: '019af234-5100-7000-8d00-0001ABCDEF01',
+  };
+  const markup = renderToStaticMarkup(
+    <TripList bookings={[first, second, order]} onOpen={vi.fn()} />,
+  );
+  for (const reference of [
+    first.bookingId,
+    second.bookingId,
+    order.bookingId.slice(-8),
+  ]) {
+    expect(markup).toContain(`aria-label="View order status ${reference}"`);
+    expect(markup).toContain(`<p>Order ${reference}</p>`);
+  }
+});
 test.each([
   ['REJECTED', 'FAILED', 'Booking not submitted'],
   ['REJECTED', 'REFUNDED', 'Rejected by provider'],
@@ -85,7 +103,7 @@ test('initial view distinguishes missing recent integration from an empty respon
   expect(markup).toContain('My trips');
   expect(markup).toContain('Loading bookings');
   expect(markup).toContain('Checking latest order status');
-  expect(markup).toContain('Recent order recovery is not connected yet');
+  expect(markup).toContain('Some orders with pending payments');
   expect(markup).not.toContain('No bookings in this group');
 });
 
@@ -95,8 +113,8 @@ test('fresh session without recovery IDs does not offer another payment or claim
   const markup = renderToStaticMarkup(<TripsPage service={service} />);
   expect(service.recent).toBeUndefined();
   expect(get).not.toHaveBeenCalled(); // Static render performs no network requests.
-  expect(markup).toContain('Some unresolved orders may not appear');
-  expect(markup).toContain('do not pay again to recover it');
+  expect(markup).toContain('check the original order status');
+  expect(markup).toContain('Don’t pay again.');
   expect(markup).not.toContain('Order details');
   expect(markup).not.toContain('Refresh updates');
   expect(markup).not.toContain('No recent order updates');

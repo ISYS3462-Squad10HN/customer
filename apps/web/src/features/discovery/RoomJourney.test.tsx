@@ -118,6 +118,9 @@ test('fixture gallery wraps and recovers from missing files', async () => {
       photo().dispatchEvent(new Event('error'));
     });
   expect(host.textContent).toContain('Photo unavailable');
+  expect(host.querySelector('.room-photo-unavailable')).not.toBeNull();
+  expect(host.querySelector('.room-gallery')).toBeNull();
+  expect(host.querySelector('button')).toBeNull();
 });
 
 const localMedia = {

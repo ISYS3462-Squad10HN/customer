@@ -130,6 +130,9 @@ export function RoomGallery({
   const active = index % Math.max(photos.length, 1);
   const src = thumbnail ? coverPhoto(room, photos) : photos[active];
   const [direction, setDirection] = useState('next');
+  if (!src && !thumbnail)
+    return <span className="room-photo-unavailable">Photo unavailable</span>;
+
   function move(step: number) {
     setDirection(step < 0 ? 'previous' : 'next');
     setIndex((active + step + photos.length) % photos.length);
