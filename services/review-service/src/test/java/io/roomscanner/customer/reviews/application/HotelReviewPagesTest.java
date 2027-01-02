@@ -177,8 +177,7 @@ class HotelReviewPagesTest {
             List.of(FeedbackOption.ROOM_CLEAN),
             null,
             EDITED);
-    when(primary.publicReviewRows(ID.toString(), null, 2))
-        .thenReturn(List.of(invalidFeedback));
+    when(primary.publicReviewRows(ID.toString(), null, 2)).thenReturn(List.of(invalidFeedback));
     assertEquals(Status.UNAVAILABLE, local.read(SHARED, 1, null).status());
   }
 
