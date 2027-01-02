@@ -95,10 +95,26 @@ The optional root-protected `retired_trust` target record has schema 1,
 `anchor_revision`, `accepted_state_sha256` (original accepted state bytes), and
 `records` mapping every independently verified retained revision to its
 `manifest_sha256` and `signature_sha256`. The retired public file has one fixed
-name alongside the active verifier; there is no runtime discovery, provisioning
-command, or trust-record writer. Both public key identities must be distinct.
-At the anchor, the guest requires the entire original state and historical
-record set to match exactly. Subsequent new accepted releases may retain an
+name alongside the active verifier; there is no runtime discovery or trust-record
+writer. Both public key identities must be distinct.
+Initial commissioning is a separate mandatory operator step. The local-only
+read-only `--retired-trust-preflight` selector takes the existing deployment
+lock, requires an absent commissioning marker, the original reconciled accepted
+anchor and complete historical record set, and no pending deployment,
+configuration or incompatible rehearsal enrollment. It never writes a marker,
+changes the receipt or submits a release; the existing transport cannot select it.
+Keep ordinary intake/retention quiesced after preflight. Before atomically
+installing the root-owned immutable commissioning record, the independent owner
+must hold the same deployment lock and recheck that the original receipt,
+complete signed pairs, exact protected policy and absence of pending work remain
+unchanged. The record has one fixed name (`handoff-retired-commissioned.json`)
+alongside the verifiers. It binds schema 1, `anchor_revision`, `accepted_state_sha256` and
+`trust_policy_sha256` (SHA-256 of the complete `retired_trust` object, canonical
+UTF-8 sorted-key compact JSON). The previous protected configuration must remain
+recoverable until independent readback. Ordinary current, apply, replay and
+retention refuse without the exact protected marker; a later checkpoint cannot
+self-commission. At the anchor, the guest still requires the entire original state
+and historical record set to match exactly. Subsequent new accepted releases may retain an
 anchored historical suffix until it ages out. The guest rechecks that extant
 accepted lineage before ordinary work; only its exact pinned historical pairs
 can use the retired verifier. Ordinary candidate

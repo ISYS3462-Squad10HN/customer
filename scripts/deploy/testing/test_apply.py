@@ -1321,21 +1321,23 @@ class RetiredTrustTest(unittest.TestCase):
         self.inbox = self.root / "inbox"
         self.inbox.mkdir(mode=0o700)
         self.state = self.root / "active.json"
+        self.commissioned = self.root / "commissioned.json"
         self.old_private, self.old_public = self.root / "old.key", self.root / "old.pub"
         self.new_private, self.new_public = self.root / "new.key", self.root / "new.pub"
         for private, public in ((self.old_private, self.old_public), (self.new_private, self.new_public)):
             self.openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", private)
             self.openssl("pkey", "-in", private, "-pubout", "-out", public)
         self.calls = []
-        for name, value in (("KEY", self.new_public), ("RETIRED_KEY", self.old_public), ("root_chain", Mock())):
+        for name, value in (("KEY", self.new_public), ("RETIRED_KEY", self.old_public),
+                            ("TRUST_COMMISSIONED", self.commissioned), ("root_chain", Mock())):
             patcher = patch.object(deploy, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         real_secure = deploy.secure
         def fixture_secure(path, owner):
             # CI is intentionally unprivileged. Model only root ownership of its
-            # two synthetic public files; keep the existing type/mode checks.
-            if path in (self.old_public, self.new_public):
+            # two synthetic public files and commissioning record; keep type/mode checks.
+            if path in (self.old_public, self.new_public, self.commissioned):
                 self.assertEqual(owner, 0)
                 owner = os.geteuid()
             return real_secure(path, owner)
@@ -1354,6 +1356,15 @@ class RetiredTrustTest(unittest.TestCase):
         self.accept(B, A)
         self.target["retired_trust"].update({"anchor_revision": B,
                                             "accepted_state_sha256": deploy.sha(self.state)})
+        self.commission()
+
+    def commission(self):
+        # Synthetic fixture only; production code never writes this protected record.
+        trust = self.target["retired_trust"]
+        self.commissioned.write_text(json.dumps({"schema": 1, "anchor_revision": trust["anchor_revision"],
+            "accepted_state_sha256": trust["accepted_state_sha256"],
+            "trust_policy_sha256": deploy.trust_policy_digest(trust)}))
+        self.commissioned.chmod(0o644)
 
     @staticmethod
     def openssl(*args):
@@ -1446,10 +1457,12 @@ class RetiredTrustTest(unittest.TestCase):
             deploy.verify_migrated_lineage(self.state, self.target)
         self.state.write_bytes(original)
         self.records[C] = self.records[A]
+        self.commission()
         with self.assertRaisesRegex(RuntimeError, "anchor or lineage differs"):
             deploy.verify_migrated_lineage(self.state, self.target)
         self.records.pop(C)
         self.records.pop(A)
+        self.commission()
         # A newly generated signature must not replace an omitted original pair.
         folder = self.inbox / A
         self.openssl("dgst", "-sha256", "-sign", self.new_private,
@@ -1477,6 +1490,63 @@ class RetiredTrustTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "invalid historical continuation"):
             deploy.verify_migrated_lineage(self.state, self.target)
         self.assertEqual(self.calls, [])
+
+    def test_commissioning_marker_is_required_and_bound_to_exact_policy(self):
+        self.records[C] = self.records[A]
+        with self.assertRaisesRegex(RuntimeError, "marker differs"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        self.records.pop(C)
+        self.commissioned.unlink()
+        with self.assertRaisesRegex(RuntimeError, "not been commissioned"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        fresh = self.pair(C, B, self.new_private)
+        self.accept(C, B)
+        with self.assertRaisesRegex(RuntimeError, "not been commissioned"):
+            deploy.verify_migrated_lineage(self.state, self.target)
+        with self.assertRaisesRegex(RuntimeError, "not been commissioned"):
+            deploy.load_bundle(fresh, self.target, C)
+        with self.assertRaisesRegex(RuntimeError, "must start at original accepted anchor"):
+            deploy.verify_migrated_lineage(self.state, self.target, preflight=True,
+                                           journal_file=self.root / "pending.json")
+        self.assertFalse(self.commissioned.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_preflight_requires_original_settled_state_and_no_existing_marker(self):
+        journal = self.root / "pending.json"
+        with self.assertRaisesRegex(RuntimeError, "already commissioned"):
+            deploy.verify_migrated_lineage(self.state, self.target, preflight=True, journal_file=journal)
+        self.commissioned.unlink()
+        journal.touch(mode=0o600)
+        with self.assertRaisesRegex(RuntimeError, "pending deployment blocks"):
+            deploy.verify_migrated_lineage(self.state, self.target, preflight=True, journal_file=journal)
+        journal.unlink()
+        deploy.verify_migrated_lineage(self.state, self.target, preflight=True, journal_file=journal)
+        self.assertEqual(self.calls, [self.old_public, self.old_public])
+        self.assertFalse(self.commissioned.exists())
+        self.accept(B, C)
+        with self.assertRaisesRegex(RuntimeError, "anchor or lineage differs"):
+            deploy.verify_migrated_lineage(self.state, self.target, preflight=True, journal_file=journal)
+
+    def test_local_preflight_reconciles_original_anchor_without_writing_or_loading(self):
+        self.commissioned.unlink()
+        lock = self.root / "lock"
+        lock.touch(mode=0o600)
+        lock.chmod(0o600)
+        target = self.target | {"state_directory": str(self.root)}
+        stack = Mock()
+        with patch.object(deploy, "check_target", return_value=(self.root, target)) as check, \
+             patch.object(deploy, "Stack", return_value=stack), \
+             patch.object(deploy, "current_revision", return_value=B) as current, \
+             patch.object(deploy, "load_bundle") as load, patch.object(deploy, "transact") as transact, \
+             patch.object(deploy.sys, "argv", ["apply.py", "--retired-trust-preflight"]), \
+             redirect_stdout(io.StringIO()) as output:
+            deploy.main()
+        check.assert_called_once_with(trust_preflight=True)
+        current.assert_called_once_with(stack, self.state, self.root / "pending.json", stack.config.return_value)
+        load.assert_not_called()
+        transact.assert_not_called()
+        self.assertIn("operator commissioning still required", output.getvalue())
+        self.assertFalse(self.commissioned.exists())
 
     def test_malformed_accepted_state_fails_closed(self):
         self.state.write_text("[]")
@@ -1522,6 +1592,9 @@ class RetiredTrustTest(unittest.TestCase):
         self.old_public.unlink()
         with self.assertRaises(FileNotFoundError):
             deploy.trust_records(self.target)
+        with self.assertRaisesRegex(RuntimeError, "configuration missing"):
+            deploy.trust_records({})
+        self.commissioned.unlink()
         self.assertIsNone(deploy.trust_records({}))
 
     def test_distinct_actual_public_keys_and_strict_schema(self):

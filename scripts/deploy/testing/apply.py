@@ -37,6 +37,7 @@ DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 TARGET = Path("/etc/roomscanner-testing/target.json")
 KEY = Path("/etc/roomscanner-testing/handoff.pub")
 RETIRED_KEY = KEY.with_name("handoff-retired.pub")
+TRUST_COMMISSIONED = KEY.with_name("handoff-retired-commissioned.json")
 MAX_TRUST_RECORDS = 1024
 MACHINE = Path("/etc/machine-id")
 COMPOSE_FILES = ("compose.dev.yml", "compose.demo-memory.yml", "compose.feature.yml",
@@ -125,10 +126,34 @@ def unique_fields(pairs):
     return result
 
 
-def trust_records(target):
+def trust_policy_digest(trust):
+    return hashlib.sha256(json.dumps(trust, sort_keys=True, separators=(",", ":"),
+                                    allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def require_commissioned_trust(trust):
+    """Root-owned installation attestation, never created by guest deployment code."""
+    need(os.path.lexists(TRUST_COMMISSIONED), "retired trust has not been commissioned")
+    root_chain(TRUST_COMMISSIONED.parent)
+    secure(TRUST_COMMISSIONED, 0)
+    info = TRUST_COMMISSIONED.lstat()
+    need(info.st_nlink == 1 and 0 < info.st_size <= 4096, "invalid trust commissioning marker")
+    with TRUST_COMMISSIONED.open("rb") as stream:
+        raw = stream.read(4097)
+    need(0 < len(raw) <= 4096, "invalid trust commissioning marker")
+    marker = json.loads(raw, object_pairs_hook=unique_fields)
+    expected = {"schema": 1, "anchor_revision": trust["anchor_revision"],
+                "accepted_state_sha256": trust["accepted_state_sha256"],
+                "trust_policy_sha256": trust_policy_digest(trust)}
+    need(isinstance(marker, dict) and type(marker.get("schema")) is int and marker == expected,
+         "trust commissioning marker differs from reviewed policy")
+
+
+def trust_records(target, *, preflight=False):
     """Optional root-reviewed immutable historical authority; no signer fallback."""
     if "retired_trust" not in target:
-        need(not os.path.lexists(RETIRED_KEY), "retired trust configuration missing")
+        need(not preflight and not os.path.lexists(RETIRED_KEY) and not os.path.lexists(TRUST_COMMISSIONED),
+             "retired trust configuration missing")
         return None
     trust = target["retired_trust"]
     need(isinstance(trust, dict) and set(trust) == {
@@ -158,6 +183,10 @@ def trust_records(target):
              and set(record) == {"manifest_sha256", "signature_sha256"}
              and all(isinstance(value, str) and HEX.fullmatch(value) for value in record.values()),
              "invalid retired trust record")
+    if preflight:
+        need(not os.path.lexists(TRUST_COMMISSIONED), "retired trust is already commissioned")
+    else:
+        require_commissioned_trust(trust)
     return records
 
 
@@ -229,10 +258,13 @@ def check_retained_bundle(inbox, revision, base, records):
     return data
 
 
-def verify_migrated_lineage(state_file, target):
-    records = trust_records(target)
+def verify_migrated_lineage(state_file, target, *, preflight=False, journal_file=None):
+    records = trust_records(target, preflight=preflight)
     if records is None:
         return
+    if preflight:
+        need(journal_file is not None and not os.path.lexists(journal_file),
+             "pending deployment blocks trust commissioning")
     # A transition is for settled, previously accepted records only, never bootstrap.
     secure(state_file, os.geteuid())
     with state_file.open("rb") as stream:
@@ -242,6 +274,8 @@ def verify_migrated_lineage(state_file, target):
     lineage = accepted_lineage(active)
     trust = target["retired_trust"]
     anchor = trust["anchor_revision"]
+    if preflight:
+        need(lineage[0] == anchor, "trust commissioning must start at original accepted anchor")
     if lineage[0] == anchor:
         # Initial enrollment must preserve every previously accepted record, not
         # just whichever old pairs happen still to verify against either key.
@@ -261,7 +295,7 @@ def verify_migrated_lineage(state_file, target):
         check_retained_bundle(inbox, revision, base, records)
 
 
-def check_target():
+def check_target(*, trust_preflight=False):
     for path in (TARGET, KEY, MACHINE):
         root_chain(path.parent)
         secure(path, 0)
@@ -269,7 +303,7 @@ def check_target():
     target = json.loads(TARGET.read_text(), object_pairs_hook=unique_fields)
     need(target["machine_id"] == MACHINE.read_text().strip(), "wrong VM machine ID")
     need(target["project"] == PROJECT, "wrong Compose project")
-    trust_records(target)
+    trust_records(target, preflight=trust_preflight)
     source = Path(target["stack_directory"])
     need(source.name == "roomscanner-feature-test", "unexpected stack directory")
     root_chain(source)
@@ -1264,21 +1298,22 @@ def main():
     modes.add_argument("--engagement-config", choices=("apply", "revert"))
     modes.add_argument("--google-oauth-config", choices=("apply", "revert", "reconcile"))
     modes.add_argument("--retain", choices=("preview", "apply"))
+    modes.add_argument("--retired-trust-preflight", action="store_true")
     parser.add_argument("--source-sha")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
     if args.engagement_config or args.google_oauth_config:
         if args.source_sha or args.bundle:
             parser.error("configuration does not accept a bundle")
-    elif args.retain:
+    elif args.retain or args.retired_trust_preflight:
         if args.source_sha or args.bundle:
-            parser.error("retention does not accept a bundle")
+            parser.error("retention or trust preflight does not accept a bundle")
     elif args.current and (args.source_sha or args.bundle) or not args.current and not (
             args.source_sha and args.bundle and args.bundle.is_absolute()):
         parser.error("use --current or --source-sha FULL_SHA --bundle /absolute/path")
     os.umask(0o077)
     FAILURE_STAGE = "target-validation"
-    stack_dir, target = check_target()
+    stack_dir, target = check_target(trust_preflight=args.retired_trust_preflight)
     state_dir = Path(target["state_directory"])
     need(state_dir.resolve(strict=True) == state_dir, "deployment state path not canonical")
     stack = Stack(stack_dir, state_dir)
@@ -1303,6 +1338,18 @@ def main():
         google_marker = state_dir / "google-oauth-config.pending"
         need(not os.path.lexists(google_marker) or args.google_oauth_config in ("revert", "reconcile"),
              "Google OAuth configuration recovery is required")
+        if args.retired_trust_preflight:
+            FAILURE_STAGE = "bundle-signature"
+            need(not os.path.lexists(marker) and not os.path.lexists(google_marker),
+                 "configuration recovery blocks trust commissioning")
+            need("rehearsal" not in target and not os.path.lexists(state_dir / "rehearsal.sqlite"),
+                 "rehearsal enrollment requires separately reviewed trust commissioning")
+            verify_migrated_lineage(state_file, target, preflight=True, journal_file=journal_file)
+            FAILURE_STAGE = "current-verification"
+            need(current_revision(stack, state_file, journal_file, stack.config()) ==
+                 target["retired_trust"]["anchor_revision"], "original accepted runtime anchor is not reconciled")
+            print("Testing historical trust preflight verified; operator commissioning still required.")
+            return
         if "retired_trust" in target:
             FAILURE_STAGE = "bundle-signature"
             verify_migrated_lineage(state_file, target)
