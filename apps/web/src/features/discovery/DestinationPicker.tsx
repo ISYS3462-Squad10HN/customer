@@ -278,6 +278,8 @@ export function DestinationPicker({
               key={market.cityCode}
               id={listId + '-' + index}
               role="option"
+              aria-posinset={index + 1}
+              aria-setsize={results.length}
               aria-selected={selected?.cityCode === market.cityCode}
               className={index === active ? 'highlighted' : undefined}
               onMouseDown={(event) => event.preventDefault()}
