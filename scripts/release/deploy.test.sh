@@ -156,7 +156,7 @@ grep -Fq 'descend from the deployed commit' check.log
 echo 'VM deployment rejects untrusted releases before contacting Docker.'
 
 # Model a reachable local Docker daemon and an unavailable registry.
-# These shell values must not reach Compose, neither for the release nor for its rollback.
+# These shell values must not reach Compose, including rollback. The only Identity shell setting is forced false SSO.
 export ROOMSCANNER_IDENTITY_SSO_ENABLED=true ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID=inherited
 export ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET=inherited-not-a-secret
 export ROOMSCANNER_IDENTITY_GOOGLE_REDIRECT_URI=https://inherited.example/sign-in/complete
@@ -193,7 +193,8 @@ case "$1:$2" in
     [[ ! ${EVENT_PASSWORD+x} && ! ${DATA_ADMIN_PASSWORD+x} && ! ${IDENTITY_PASSWORD+x} ]]
     [[ ! ${DISCOVERY_PASSWORD+x} && ! ${NOTIFICATION_PASSWORD+x} && ! ${REVIEW_PASSWORD+x} ]]
     inherited=("${!ROOMSCANNER_IDENTITY_@}")
-    (( ${#inherited[@]} == 0 )) || { touch inherited-identity; exit 1; }
+    [[ ${#inherited[@]} == 1 && ${inherited[0]} == ROOMSCANNER_IDENTITY_SSO_ENABLED &&
+       "$ROOMSCANNER_IDENTITY_SSO_ENABLED" == false ]] || { touch inherited-identity; exit 1; }
     for arg in "$@"; do
       case "$arg" in
         */image.yml) override="$arg" ;;

@@ -205,6 +205,21 @@ final class PostgresReviewPersistenceChecks {
 
   private static final String COMMENT_MIGRATION = "/db/migration/V3__review_comment_word_limit.sql";
 
+  static void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    try (var db = new Fixture(false)) {
+      var config = new ReviewPrimaryConfiguration();
+      assertThrows(IllegalArgumentException.class, () -> config.reviewPrimary(db.shardSource, ""));
+      String url = System.getenv("REVIEW_TEST_JDBC_URL");
+      assertEquals(
+          "Apply Reviews migrations V1 through V3 before enabling the primary",
+          assertThrows(IllegalStateException.class, () -> config.reviewPrimary(db.shardSource, url))
+              .getMessage());
+      db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
+      db.shardSource.migrate(COMMENT_MIGRATION);
+      check(config.reviewPrimary(db.shardSource, url) instanceof JdbcReviewShardRepository);
+    }
+  }
+
   static void commentMigrationPreservesRowsAndLongFeedbackThroughArchive() throws Exception {
     try (var db = new Fixture(false)) {
       db.shardSource.migrate("/db/migration/V2__eligibility_observed_revision.sql");
@@ -335,8 +350,16 @@ final class PostgresReviewPersistenceChecks {
       check(db.count("review") == 0 && db.count("review_index_change") == 0);
       var foreign =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OTHER, order, CONTENT));
-      assertEquals(Kind.NOT_FOUND, foreign.kind());
+      assertEquals(Kind.UNAVAILABLE, foreign.kind());
+      check(foreign.isEligibilityUnavailable());
       check(foreign.eligibleFrom().isEmpty());
+      var missing =
+          assertThrows(
+              ReviewFailure.class,
+              () -> service(db.shard).create(OTHER, UUID.randomUUID(), CONTENT));
+      assertEquals(foreign.kind(), missing.kind());
+      check(missing.isEligibilityUnavailable() && missing.eligibleFrom().isEmpty());
+      check(db.count("review") == 0 && db.count("review_index_change") == 0);
       db.projection.apply(evidence(order, 3, ReservationStatus.CANCELLED_BY_PROVIDER));
       var revoked =
           assertThrows(ReviewFailure.class, () -> service(db.shard).create(OWNER, order, CONTENT));
@@ -604,6 +627,40 @@ final class PostgresReviewPersistenceChecks {
       assertEquals(ReservationStatus.CONFIRMED, open.evidence().reservationStatus());
       check(!open.conflictingRevision());
       service(db.shard).create(OWNER, confirmed, CONTENT);
+    }
+  }
+
+  static void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    try (var db = new Fixture()) {
+      UUID order = UUID.randomUUID();
+      var trusted = evidence(order, 2, ReservationStatus.CONFIRMED);
+      db.projection.applyTrusted(trusted);
+      var wrongOwner =
+          new BookingEligibilityEvidence(
+              order,
+              UUID.randomUUID(),
+              trusted.providerId(),
+              4,
+              trusted.reservationStatus(),
+              trusted.eligibleFrom(),
+              trusted.propertyTimeZone());
+      var quarantine = db.projection.applyTrusted(wrongOwner);
+      assertEquals(trusted, quarantine.evidence());
+      assertEquals(4, quarantine.highestObservedRevision());
+      check(quarantine.conflictingRevision());
+
+      var reopened = new JdbcReviewShardRepository(db.shardSource);
+      var projection = new ReviewEligibilityProjectionService(reopened);
+      assertEquals(quarantine, projection.applyTrusted(trusted));
+      assertEquals(
+          quarantine, projection.applyTrusted(evidence(order, 4, ReservationStatus.CONFIRMED)));
+      fail(Kind.UNAVAILABLE, () -> service(reopened).create(OWNER, order, CONTENT));
+
+      var corrected = projection.applyTrusted(evidence(order, 5, ReservationStatus.CONFIRMED));
+      check(!corrected.conflictingRevision());
+      var review = service(reopened).create(OWNER, order, CONTENT);
+      assertEquals(OWNER, review.customerId());
+      assertEquals(PROVIDER, review.providerId());
     }
   }
 
