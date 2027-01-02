@@ -443,6 +443,7 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
         self.assertEqual(self.state.read_bytes(), before)
         self.assertFalse(self.journal.exists())
+        self.assertEqual(deploy.FAILURE_STAGE, "baseline-verification")
 
     def test_failed_journal_persistence_refuses_container_replacement(self):
         before = self.state.read_bytes()
@@ -453,6 +454,7 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_not_called()
         self.assertEqual(self.state.read_bytes(), before)
         self.assertFalse(self.journal.exists())
+        self.assertEqual(deploy.FAILURE_STAGE, "workload-apply")
 
     def test_verified_candidate_with_uncommitted_checkpoint_recovers_baseline(self):
         before = self.state.read_bytes()
@@ -509,6 +511,7 @@ class DeploymentTest(unittest.TestCase):
         self.stack.use_images.assert_called_with(self.previous, ["web"], False)
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
         self.assertFalse(self.journal.exists())
+        self.assertEqual(deploy.FAILURE_STAGE, "workload-verification")
 
     def test_failed_rollback_keeps_recovery_journal(self):
         self.stack.verify.side_effect = (None, RuntimeError("new unhealthy"),
@@ -518,6 +521,7 @@ class DeploymentTest(unittest.TestCase):
                 self.go()
         self.assertTrue(self.journal.exists())
         self.assertEqual(json.loads(self.state.read_text())["revision"], A)
+        self.assertEqual(deploy.FAILURE_STAGE, "rollback-verification")
 
     def test_stop_during_a_rollback_lets_it_finish(self):
         self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
@@ -579,6 +583,7 @@ class DeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "archive config ID mismatch"):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
         self.assertEqual(cli.call_count, 1)
+        self.assertEqual(deploy.FAILURE_STAGE, "archive-provenance")
 
     def test_foreign_oci_provenance_rejected_pre_load(self):
         folder = self.bundle({}, source="https://github.com/outside/unrelated")
@@ -850,6 +855,7 @@ class DeploymentTest(unittest.TestCase):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, B)
         self.assertEqual(cli.call_args.args[:3], ("openssl", "dgst", "-sha256"))
         self.assertEqual(cli.call_count, 1)
+        self.assertEqual(deploy.FAILURE_STAGE, "archive-checksum")
 
     def test_canonical_tag_prevents_existing_tag_clobber(self):
         folder = self.bundle({}, native_tag=False)
@@ -928,6 +934,7 @@ class DeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bad requested source SHA"):
                 deploy.load_bundle(folder, {"inbox": str(self.root)}, A)
         cli.assert_not_called()
+        self.assertEqual(deploy.FAILURE_STAGE, "bundle-validation")
 
     def test_complete_archive_yields_expected_image(self):
         folder = self.bundle({})
