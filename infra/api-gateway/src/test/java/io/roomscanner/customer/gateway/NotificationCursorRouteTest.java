@@ -237,9 +237,9 @@ class NotificationCursorRouteTest {
     int prior = SEEN.get();
     for (var operation :
         List.of(
-            "POST /events",
-            "PATCH /events/" + EVENT,
-            "DELETE /events/" + EVENT,
+            "POST /events/" + EVENT,
+            "PATCH /events",
+            "DELETE /events/favorites",
             "POST /events/" + EVENT + "/favorite",
             "PUT /events/favorites",
             "PUT /events/favorites/favorite",
@@ -255,6 +255,30 @@ class NotificationCursorRouteTest {
           .isEqualTo(404);
     }
     assertThat(SEEN.get()).isEqualTo(prior);
+  }
+
+  @Test
+  void onlyVerifiedAdminsCanWriteRegionalEvents() throws Exception {
+    var claims = TestTokens.customer(CUSTOMER, Instant.now());
+    claims.put("role", "ADMIN");
+    String admin = TestTokens.seal(claims, new byte[32]);
+    for (String method : List.of("POST", "PATCH", "DELETE")) {
+      String path = method.equals("POST") ? "/events" : "/events/" + EVENT;
+      int prior = SEEN.get();
+      assertThat(send(method, path, null, null).statusCode()).isEqualTo(401);
+      assertThat(send(method, path, customer(), null).statusCode()).isEqualTo(403);
+      assertThat(SEEN.get()).isEqualTo(prior);
+      var response = send(method, path, admin, null);
+      assertThat(response.statusCode()).isEqualTo(200);
+      assertThat(response.headers().firstValue("X-Fixture-Method")).contains(method);
+      assertThat(response.headers().firstValue("X-Fixture-Path")).contains(path);
+      assertThat(response.headers().firstValue("X-Fixture-Engagement-Hop")).contains("event");
+      assertThat(response.headers().firstValue("X-Fixture-Bearer")).contains("false");
+      assertThat(response.headers().firstValue("X-Fixture-Cookie")).contains("false");
+      assertThat(SEEN.get()).isEqualTo(prior + 1);
+    }
+    when(revocations.countExistingKeys(anyCollection())).thenReturn(Mono.just(1L));
+    assertThat(send("DELETE", "/events/" + EVENT, admin, null).statusCode()).isEqualTo(401);
   }
 
   @Test

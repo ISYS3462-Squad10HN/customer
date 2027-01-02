@@ -50,21 +50,27 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
       throw new IllegalStateException(
           "IdentitySession needs roomscanner.gateway.access-key (ROOMSCANNER_IDENTITY_ACCESS_KEY)");
     }
-    return verifiedSession(false, null, null);
+    return verifiedSession(Access.CUSTOMER, null, null);
+  }
+
+  enum Access {
+    CUSTOMER,
+    ADMIN,
+    CUSTOMER_OR_ADMIN
   }
 
   /** Sends verified claims to one private service without forwarding browser credentials. */
-  GatewayFilter verifiedPrivate(boolean allowAdmin, String header, String secret) {
+  GatewayFilter verifiedPrivate(Access access, String header, String secret) {
     if (!List.of("X-Event-Gateway", "X-Notification-Gateway").contains(header))
       throw new IllegalArgumentException("Unknown private engagement hop");
-    return verifiedSession(allowAdmin, header, secret);
+    return verifiedSession(access, header, secret);
   }
 
   GatewayFilter membershipSession() {
-    return verifiedSession(false, null, null);
+    return verifiedSession(Access.CUSTOMER, null, null);
   }
 
-  private GatewayFilter verifiedSession(boolean allowAdmin, String hopHeader, String secret) {
+  private GatewayFilter verifiedSession(Access access, String hopHeader, String secret) {
     return (exchange, chain) -> {
       if (!sessions.hasKey() && CustomerSessions.bearer(exchange.getRequest()).isPresent()) {
         return reject(
@@ -78,12 +84,21 @@ public class IdentitySessionGatewayFilterFactory extends AbstractGatewayFilterFa
         return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Sign in again.");
       }
       var session = claims.get();
-      if (!sessions.isCustomer(session) && !(allowAdmin && "ADMIN".equals(session.role()))) {
+      boolean permitted =
+          switch (access) {
+            case ADMIN -> "ADMIN".equals(session.role());
+            case CUSTOMER -> sessions.isCustomer(session);
+            case CUSTOMER_OR_ADMIN ->
+                sessions.isCustomer(session) || "ADMIN".equals(session.role());
+          };
+      if (!permitted) {
         return reject(
             exchange,
             HttpStatus.FORBIDDEN,
             "FORBIDDEN",
-            "This operation requires a customer account.");
+            access == Access.ADMIN
+                ? "This operation requires an administrator account."
+                : "This operation requires a customer account.");
       }
       return sessions
           .isRevoked(session)

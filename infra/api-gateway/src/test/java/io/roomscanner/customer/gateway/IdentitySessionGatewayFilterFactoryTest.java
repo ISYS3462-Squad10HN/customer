@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.roomscanner.customer.gateway.IdentitySessionGatewayFilterFactory.Access;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -228,7 +229,7 @@ class IdentitySessionGatewayFilterFactoryTest {
   void aMissingPrivateHopCredentialFailsClosedAfterSessionValidation() {
     var exchange = bearer(token(claims()));
     factory
-        .verifiedPrivate(false, "X-Event-Gateway", "")
+        .verifiedPrivate(Access.CUSTOMER, "X-Event-Gateway", "")
         .filter(
             exchange,
             next -> {
@@ -238,14 +239,14 @@ class IdentitySessionGatewayFilterFactoryTest {
         .block();
     assertRejected(exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE");
     assertThat(forwarded.get()).isNull();
-    assertThatThrownBy(() -> factory.verifiedPrivate(false, "X-Other", "secret"))
+    assertThatThrownBy(() -> factory.verifiedPrivate(Access.CUSTOMER, "X-Other", "secret"))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   void aHundredInboxReconnectsCanWaitForTheFirstHealthyRedisConnection() throws Exception {
     var start = new CountDownLatch(1);
-    var filter = factory.verifiedPrivate(false, "X-Notification-Gateway", "test-secret");
+    var filter = factory.verifiedPrivate(Access.CUSTOMER, "X-Notification-Gateway", "test-secret");
     var authorization = "Bearer " + token(claims());
     var requests =
         java.util.stream.IntStream.range(0, 100)
@@ -306,7 +307,7 @@ class IdentitySessionGatewayFilterFactoryTest {
     try {
       var response =
           factory
-              .verifiedPrivate(false, "X-Notification-Gateway", "test-secret")
+              .verifiedPrivate(Access.CUSTOMER, "X-Notification-Gateway", "test-secret")
               .filter(
                   exchange,
                   next -> {

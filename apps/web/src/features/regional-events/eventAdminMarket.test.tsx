@@ -56,3 +56,51 @@ test('editing an event never substitutes another market when the catalogue chang
     vi.unstubAllGlobals();
   }
 });
+
+test('only reviewed public registrations extend the local event catalogue', async () => {
+  vi.stubEnv('VITE_TESTING_MARKETS', 'true');
+  vi.stubEnv('VITE_PMS_MARKETS', undefined);
+  try {
+    vi.resetModules();
+    expect(
+      (await import('./eventMarkets')).markets.map((m) => m.cityCode),
+    ).toEqual(['KR-SEL', 'JP-TYO']);
+    vi.stubEnv(
+      'VITE_PMS_MARKETS',
+      JSON.stringify([
+        {
+          cityCode: 'FR-PAR',
+          countryCode: 'FR',
+          name: 'Paris',
+          squadCode: 'SQUAD-4',
+          timeZone: 'Europe/Paris',
+        },
+      ]),
+    );
+    vi.resetModules();
+    const { markets } = await import('./eventMarkets');
+    const { readEventForm } = await import('./eventWrite');
+    const fields = new FormData();
+    fields.set('name', 'Festival');
+    fields.set('startDate', '2027-03-28');
+    fields.set('endDate', '2027-03-29');
+    fields.set('cityCode', 'FR-PAR');
+    expect(readEventForm(fields, markets)).toEqual({
+      event: {
+        city: 'Paris',
+        cityCode: 'FR-PAR',
+        country: 'FR',
+        timeZone: 'Europe/Paris',
+        name: 'Festival',
+        description: '',
+        startDate: '2027-03-28',
+        endDate: '2027-03-29',
+      },
+    });
+    fields.set('cityCode', 'VN-HAN');
+    expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});

@@ -1,4 +1,6 @@
 /// <reference types="vite/client" />
+import { owners, readSharedMarkets } from '../../shared/registeredMarkets';
+export { readSharedMarkets } from '../../shared/registeredMarkets';
 import snapshot from './fixtures/markets.tsv?raw';
 import testingPmsMarkets from './fixtures/pms-markets.json';
 import { testingMarketsReady } from './testingMarketAvailability';
@@ -72,48 +74,8 @@ const hanoi: Destination = {
   region: 'Hanoi',
   native: 'Hà Nội',
 };
-// Only the public, reviewed PMS-API-01 items belong in the build. The server
-// independently checks current registration and ownership before each lookup.
-const owners: Record<string, string> = {
-  VN: 'SQUAD-9',
-  TH: 'SQUAD-9',
-  FR: 'SQUAD-4',
-  DE: 'SQUAD-4',
-};
-
-export function readSharedMarkets(raw: string): Destination[] {
-  const items: unknown = JSON.parse(raw);
-  if (!Array.isArray(items)) throw new Error('Expected PMS city list');
-  const seen = new Set<string>();
-  return items.map((item) => {
-    const { cityCode, countryCode, name, squadCode, timeZone } = item ?? {};
-    if (
-      typeof cityCode !== 'string' ||
-      !/^[A-Z]{2}-[A-Z]{3}$/.test(cityCode) ||
-      countryCode !== cityCode.slice(0, 2) ||
-      !Object.hasOwn(owners, countryCode) ||
-      owners[countryCode] !== squadCode ||
-      seen.has(cityCode) ||
-      typeof name !== 'string' ||
-      !name.trim() ||
-      typeof timeZone !== 'string' ||
-      !timeZone.includes('/')
-    )
-      throw new Error('Invalid PMS city registration');
-    new Intl.DateTimeFormat('en', { timeZone }).format(0);
-    seen.add(cityCode);
-    return {
-      cityCode,
-      country: countryCode,
-      city: name,
-      region: name,
-      native: name,
-      timeZone,
-    };
-  });
-}
 const configured: string | undefined = import.meta.env.VITE_PMS_MARKETS;
-const registeredShared =
+const registeredShared: Destination[] =
   configured !== undefined
     ? readSharedMarkets(configured)
     : testingMarkets
