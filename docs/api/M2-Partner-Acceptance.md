@@ -135,3 +135,26 @@ When switching owners, omit replacesOrderId. The switch, old-tab return and reco
 After CREATE_QUEUED, show the original order’s current state. Withhold a separate stay’s paymentUrl until the customer explicitly consents to that specific quote. Enforce the stored decision and consent on the server after reload, replay and an old-tab return. Test before and after consent. If the quote expires, obtain a fresh ordinary quote without replacesOrderId and ask again.
 
 [Customer #203](https://github.com/ISYS3462-Squad10HN/customer/issues/203) proposes an additional CP rollout guard. Wait for confirmed unpaid closure or authoritative reconciliation of the earlier session before offering another payable session. This proposal is separate from PMS Part 4 and cannot replace the atomic decision or explicit consent. Keep the shared route disabled pending coordinated adoption and joint evidence.
+
+### Owner-collected payment and refund decisions
+
+Use this table for [#203](https://github.com/ISYS3462-Squad10HN/customer/issues/203),
+[#76](https://github.com/ISYS3462-Squad10HN/customer/issues/76) and
+[#78](https://github.com/ISYS3462-Squad10HN/customer/issues/78). It records
+the CP source behavior and the proposed PMS boundary. The PMS documents remain
+Proposed. Partner agreement, registered return origins and paired sandbox
+evidence are still required before enablement.
+
+| Situation | CP display and recovery | Owner decision and verification |
+|---|---|---|
+| Payment page opened, no authoritative return | Keep the original order and payment session. Show the outcome as unverified and reconcile the same order. | The room owner verifies payment. Silence or an expired browser page does not prove an unpaid result. |
+| Owner confirms payment or booking | Show booking status separately from funds. Recover the original create and correlation after a lost reply. | The owner decides whether the stay is booked. Verify the exact order and owner identifiers and replay the same create without a second payment. |
+| Cancellation accepted, refund pending | Show the cancellation and pending refund separately. Continue reading the original order. | The owner refunds its own payment. Record the authoritative cancellation and subsequent funds outcome. |
+| Refund succeeds or fails | Display the latest accepted funds result independently of booking status. A later failure can require further reconciliation after a reported full refund. | Check the order binding and funds version. Replay and stale outcomes must not issue another refund. Verify any manual resolution with the owner. |
+| Owner switch races with an old return | Preserve the durable REPLACED or CREATE_QUEUED decision described above. Require fresh consent for a separate stay. | Verify both orderings with the owner. An unused payment is refunded by its owner. The proposed CP guard blocks a replacement payable session until the prior outcome is authoritative. |
+| Local provider recovery | Keep the customer refund and provider recovery as separate results and references. | Under #78, verify the original local refund and any provider reversal independently. This local flow does not authorize CP to refund a PMS owner payment. |
+
+The [PMS verification guide](../../verification/commerce-pms-kafka.md) records
+the synthetic replay and recovery checks. Record actual partner evidence on
+the linked issues. This table does not ratify the shared contract or enable
+any payment route.
