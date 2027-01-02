@@ -90,7 +90,8 @@ class PublicReviewFeedTest {
         position,
         new ReviewScores(4, null, null, 5),
         List.of(FeedbackOption.ROOM_CLEAN),
-        comment);
+        comment,
+        position.createdAt());
   }
 
   private static ReviewShardRepository shard(ReviewShardRepository.Session session) {

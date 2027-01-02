@@ -1,4 +1,5 @@
 import { RoomLocation } from './RoomLocation';
+import { sharedMarketOwner } from './destinations';
 import { recoveryHint } from './discoveryRequest';
 import { RoomGallery } from './RoomGallery';
 import { localToday } from './DateRange';
@@ -31,11 +32,20 @@ function formatPolicyPercentage(percentage: number): string {
   return `${formatted}%`;
 }
 
-function Availability({ room, requested }: { room: Room; requested: number }) {
+function Availability({
+  room,
+  requested,
+  shared,
+}: {
+  room: Room;
+  requested: number;
+  shared: boolean;
+}) {
   if (room.stockBasis === 'CATALOGUE') {
     return (
       <p>
-        Listed rooms: {room.listedQuantity}. Choose dates to check availability.
+        Listed rooms: {room.listedQuantity}.
+        {!shared && ' Choose dates to check availability.'}
       </p>
     );
   }
@@ -100,7 +110,9 @@ export function RoomDetailFeedback({
       const requested = selection.criteria.roomQuantity ?? 1;
       const checkout = roomCheckoutHref(selection);
       const search = searchHref(selection.criteria);
+      const shared = Boolean(sharedMarketOwner(selection.criteria.cityCode));
       const canContinue =
+        !shared &&
         room.stockBasis === 'STAY_AVAILABILITY' &&
         room.availableQuantity >= requested;
       const policy =
@@ -142,9 +154,11 @@ export function RoomDetailFeedback({
                   end={selection.criteria.checkOutDate}
                 />
               )}
-            <Availability room={room} requested={requested} />
+            <Availability room={room} requested={requested} shared={shared} />
             <p>
-              {policy ? (
+              {shared ? (
+                'Booking for shared listings is not available here yet.'
+              ) : policy ? (
                 <>
                   <strong>
                     Premium offer:{' '}
@@ -160,13 +174,15 @@ export function RoomDetailFeedback({
                 'Final price and availability are confirmed at checkout.'
               )}
             </p>
-            <StayDates
-              stay={selection.criteria}
-              providerId={selection.providerId}
-              roomId={selection.roomId}
-              branchId={room.branchId}
-              name={room.roomName}
-            />
+            {!shared && (
+              <StayDates
+                stay={selection.criteria}
+                providerId={selection.providerId}
+                roomId={selection.roomId}
+                branchId={room.branchId}
+                name={room.roomName}
+              />
+            )}
             {canContinue && (
               <p>
                 {checkout ? (
@@ -242,7 +258,10 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
           <h1 ref={headingRef} tabIndex={-1}>
             {state.kind === 'detail' ? state.room.roomName : 'Room details'}
           </h1>
-          <StaySummary stay={criteria} />
+          <StaySummary
+            stay={criteria}
+            catalogueOnly={Boolean(sharedMarketOwner(criteria.cityCode))}
+          />
         </div>
       </header>
       <RoomDetailFeedback
@@ -257,7 +276,9 @@ function RoomDetails({ selection }: { selection: RoomSelection }) {
       {state.kind === 'detail' && (
         <>
           <RoomLocation room={state.room} selection={selection} />
-          <MoreStays selection={selection} />
+          {!sharedMarketOwner(criteria.cityCode) && (
+            <MoreStays selection={selection} />
+          )}
         </>
       )}
     </section>
@@ -268,6 +289,7 @@ export function RoomDetailsPage({ href }: PortalPageProps) {
   const selection = parseRoomDetailHref(href);
   if (
     selection?.criteria.checkInDate &&
+    !sharedMarketOwner(selection.criteria.cityCode) &&
     selection.criteria.checkInDate < localToday(selection.criteria.cityCode)
   )
     return <ExpiredStay {...selection} />;

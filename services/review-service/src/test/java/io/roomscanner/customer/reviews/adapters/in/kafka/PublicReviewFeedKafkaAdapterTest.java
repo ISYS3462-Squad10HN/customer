@@ -251,7 +251,8 @@ class PublicReviewFeedKafkaAdapterTest {
                             STAFF_HELPFUL,
                             ROOM_CLEAN,
                             ROOM_COMFORTABLE),
-                        comments.get(index)))
+                        comments.get(index),
+                        newest.minusSeconds(index)))
             .toList();
     var session = mock(ReviewShardRepository.Session.class);
     when(session.publicReviewRows(eq(PROVIDER.toString()), nullable(Cursor.class), anyInt()))
