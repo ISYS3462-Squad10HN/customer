@@ -1,4 +1,6 @@
 import { requestApi } from '../../shared/http';
+import { registeredSharedMarketOwner } from './destinations';
+import { readRatingSummary, type RatingSummary } from './ratingSummary';
 import {
   resourceId,
   failureInfo,
@@ -18,6 +20,7 @@ export type ProviderResult = {
   category: (typeof categories)[number];
   startingPricePerNight: number;
   sourceSquadId?: string | null;
+  rating?: RatingSummary;
 } & (
   | { stockBasis: 'STAY_AVAILABILITY'; totalAvailableRooms: number }
   | { stockBasis: 'CATALOGUE'; listedRoomCount: number }
@@ -140,7 +143,14 @@ export async function fetchProviderSearch(
     ) {
       return {
         kind: 'results',
-        providers: body.items,
+        providers: body.items.map(({ rating: raw, ...provider }) => {
+          const owner = registeredSharedMarketOwner(provider.cityCode!);
+          const rating =
+            owner && provider.sourceSquadId === owner
+              ? readRatingSummary(raw)
+              : undefined;
+          return rating ? { ...provider, rating } : provider;
+        }),
         nextCursor: body.nextCursor,
       };
     }

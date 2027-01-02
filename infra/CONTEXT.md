@@ -31,6 +31,8 @@ Each application receives only its own local data password. Notification uses it
 
 The optional k6 container joins edge and app to reach the HTTP endpoints. The deployment combines the release and [HTTPS ingress overlays](compose.ingress.yml), which publish only Nginx and keep Web, the gateway and Eureka off host ports. Deployments and manual PR validation use the [same HTTPS Nginx template](nginx/https.conf.template). This Compose deployment targets one Docker host. Business services remain on internal networks. Partner connectivity requires a route through the target network when those integrations are added. The [deployment setup](../scripts/release/CONTEXT.md) explains credentials and release bootstrap. On the Testing VM, [compose.testing-ingress.yml](compose.testing-ingress.yml) runs the same nginx container over plain HTTP, because the Cloudflare tunnel ends TLS. In production, [compose.tunnel.yml](compose.tunnel.yml) also joins nginx to the private network of the [Cloudflare tunnel](five-vm-layout.md#cloudflare-tunnel).
 
+The [deployment boundary matrix](deployment-boundaries.md) records intended access, storage ownership, credential handling and the evidence still needed from each environment.
+
 ## Replica routing and resource limits
 
 Nginx resolves multiple Web and gateway addresses. The gateway uses Eureka and Spring Cloud LoadBalancer for service routes declared with lb://. Each app advertises its own app-network address locally or its private VM address with the five-VM overlay.
