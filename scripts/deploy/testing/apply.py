@@ -63,6 +63,20 @@ def need(ok, message):
         raise RuntimeError(message)
 
 
+def registry_identity(unit, data):
+    # The seven clients advertise the Compose app-network IP and construct the
+    # registration ID from service name, Docker HOSTNAME and server port.
+    container_id = data.get("Id")
+    hostname = (data.get("Config") or {}).get("Hostname")
+    networks = (data.get("NetworkSettings") or {}).get("Networks") or {}
+    address = (networks.get(f"{PROJECT}_app") or {}).get("IPAddress")
+    need(isinstance(container_id, str) and HEX.fullmatch(container_id)
+         and isinstance(hostname, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", hostname)
+         and isinstance(address, str) and re.fullmatch(r"[0-9.]+", address),
+         f"missing current registry identity: {unit}")
+    return container_id, hostname, address
+
+
 def run(*cmd, timeout=60):
     # Avoid choosing a remote Docker daemon from inherited CI or SSH env.
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/nonexistent", "LANG": "C.UTF-8"}
@@ -655,8 +669,11 @@ class Stack:
             try:
                 self.assert_data_services(config)
                 self.verify_ingress()
+                observations = {}
                 for unit, image in expected.items():
                     data = self.inspect(unit)
+                    if unit not in ("web", "service-registry"):
+                        observations[unit] = registry_identity(unit, data)
                     st = data["State"]
                     need(data["Image"] == image and st["Running"] and not st["OOMKilled"] and
                          data["RestartCount"] == 0, f"unexpected runtime state: {unit}")
@@ -665,7 +682,8 @@ class Stack:
                 for unit, port in PORTS.items():
                     if unit in ("web", "service-registry"):
                         continue
-                    address = self.address(unit)
+                    need(unit in observations, f"missing current registry identity: {unit}")
+                    _, _, address = observations[unit]
                     with OPEN.open(f"http://{address}:{port}/actuator/health/readiness",
                                    timeout=4) as response:
                         need(json.load(response).get("status") == "UP", f"readiness failed: {unit}")
@@ -683,8 +701,26 @@ class Stack:
                         headers={"Accept": "application/xml", "Authorization": "Basic " + credential})
                     with OPEN.open(request, timeout=4) as response:
                         document = ET.fromstring(response.read(128 * 1024))
-                        need("UP" in {node.text for node in document.findall("./instance/status")},
-                             f"registry has no ready instance: {unit}")
+                    # An old UP lease can survive a replacement, even with a reused
+                    # app IP. Do not count a new instance either if readiness was
+                    # observed on another container, including the same image.
+                    current = self.inspect(unit)
+                    state = current["State"]
+                    need(current["Image"] == expected.get(unit) and state["Running"] and
+                         not state["OOMKilled"] and current["RestartCount"] == 0,
+                         f"unexpected runtime state: {unit}")
+                    need(registry_identity(unit, current) == observations[unit],
+                         f"registry client changed during verification: {unit}")
+                    _, hostname, address = observations[unit]
+                    port = str(PORTS[unit])
+                    instance_id = f"{unit}:{hostname}:{port}"
+                    instances = [node for node in document.findall("./instance")
+                                 if node.findtext("instanceId") == instance_id]
+                    ports = instances[0].findall("port") if len(instances) == 1 else []
+                    need(len(instances) == 1 and instances[0].findtext("status") == "UP" and
+                         instances[0].findtext("ipAddr") == address and len(ports) == 1 and
+                         ports[0].get("enabled") == "true" and ports[0].text == port,
+                         f"registry has no current ready instance: {unit}")
                 if self.engagement:
                     self.verify_engagement(config)
                 return
@@ -724,6 +760,7 @@ class Stack:
                     "DISCOVERY_CATALOGUE_PMS": "${DISCOVERY_CATALOGUE_PMS:-false}",
                     "FIXTURE_PMS_KAFKA_PASSWORD": "${FIXTURE_PMS_KAFKA_PASSWORD:-}",
                     "FIXTURE_PMS_BOOKINGS": "${FIXTURE_PMS_BOOKINGS:-false}",
+                    "FIXTURE_PMS_RATINGS": "${FIXTURE_PMS_RATINGS:-false}",
                     "JAVA_TOOL_OPTIONS": "-Xms24m -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
                 },
             }

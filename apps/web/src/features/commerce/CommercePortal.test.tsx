@@ -889,7 +889,7 @@ test('a missing attempt refreshes the same intent; a late claim keeps payment lo
   request.mockRejectedValueOnce(new Error('connection lost'));
   await click('Pay');
   request
-    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ code: 'NOT_FOUND' }, 404))
     .mockResolvedValueOnce(json({ code: 'CHECKOUT_IN_PROGRESS' }, 409));
   await click('Recover original order');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
@@ -902,13 +902,47 @@ test('a missing attempt refreshes the same intent; a late claim keeps payment lo
   expect(calls('bookings')).toHaveLength(1);
 });
 
+test.each([
+  new Response(null, { status: 404 }),
+  json({ code: 'QUOTE_NOT_FOUND' }, 404),
+])(
+  'a demo recovery with an unverified missing attempt stays locked',
+  async (response) => {
+    await mount(checkout);
+    await accept();
+    request.mockRejectedValueOnce(new Error('connection lost'));
+    await click('Pay');
+    request.mockResolvedValueOnce(response);
+    await click('Recover original order');
+    expect(host.textContent).toContain('Recover original order');
+    expect(calls('booking-quotes')).toHaveLength(1);
+    expect(calls('bookings')).toHaveLength(1);
+  },
+);
+
+test.each([
+  new Response(null, { status: 402 }),
+  new Response(null, { status: 404 }),
+  json({ code: 'QUOTE_NOT_FOUND' }, 404),
+])('an unverified demo payment refusal stays locked', async (response) => {
+  await mount(checkout);
+  await accept();
+  request.mockResolvedValueOnce(response);
+  await click('Pay');
+
+  expect(host.textContent).toContain('Recover original order');
+  expect(host.textContent).not.toContain('Refresh quote');
+  expect(calls('booking-quotes')).toHaveLength(1);
+  expect(calls('bookings')).toHaveLength(1);
+});
+
 test('an unsuccessful request before claim can recover with a new explicit acceptance', async () => {
   await mount(checkout);
   await accept();
   request.mockRejectedValueOnce(new Error('connection lost'));
   await click('Pay');
   request
-    .mockResolvedValueOnce(json({}, 404))
+    .mockResolvedValueOnce(json({ code: 'NOT_FOUND' }, 404))
     .mockResolvedValueOnce(json({ ...quote, quoteId: crypto.randomUUID() }));
   await click('Recover original order');
   expect(JSON.parse(calls('booking-quotes')[1]!.body as string).refreshOf).toBe(
@@ -1347,15 +1381,26 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
       pricePerNight: 95,
       availableQuantity: 3,
     });
-  const discovery = (answer: () => Response) =>
+  const discovery = (answer: () => Response | Promise<Response>) =>
     request.mockImplementation(async (url, init) =>
       url.startsWith('/api/providers/') && url.includes('/rooms/')
         ? answer()
         : base(url, init),
     );
 
-  discovery(() => detail('01a1f640-bc00-7bbb-8bbb-0c2ace5710e9'));
+  let firstCheck!: (response: Response) => void;
+  discovery(() => new Promise<Response>((resolve) => (firstCheck = resolve)));
   await mount(checkout + '&branchId=' + branch);
+  const initialStatus = host.querySelector(
+    '[aria-label="Confirming the selected branch"] [role="status"]',
+  );
+  expect(initialStatus?.textContent).toContain(
+    'Confirming the selected branch',
+  );
+  expect(initialStatus?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () =>
+    firstCheck(detail('01a1f640-bc00-7bbb-8bbb-0c2ace5710e9')),
+  );
   expect(host.textContent).toContain(
     'This room is now listed under another branch',
   );
@@ -1371,8 +1416,18 @@ test('a branch stay explains a moved or unreachable room and retries instead of 
 
   // A keyboard user stays on the button when the retry fails again (#284).
   button('Check the room again').focus();
+  let release!: (response: Response) => void;
+  discovery(() => new Promise<Response>((resolve) => (release = resolve)));
   await click('Check the room again');
   expect(document.activeElement).toBe(button('Check the room again'));
+  // While the check runs, its message is read from a section that is not busy.
+  const confirming = [...host.querySelectorAll('[role="status"]')].find(
+    (node) => node.textContent?.includes('Confirming the selected branch'),
+  );
+  expect(confirming).toBeDefined();
+  expect(confirming?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () => release(json({ message: 'down' }, 503)));
+  expect(host.textContent).toContain('We couldn’t confirm this room right now');
 
   discovery(() => detail(branch));
   await click('Check the room again');
@@ -1430,7 +1485,7 @@ test.each([false, true])(
     await click('Recover original order');
     const trips = host.querySelector<HTMLAnchorElement>('a[href="/trips"]')!;
     if (moveFocus) trips.focus();
-    await act(async () => finish!(json({}, 404)));
+    await act(async () => finish!(json({ code: 'NOT_FOUND' }, 404)));
     expect(document.activeElement).toBe(
       moveFocus ? trips : button('Check the room again'),
     );
@@ -1612,9 +1667,12 @@ test('checkout shows a skeleton while the quote is loading and an actionable emp
       : base(url, init),
   );
   await mount(checkout);
-  expect(host.querySelector('.rs-skeleton')?.textContent).toContain(
-    'Checking availability and price',
-  );
+  // The label is in the status before the busy rows.
+  const status = host.querySelector(
+    '.checkout-payment .rs-skeleton',
+  )?.previousElementSibling;
+  expect(status?.textContent).toContain('Checking availability and price');
+  expect(status?.closest('[aria-busy="true"]')).toBeNull();
   await act(async () => finish(json(quote)));
   expect(button('Pay')).toBeDefined();
 });
