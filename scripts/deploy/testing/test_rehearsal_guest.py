@@ -876,6 +876,77 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_not_called()
 
+    def test_crash_loop_candidate_controlled_mount_can_restore_and_baseline_contents_still_checked(self):
+        model = self.restoration_model(current="candidate", running="candidate")
+        controlled = {}
+        mounts = {}
+        for unit in ("identity-service", "event-service", "notification-service"):
+            source = str(self.root / (unit + "-controlled"))
+            target = f"/synthetic/{unit}.cfg"
+            controlled[source] = "f" * 64
+            model.config["services"][unit]["volumes"] = [
+                {"type": "bind", "source": source, "target": target, "read_only": True}]
+            mounts[unit] = [{"Type": "bind", "Source": source, "Destination": target, "RW": False}]
+            model.containers[unit]["Mounts"] = deepcopy(mounts[unit])
+            model.containers[unit]["State"].update(Status="restarting", Running=True, Restarting=True)
+            model.containers[unit]["RestartCount"] = 3
+        self.runtime._controlled_files = controlled
+        # Docker refuses exec in a restarting container even when inspect
+        # reports Running=true. Restoration must not depend on catching a
+        # runnable instant or on reading inside an about-to-be-replaced unit.
+        self.api.run.side_effect = RuntimeError("synthetic docker exec refused in crash loop")
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True,
+                                                      rehearsal_mutation=ANY, refresh_provider=True)
+        self.api.run.assert_not_called()
+
+        # Exercise the actual complete healthy-runtime configuration checker
+        # after the simulated replacement, including all controlled mounts.
+        self.runtime._verify_effective_configuration = guest.GuestRuntime._verify_effective_configuration.__get__(self.runtime)
+        model.write_overlay(self.stack.overlay, model.overlays["baseline"])
+        for unit in set(model.config["services"]) | {deploy.PROVIDER}:
+            model.set_container(unit, "baseline")
+            if unit in mounts:
+                model.containers[unit]["Mounts"] = deepcopy(mounts[unit])
+        def checksum(*args):
+            self.assertEqual(args[-3], "b" * 64)
+            self.assertEqual(args[-2], "sha256sum")
+            return "f" * 64 + "  " + args[-1]
+        self.api.run.side_effect = checksum
+        self.assertEqual(self.runtime.healthy_runtime(), PAIR["baseline"])
+        self.api.verify_recovery.assert_called_once_with(self.stack, PAIR["baseline"]["images"], model.config, True)
+        self.assertEqual(self.api.run.call_count, 6)  # all three mounts before and after health checks
+        self.api.run.side_effect = lambda *args: "e" * 64 + "  " + args[-1]
+        with self.assertRaisesRegex(store.Held, "controlled configuration content differs"):
+            self.runtime.healthy_runtime()
+
+    def test_crash_loop_candidate_does_not_bypass_mount_identity_or_unrelated_runtime(self):
+        model = self.restoration_model(current="candidate", running="candidate")
+        unit = "identity-service"
+        source = str(self.root / "synthetic-controlled")
+        target = "/synthetic/identity.cfg"
+        self.runtime._controlled_files = {source: "f" * 64}
+        model.config["services"][unit]["volumes"] = [
+            {"type": "bind", "source": source, "target": target, "read_only": True}]
+        mount = {"Type": "bind", "Source": source, "Destination": target, "RW": False}
+        model.containers[unit]["State"].update(Status="restarting", Running=True, Restarting=True)
+        model.containers[unit]["RestartCount"] = 3
+        self.api.run.side_effect = RuntimeError("synthetic docker exec refused in crash loop")
+
+        for wrong in ({**mount, "Source": "unrelated"}, {**mount, "RW": True},
+                      {**mount, "Destination": "/unrelated"}):
+            with self.subTest(mount=wrong):
+                model.containers[unit]["Mounts"] = [wrong]
+                with self.assertRaisesRegex(store.Held, "controlled configuration mount differs"):
+                    self.runtime.restore_baseline(PAIR, SCOPE)
+                self.stack.use_images.assert_not_called()
+        model.containers[unit]["Mounts"] = [mount]
+        model.containers["nginx"]["State"].update(Status="restarting", Running=True, Restarting=True)
+        with self.assertRaisesRegex(store.Held, "unrelated service stopped"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+        self.api.run.assert_not_called()
+
     def test_baseline_overlay_candidate_fixture_is_recoverable_without_recreating_clients(self):
         model = self.restoration_model(current="baseline")
         model.set_container(deploy.PROVIDER, "candidate")

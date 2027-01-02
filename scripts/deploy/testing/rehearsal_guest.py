@@ -279,10 +279,12 @@ class GuestRuntime:
                        matches[0].get("Source") == source and matches[0].get("RW") is False and
                        volume.get("read_only") is True and store.valid_text(store.DIGEST, data.get("Id")),
                        "running controlled configuration mount differs")
-            if (allow_stopped or failed_candidate) and state["Running"] is False:
-                # The approved failed replacement may not be executable.
-                # Mounted source must still have the enrolled host digest;
-                # the complete restored runtime will recheck content.
+            if failed_candidate or (allow_stopped and state["Running"] is False):
+                # Exact failed candidates are about to be replaced. Their
+                # restart state can change between inspect and exec, so do
+                # not depend on executing inside them. The approved mount
+                # definition and enrolled host digest still apply, and the
+                # complete healthy restored runtime rechecks file content.
                 continue
             result = self.api.run(*self.api.DOCKER, "exec", data["Id"], "sha256sum", destination).splitlines()
             fields = result[0].split(maxsplit=1) if len(result) == 1 else []
