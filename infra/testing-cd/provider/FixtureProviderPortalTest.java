@@ -238,6 +238,35 @@ class FixtureProviderPortalTest {
   }
 
   @Test
+  void scopedRoomRefusalsEchoOnlyTheRequestedMarketWithThePublishedError() {
+    String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;
+    var tokyo = rooms(provider, ",\"cityCode\":\"JP-TYO\"");
+    var coastal = rooms(provider, ",\"cityCode\":\"JP-CVZ\"");
+    assertThat(tokyo.path("status").asString()).isEqualTo("SUCCESS");
+    assertThat(coastal.path("status").asString()).isEqualTo("SUCCESS");
+    String tokyoRoom = tokyo.path("rooms").get(0).path("roomId").asString();
+    String coastalRoom = coastal.path("rooms").get(0).path("roomId").asString();
+    assertThat(tokyoRoom).isNotEqualTo(coastalRoom);
+
+    assertScopedNotFound(provider, "KR-SEL", null);
+    assertScopedNotFound(provider, "JP-CVZ", tokyoRoom);
+    assertScopedNotFound(provider, "JP-TYO", coastalRoom);
+  }
+
+  private void assertScopedNotFound(String provider, String market, String roomId) {
+    String fields = ",\"cityCode\":\"" + market + "\"";
+    if (roomId != null) fields += ",\"roomId\":\"" + roomId + "\"";
+    var missing = rooms(provider, fields);
+    assertThat(missing.path("status").asString()).isEqualTo("NOT_FOUND");
+    assertThat(missing.path("providerId").asString()).isEqualTo(provider);
+    assertThat(missing.path("cityCode").asString()).isEqualTo(market);
+    assertThat(missing.path("rooms").isArray()).isTrue();
+    assertThat(missing.path("rooms").isEmpty()).isTrue();
+    assertThat(missing.path("error").path("errorCode").asString()).isEqualTo("ERR_ROOM_NOT_FOUND");
+    assertThat(missing.path("error").path("message").asString()).isNotBlank();
+  }
+
+  @Test
   void datedRoomsOfferPremiumMembersADiscountExceptBunkRooms() {
     var hostel = FixtureBookingScenario.room("JP-TYO", "Nami Hostel");
     var arrival = LocalDate.now().plusDays(30);
@@ -275,7 +304,9 @@ class FixtureProviderPortalTest {
     var missing =
         body(answer(ROOMS, ROOMS_REPLY, "{\"providerId\":\"" + UUID.randomUUID() + "\"" + stay));
     assertThat(missing.path("status").asString()).isEqualTo("NOT_FOUND");
+    assertThat(missing.path("cityCode").asString()).isEqualTo("JP-TYO");
     assertThat(missing.path("rooms").isEmpty()).isTrue();
+    assertThat(missing.path("error").path("errorCode").asString()).isEqualTo("ERR_ROOM_NOT_FOUND");
   }
 
   @Test
@@ -296,7 +327,7 @@ class FixtureProviderPortalTest {
     }
   }
 
-  /** The published schema has no cityCode, so such a request covers all of the provider's rooms. */
+  /** The optional cityCode keeps unscoped requests compatible with the provider's legacy reply. */
   @Test
   void requestWithoutCityReturnsEveryRoomOfTheProvider() {
     String provider = FixtureDiscoveryApplication.ELIGIBLE_ID;

@@ -93,6 +93,28 @@ async function type(name: string, value: string) {
 const submit = () =>
   act(async () => host.querySelector('form')!.requestSubmit());
 
+test('announces saving while the profile update is pending', async () => {
+  let finish!: (value: Response) => void;
+  const reply = new Promise<Response>((resolve) => (finish = resolve));
+  const request: ApiRequest = async (_path, options) =>
+    options.method === 'PATCH' ? reply : Response.json(saved);
+  await act(async () =>
+    root.render(
+      <ProfilePage request={request} owner={owner} membership="standard" />,
+    ),
+  );
+  await type('passportNumber', 'B1234568');
+  await submit();
+  const status = host
+    .querySelector('.registration__live')
+    ?.closest('[role="status"]');
+  expect(status?.textContent).toContain('Saving your changes.');
+  expect(status?.closest('[aria-busy="true"]')).toBeNull();
+  await act(async () =>
+    finish(Response.json({ ...saved, passportNumber: 'B1234568' })),
+  );
+});
+
 test('CP-PROFILE-S01: shows the saved details, with the flag of the phone number', async () => {
   await open();
   expect(host.querySelector('h1')?.textContent).toBe('Profile');

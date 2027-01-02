@@ -22,6 +22,11 @@ management:
       group:
         readiness:
           include: readinessState,ratingKafka,publicReviewFeedKafka
+        reviewEligibility:
+          include: reviewEligibilityKafka
+          status:
+            http-mapping:
+              unknown: 503
 eureka:
   instance:
     instance-id: ${spring.application.name}:${HOSTNAME:${random.uuid}}:${server.port}
@@ -34,3 +39,18 @@ eureka:
     service-url:
       defaultZone: ${EUREKA_DEFAULT_ZONE:http://127.0.0.1:8761/eureka/}
 
+reviews:
+  eligibility:
+    kafka:
+      enabled: ${REVIEWS_ELIGIBILITY_KAFKA_ENABLED:false}
+      resend-started-at: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_STARTED_AT:}
+      resend-start-offsets: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_START_OFFSETS:}
+      resend-end-offsets: ${REVIEWS_ELIGIBILITY_KAFKA_RESEND_END_OFFSETS:}
+  storage:
+    single-primary:
+      enabled: ${REVIEWS_STORAGE_SINGLE_PRIMARY_ENABLED:false}
+  private-http:
+    enabled: ${REVIEWS_PRIVATE_HTTP_ENABLED:false}
+    gateway-secret: ${ROOMSCANNER_REVIEWS_GATEWAY_SECRET:}
+    cursor-key: ${ROOMSCANNER_REVIEWS_CURSOR_KEY:}
+    words-only-enabled: ${REVIEWS_PRIVATE_WORDS_ONLY_ENABLED:false}

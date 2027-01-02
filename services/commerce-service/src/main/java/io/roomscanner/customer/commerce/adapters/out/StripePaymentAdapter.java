@@ -56,11 +56,20 @@ public class StripePaymentAdapter implements DemoPaymentProcessor {
 
   StripePaymentAdapter(StripeClient stripe, Function<String, Optional<String>> hotelAccount) {
     this.stripe = stripe;
-    try {
-      this.account = stripe.v1().accounts().retrieveCurrent().getId();
-    } catch (StripeException unavailable) {
-      throw new IllegalStateException("Stripe account unavailable", unavailable);
-    }
+    this.account =
+        StripeAccountLookup.lookup(
+            () ->
+                stripe
+                    .v1()
+                    .accounts()
+                    .retrieveCurrent(
+                        RequestOptions.builder()
+                            .setConnectTimeout(5000)
+                            .setReadTimeout(8000)
+                            .setMaxNetworkRetries(0)
+                            .build())
+                    .getId(),
+            Thread::sleep);
     this.hotels = new StripeHotelTransfers(stripe, account, hotelAccount);
   }
 

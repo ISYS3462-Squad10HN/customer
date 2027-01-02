@@ -696,6 +696,19 @@ test('coming back offline warns against paying again', async () => {
   expect(text()).toContain('Don’t pay again');
 });
 
+test('the hotel price form is never busy, so its offline message is read', async () => {
+  await mount('/checkout?partner=hanoi');
+  await setOnline(false);
+  const offline = Array.from(host.querySelectorAll('[role="status"]')).find(
+    (line) => line.textContent?.includes('offline'),
+  );
+  expect(offline).toBeDefined();
+  expect(offline?.closest('[aria-busy="true"]')).toBeNull();
+  expect(
+    host.querySelector('form.purchase-summary')?.hasAttribute('aria-busy'),
+  ).toBe(false);
+});
+
 test('going offline before the return is recorded keeps the warning', async () => {
   replies['POST /' + id + '/payment-return'] = lost;
   await mount(page + '&payment=returned');

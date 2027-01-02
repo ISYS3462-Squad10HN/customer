@@ -21,6 +21,7 @@ from typing import BinaryIO, NamedTuple
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
+from production_public_smoke import PublicSmokeError, check as public_smoke
 from testing_poll import (DIGEST, REPO_ID, REPOSITORY, SHA, UNITS, Github, Pending, Refused,
                           insist, locked, sign_manifest)
 
@@ -75,8 +76,15 @@ class ReleaseGithub(Github):
         return self.many("/actions/artifacts", {"name": name}, "artifacts")
 
 
-def poll(api, servers, state, key, sign, only=None):
+def poll(api, servers, state, key, sign, public_check, only=None):
     """Return a line per service that needed attention, and whether all is well."""
+    public_hold = state / "public-smoke.halted"
+    if public_hold.exists():
+        # The existing current request reconciles an already authorized, unfinished guest operation.
+        # The operator may need this after clearing a repaired guest stop; a public hold never sends
+        # a new release request, signs a release, or clears itself.
+        _, stopped = server_reports(servers)
+        return ["public authenticated check: deployment is held pending operator review", *stopped], False
     current, stopped = server_reports(servers)
     if stopped:
         return [*stopped, "no release is deployed until every server reports that it is not stopped"], False
@@ -86,6 +94,8 @@ def poll(api, servers, state, key, sign, only=None):
     messages += uneven.values()
     healthy = not uneven
     for component in ORDER:
+        if public_hold.exists():
+            return [*messages, "public authenticated check: deployment is held pending operator review"], False
         if component not in releases or only not in (None, component) or (uneven and component not in uneven):
             continue
         version = max(releases[component], key=version_key)
@@ -95,8 +105,10 @@ def poll(api, servers, state, key, sign, only=None):
             if roles:
                 check_compatibility(releases[component], version, [current[role][component] for role in roles])
                 raise_recent_refusal(refusal, version)
-                deploy(api, servers, (component, version, roles), state, current, partial(sign, key))
+                deploy(api, servers, (component, version, roles), state, current, partial(sign, key), public_check)
                 messages.append(f"deployed {component} {version} to {', '.join(roles)}")
+        except PublicSmokeError as error:
+            return [*messages, str(error)], False
         except Pending as error:
             messages.append(f"waiting: {component} {version}: {error}")
         except ApplyFailed as error:
@@ -187,17 +199,21 @@ def outdated(component, version, current):
     return behind
 
 
-def deploy(api, servers, target, state, current, sign):
+def deploy(api, servers, target, state, current, sign, public_check):
     component, version, roles = target
     run = release_run(api, f"{component}/{version}")
     for role in roles:
         deployed = current[role][component]["commit"]
         insist(deployed == run["head_sha"] or api.ancestor(deployed, run["head_sha"]),
                f"its commit does not include the one deployed on {role}")
+    artifact = candidate(api, run)
+    # Avoid repeatedly downloading a large approved candidate while the public prerequisite
+    # is unavailable. The per-replica check immediately before sending the request still applies.
+    check_public(public_check, "before deployment candidate download", component, roles[0])
     with TemporaryDirectory(prefix="release-", dir=state) as temp:
         temp = Path(temp)
         path = temp / "candidate.zip"
-        api.download(candidate(api, run), path)
+        api.download(artifact, path)
         with ZipFile(path) as archive:
             record = candidate_record(archive, run, (component, version))
             image = image_parts(archive, record["digest"])
@@ -209,15 +225,88 @@ def deploy(api, servers, target, state, current, sign):
                                                    **record}, sort_keys=True))
                     sign(request, signature)
                     parts = [*map(file_part, (request, signature)), *image]
+                    check_public(public_check, "before deployment", component, role)
+                    # Persist intent first: an interrupted controller must not forget an unverified post-check.
+                    hold = state / "public-smoke.halted"
+                    previous = {name: current[role][component][name] for name in ("version", "commit")}
+                    persist_public_hold(hold, {
+                        "role": role, "component": component,
+                        "previous": previous,
+                        "candidate": {name: record[name] for name in ("version", "commit", "digest")},
+                    })
                     started = True
-                    servers.apply(role, parts)
-            except ApplyFailed:
+                    try:
+                        servers.apply(role, parts)
+                    except Exception:
+                        # "current" reconciles any unfinished guest rollback. Ask before checking the public
+                        # journey, or it could pass while the guest is still replacing the container.
+                        try:
+                            report = servers.current(role)
+                            recovered = report["services"][component]
+                            expected = (previous, {name: record[name] for name in ("version", "commit")})
+                            insist(report["halted"] is None and
+                                   {name: recovered[name] for name in ("version", "commit")} in expected,
+                                   "guest recovery is unverified")
+                        except Exception:
+                            raise PublicSmokeError(f"{component} on {role}: guest recovery is unverified; "
+                                                   "public deployment remains held") from None
+                        check_public(public_check, "after failed apply or rollback", component, role)
+                        # "current" reports the saved revision, not a positive local smoke result. A
+                        # rejection before any guest journal was created can report that same revision
+                        # while its running digest, service health or authenticated local path is wrong.
+                        # Only a successful apply acknowledgement provides that local proof here.
+                        # Keep the durable hold for the existing authorized recovery procedure.
+                        raise PublicSmokeError(f"{component} on {role}: apply failed; "
+                                               "local recovery needs operator verification; "
+                                               "deployment remains held") from None
+                    check_public(public_check, "after deployment", component, role)
+                    clear_public_hold(hold)
+            except (ApplyFailed, PublicSmokeError):
                 raise
             except Exception as error:
                 if not started:
                     raise
                 # A previous replica may already have changed. Reconcile before continuing.
                 raise ApplyFailed(f"rollout interrupted on {role}: {type(error).__name__}") from error
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def persist_public_hold(hold, record):
+    """Persist intent, including both expected revisions, before any remote apply request."""
+    try:
+        # Exclusive creation cannot overwrite a previous hold. A failure leaves the marker, even
+        # if it is incomplete. If creation itself fails, no new request is sent or retried this tick.
+        with hold.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(record, sort_keys=True) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        # A file sync alone does not make the new directory entry durable across a restart.
+        sync_directory(hold.parent)
+    except OSError:
+        raise PublicSmokeError("could not persist the public verification hold; no release sent") from None
+
+
+def clear_public_hold(hold):
+    try:
+        hold.unlink()
+        sync_directory(hold.parent)
+    except OSError:
+        raise PublicSmokeError("could not clear the public authenticated check record; delivery stopped") from None
+
+
+def check_public(check, phase, component, role):
+    try:
+        check()
+    except Exception:
+        # Never include probe output, account details or transport exception text in the journal or alert.
+        raise PublicSmokeError(f"{component} on {role}: public authenticated check failed {phase}") from None
 
 
 def release_run(api, tag):
@@ -382,7 +471,8 @@ def main():
                 shutil.rmtree(left_over)
             try:
                 messages, healthy = poll(ReleaseGithub(token), servers, args.state_dir,
-                                         credentials / "production-signing-key", sign_manifest, args.only)
+                                         credentials / "production-signing-key", sign_manifest,
+                                         partial(public_smoke, credentials / "public-smoke-account"), args.only)
             except (Refused, OSError, ValueError, KeyError, TypeError) as error:
                 messages, healthy = [f"could not read releases from GitHub: {type(error).__name__}"], False
             print("\n".join(messages) or "every service runs its newest release")

@@ -56,7 +56,7 @@ export function select(paths, mode = 'diff') {
     if (file.startsWith('services/registry-client-security/')
       || file === 'scripts/ci/verify-registry-auth.py'
       || file === 'scripts/ci/registry-password-log.test.mjs') registryAuth = true;
-    if (notes.test(file) || /^(docs|architecture|verification)\//.test(file)) continue;
+    if (file === 'CHANGELOG.md' || notes.test(file) || /^(docs|architecture|verification)\//.test(file)) continue;
     if (rootInputs.has(file) || /^(scripts\/ci\/|\.github\/(?:workflows|actions)\/|contracts\/|api-contract\/)/.test(file)) {
       selectAll();
       continue;

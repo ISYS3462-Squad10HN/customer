@@ -1,4 +1,5 @@
 import { recoveryHint } from './discoveryRequest';
+import { LoadingStatus } from '../../shared/ui/StateView';
 import '../../shared/ui/states.css';
 import { useEffect, useRef, useState } from 'react';
 import { followPortalLink } from '../../app/navigation';
@@ -104,6 +105,12 @@ function savedPosition(): SearchPosition | undefined {
   return undefined;
 }
 
+/** One line of a placeholder card. The text is invisible and keeps the line's height,
+ *  and the shimmer over it is the bar. Inside a photo it fills the frame instead. */
+function Line({ children }: { children?: string }) {
+  return <span className="rs-skeleton__line">{children}</span>;
+}
+
 export function ProviderSearchFeedback({
   state,
   retry,
@@ -203,14 +210,69 @@ export function ProviderSearchFeedback({
         <p role="status" tabIndex={-1} ref={resultsStatus}>
           Searching for rooms…
         </p>
-        {[0, 1, 2].map((card) => (
-          <div key={card} className="search-skeleton-card" aria-hidden="true">
-            <span className="search-skeleton-card__photo rs-skeleton__line" />
-            <span className="rs-skeleton__line" />
-            <span className="rs-skeleton__line" />
-            <span className="rs-skeleton__line" />
-          </div>
-        ))}
+        {/* Each placeholder is a result card whose text is invisible, so the card's own
+            type and spacing place every bar at every width. */}
+        <ul
+          className="discovery-provider-list"
+          aria-busy="true"
+          aria-hidden="true"
+        >
+          {[0, 1, 2].map((card) => (
+            <li
+              key={card}
+              className="discovery-provider discovery-provider--skeleton"
+            >
+              {import.meta.env.DISCOVERY_FIXTURES && (
+                <div className="property-photo">
+                  <Line />
+                </div>
+              )}
+              <div className="property-info">
+                <p className="property-place">
+                  <Line>Hotel · Tokyo</Line>
+                </p>
+                <h2>
+                  <Line>Garden Court Hotel</Line>
+                </h2>
+                <p className="property-types">
+                  <Line>Double bed · Twin</Line>
+                </p>
+                <ul className="stay-amenities">
+                  {(['FREE_WIFI', 'KITCHEN'] as const).map((amenity) => (
+                    <li key={amenity} data-amenity={amenity}>
+                      <Line>{filterLabels[amenity]}</Line>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="discovery-provider__summary">
+                <p>
+                  <Line>From</Line>{' '}
+                  <strong>
+                    <Line>{prices.format(148)}</Line>
+                  </strong>{' '}
+                  <Line>per night</Line>
+                </p>
+                {/* A dated result adds a room count and drops the date picker. */}
+                {stay.checkInDate && (
+                  <p>
+                    <Line>3 rooms available</Line>
+                  </p>
+                )}
+                <div className="provider-actions">
+                  <a>
+                    <Line>View rooms</Line>
+                  </a>
+                  {!stay.checkInDate && (
+                    <a className="rs-button date-action rs-button--primary">
+                      <Line>Choose dates</Line>
+                    </a>
+                  )}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
     );
   if (state.kind === 'invalid') {
@@ -436,21 +498,31 @@ export function ProviderSearchFeedback({
                 {state.pageFailure && recoveryHint(state.pageFailure)}
               </p>
             )}
-            {loadingMore && <p role="status">Loading more providers…</p>}
+            {/* The longest label reserves the width, with room for the ring, so
+                nothing moves between idle, pending and a retry. */}
             <button
-              className="rs-button"
+              className="rs-button rs-morph-hold"
               type="button"
               disabled={limited}
               aria-disabled={loadingMore || limited || undefined}
+              data-morph-alt="Retry loading more"
               onClick={loadMore}
             >
-              {state.continuation === 'failed'
-                ? 'Retry loading more'
-                : 'Load more'}
+              <span
+                className="rs-pending-label"
+                data-pending={loadingMore || undefined}
+              >
+                {loadingMore
+                  ? 'Loading more…'
+                  : state.continuation === 'failed'
+                    ? 'Retry loading more'
+                    : 'Load more'}
+              </span>
             </button>
           </div>
         )
       )}
+      <LoadingStatus loading={loadingMore} label="Loading more providers…" />
     </section>
   );
 }

@@ -293,7 +293,6 @@ function BranchCheck({
     return (
       <section
         className="purchase-summary"
-        aria-busy="true"
         aria-label="Confirming the selected branch"
         tabIndex={-1}
         ref={(node) => {
@@ -303,10 +302,11 @@ function BranchCheck({
         <LoadingState label="Confirming the selected branch…" />
       </section>
     );
-  // The button stays mounted while a retry runs, so keyboard focus stays on it.
+  // The button stays mounted while a retry runs, so keyboard focus stays on it. The
+  // section is not busy, so its status is read while the check runs.
   if (checking || outcome === 'unavailable')
     return (
-      <section className="purchase-summary" aria-busy={checking}>
+      <section className="purchase-summary">
         <p role={checking ? 'status' : 'alert'}>
           {checking
             ? 'Confirming the selected branch…'
@@ -479,7 +479,7 @@ function QuoteReview({
               cause.status === 404 && cause.code === 'NOT_FOUND';
             const demoRetry =
               demo &&
-              ([402, 404].includes(cause.status) ||
+              ((cause.status === 402 && cause.code === 'PAYMENT_DECLINED') ||
                 (cause.status === 409 && cause.code === 'QUOTE_EXPIRED'));
             if (!unclaimed && !demoRetry) throw cause;
             if (cause.status === 402) setMessage(cause.message);
@@ -637,20 +637,30 @@ function QuoteReview({
         signal.throwIfAborted();
         navigate(orderLink(result.bookingId));
       } catch (cause) {
-        if (!demo && cause instanceof CheckoutError && cause.status === 402) {
+        const declined =
+          cause instanceof CheckoutError &&
+          cause.status === 402 &&
+          cause.code === 'PAYMENT_DECLINED';
+        if (!demo && declined) {
           sessionStorage.removeItem(refreshStorage);
           setAccepted(undefined);
           setMessage(cause.message);
           await recover(quote.quoteId, signal);
           return;
         }
+        // Only the declared refusal/status pair can invalidate accepted
+        // terms. A lost gateway answer can carry a contradictory error body.
+        const quoteRefused =
+          cause instanceof CheckoutError &&
+          cause.status === 409 &&
+          ['PRICE_CHANGED', 'QUOTE_EXPIRED'].includes(cause.code);
+        const validationRefused =
+          cause instanceof CheckoutError &&
+          ((cause.status === 400 && cause.code === 'VALIDATION_FAILED') ||
+            (cause.status === 422 && cause.code === 'ROOM_UNAVAILABLE'));
         if (
           cause instanceof CheckoutError &&
-          ([400, 422].includes(cause.status) ||
-            (demo && [402, 404].includes(cause.status)) ||
-            ['PRICE_CHANGED', 'QUOTE_EXPIRED', 'OWNER_UNAVAILABLE'].includes(
-              cause.code,
-            ))
+          (quoteRefused || validationRefused || (demo && declined))
         ) {
           if (demo) sessionStorage.removeItem(storage);
           else {
@@ -670,7 +680,19 @@ function QuoteReview({
           setAccepted(undefined);
           setMessage(cause.message);
           if (cause.status !== 402) setExpired(true);
-        } else throw cause;
+        } else {
+          if (
+            cause instanceof CheckoutError &&
+            ([400, 402, 404, 422].includes(cause.status) ||
+              ['PRICE_CHANGED', 'QUOTE_EXPIRED', 'OWNER_UNAVAILABLE'].includes(
+                cause.code,
+              ))
+          )
+            throw new Error(
+              'We could not verify the payment response. Check the original order before trying again.',
+            );
+          throw cause;
+        }
       }
     }).finally(() => setPaying(false));
   }
@@ -738,7 +760,8 @@ function QuoteReview({
       )}
       <div className="checkout-main">
         <GuestDetails selection={selection} />
-        <section className="purchase-summary checkout-payment" aria-busy={busy}>
+        {/* Not busy: the payment messages inside must be read while a request runs. */}
+        <section className="purchase-summary checkout-payment">
           <h2 tabIndex={-1} ref={stepHeading}>
             {booking
               ? 'Your order'

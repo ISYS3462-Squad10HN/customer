@@ -47,6 +47,16 @@ server {
             proxy_next_upstream off;
         }
 
+        # A lost review write may have committed. Do not replay it at either proxy.
+        location = /api/reviews {
+            proxy_pass http://portal_web;
+            proxy_next_upstream off;
+        }
+        location /api/reviews/ {
+            proxy_pass http://portal_web;
+            proxy_next_upstream off;
+        }
+
         # CP-PROFILE-M01: a photo may have 5 MB. Every other request keeps the default of 1 MB.
         # Nginx would send a PUT again. After a lost answer the page reads the profile instead.
         location = /api/customers/me/avatar {

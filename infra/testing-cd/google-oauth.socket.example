@@ -1,0 +1,10 @@
+# Save under the approved role's socket name only after review.
+# This example intentionally has no address, device or install/auto-start target.
+[Unit]
+Description=RoomScanner Testing private Google TLS listener
+
+[Socket]
+# ListenStream=<exact approved local address, scope where required, and port>
+# BindToDevice=<exact approved private interface>
+Accept=no
+Backlog=8

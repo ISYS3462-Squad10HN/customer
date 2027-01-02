@@ -14,11 +14,29 @@ public final class ReviewEligibilityProjectionService {
   }
 
   public ReviewEligibility apply(BookingEligibilityEvidence evidence) {
+    return apply(evidence, false);
+  }
+
+  /** Persist an identity disagreement instead of continuing to authorize from an old snapshot. */
+  public ReviewEligibility applyTrusted(BookingEligibilityEvidence evidence) {
+    return apply(evidence, true);
+  }
+
+  private ReviewEligibility apply(BookingEligibilityEvidence evidence, boolean quarantineMismatch) {
     Objects.requireNonNull(evidence);
     return repository.transaction(
         tx -> {
           var current = tx.initializeAndLock(evidence);
-          var next = current.apply(evidence);
+          var existing = current.evidence();
+          var next =
+              quarantineMismatch
+                      && (!existing.customerId().equals(evidence.customerId())
+                          || !existing.providerId().equals(evidence.providerId()))
+                  ? new ReviewEligibility(
+                      existing,
+                      true,
+                      Math.max(current.highestObservedRevision(), evidence.appliedRevision()))
+                  : current.apply(evidence);
           if (!next.equals(current)) {
             tx.saveEligibility(next);
           }

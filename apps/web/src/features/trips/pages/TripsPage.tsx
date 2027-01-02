@@ -114,12 +114,12 @@ function GroupBookings({
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
+  // Only the list is busy while a read runs, so the heading and messages stay live.
   return (
     <section
       ref={section}
       className="trips-panel"
       aria-label={groupLabels[group]}
-      aria-busy={loading}
     >
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
@@ -155,8 +155,10 @@ function GroupBookings({
           </p>
         )}
       </div>
-      {items.length > 0 && <TripList bookings={items} onOpen={onOpen} />}
-      {loading && <LoadingState label="Loading bookings…" />}
+      {items.length > 0 && (
+        <TripList bookings={items} onOpen={onOpen} busy={loading} />
+      )}
+      <LoadingState loading={loading} label="Loading bookings…" />
       {!loading && !error && !partial && !items.length && (
         <EmptyState
           title="No bookings in this group."

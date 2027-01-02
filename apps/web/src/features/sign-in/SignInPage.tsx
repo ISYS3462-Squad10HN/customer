@@ -8,7 +8,7 @@ import {
 } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useOnline } from '../../shared/headless/useOnline';
-import { LoadingState, OfflineState } from '../../shared/ui/StateView';
+import { OfflineState } from '../../shared/ui/StateView';
 import { followPortalLink } from '../../app/navigation';
 import { authSwitchHref, signInDestination } from '../../app/routes';
 import { DialCodeField } from '../registration/DialCodeField';
@@ -272,10 +272,17 @@ export function SignInForm({
           aria-disabled={submitting || !online}
           aria-describedby={!online ? offlineNotice : undefined}
         >
-          {submitting ? 'Signing in…' : 'Sign in'}
+          <span
+            className="rs-pending-label"
+            data-pending={submitting || undefined}
+          >
+            {submitting ? 'Signing in…' : 'Sign in'}
+          </span>
         </button>
-        {submitting && <LoadingState label="Signing you in." rows={1} />}
       </form>
+      <span className="rs-visually-hidden" role="status">
+        {submitting ? 'Signing you in.' : ''}
+      </span>
       {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}

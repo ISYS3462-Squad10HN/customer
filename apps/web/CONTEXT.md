@@ -146,10 +146,12 @@ cannot prove the deployment digest.
 
 ### Discovery calendar and market copy (#91)
 
-The Home heading works across markets. When partner cities are registered, the
-supporting copy names their searchable countries without promising availability.
-The compatibility lookup for older Hanoi links does not advertise an active
-partner or change the lookup or booking gates.
+Home shows one featured city per enabled country. If the preferred city is not
+registered, the card uses a city from that country's configured list. The
+compatibility lookup for older Hanoi links does not appear as a Home shortcut.
+Destination shortcuts use the existing Search route with its availability and
+booking checks. Photo sources and licenses appear in
+[Photo credits](public/discovery/photo-credits.html).
 
 The date picker preserves the native dialog and its keyboard navigation. Its seven
 columns need 308 CSS pixels for seven 44 px day targets; compact layouts spend

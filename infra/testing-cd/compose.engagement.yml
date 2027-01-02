@@ -39,6 +39,10 @@ services:
       SPRING_DATA_REDIS_HOST: redis-identity
       SPRING_DATA_REDIS_PORT: "6379"
       SPRING_DATA_REDIS_USERNAME: notification-reader
+      # The restricted reader permits EXISTS on revocations, not Redis INFO.
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,revocationStore
+      NOTIFICATION_REVOCATION_HEALTH_ENABLED: "true"
       NOTIFICATION_GATEWAY_SESSION_ENABLED: "true"
       NOTIFICATION_INBOX_ENABLED: "true"
       NOTIFICATION_DELIVERY_ENABLED: "true"
