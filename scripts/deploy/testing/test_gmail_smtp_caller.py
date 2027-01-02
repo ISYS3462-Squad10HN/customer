@@ -430,6 +430,53 @@ class Dispatch(unittest.TestCase):
         runtime.return_value.replace.assert_not_called()
         self.fixture.assert_no_ordinary_mutation()
 
+    def test_migrated_lineage_holds_before_gmail_and_ordinary_dispatch(self):
+        self.fixture.target["retired_trust"] = {"synthetic": True}
+        with patch.object(fixtures.deploy, "verify_migrated_lineage",
+                          side_effect=RuntimeError("historical trust held")) as trust, \
+             patch.object(guest, "Runtime") as runtime:
+            modes = [["--gmail-smtp-config", action] for action in ("apply", "recover")]
+            modes += list(self.fixture.ordinary_modes())
+            for args in modes:
+                with self.subTest(args=args), self.assertRaisesRegex(RuntimeError, "historical trust held"):
+                    self.fixture.command(args, operator=True)
+                trust.assert_called_with(self.fixture.state / "active.json", self.fixture.target)
+            self.assertEqual(trust.call_count, len(modes))
+        runtime.assert_not_called()
+        self.fixture.read_record.assert_not_called()
+        self.fixture.assert_no_ordinary_mutation()
+
+    def test_trust_preflight_refuses_any_gmail_enrollment_or_request(self):
+        with patch.object(fixtures.deploy, "verify_migrated_lineage") as trust:
+            with self.assertRaisesRegex(RuntimeError, "Gmail configuration enrollment"):
+                self.fixture.command(["--retired-trust-preflight"])
+            self.fixture.target.pop("gmail_smtp")
+            for path in (self.fixture.state / caller.STATE, self.request):
+                path.touch()
+                try:
+                    with self.subTest(path=path.name), self.assertRaisesRegex(
+                            RuntimeError, "Gmail configuration enrollment"):
+                        self.fixture.command(["--retired-trust-preflight"])
+                finally:
+                    path.unlink()
+        trust.assert_not_called()
+        self.fixture.read_record.assert_not_called()
+        self.fixture.assert_no_ordinary_mutation()
+
+    def test_successful_migrated_lineage_precedes_gmail_operator(self):
+        self.fixture.target["retired_trust"] = {"synthetic": True}
+        self.request.touch()
+        self.fixture.read_record.side_effect = None
+        self.fixture.read_record.return_value = selection("ordinary", "disabled")
+        steps = []
+        with patch.object(fixtures.deploy, "verify_migrated_lineage",
+                          side_effect=lambda *_: steps.append("trust")), \
+             patch.object(guest, "Runtime"), patch.object(caller, "Caller") as operator:
+            operator.return_value.apply.side_effect = lambda: steps.append("operator")
+            self.fixture.command(["--gmail-smtp-config", "apply"], operator=True)
+        self.assertEqual(steps, ["trust", "operator"])
+        self.fixture.assert_no_ordinary_mutation()
+
     def test_existing_other_configuration_holds_refuse_gmail_dispatch(self):
         for name in ("engagement-config.pending", "google-oauth-config.pending"):
             marker = self.fixture.state / name
