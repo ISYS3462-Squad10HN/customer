@@ -13,6 +13,9 @@ import { followPortalLink } from '../../app/navigation';
 import { authSwitchHref, signInDestination } from '../../app/routes';
 import { DialCodeField } from '../registration/DialCodeField';
 import { AuthSwitch } from '../registration/RegisterPage';
+import { ResendEmail } from '../registration/ResendActivation';
+import { createRegistrationApi } from '../registration/registrationApi';
+import type { RegistrationApi } from '../registration/registrationApi';
 import '../registration/registration.css';
 import './sign-in.css';
 import { passwordResetEnabled } from '../password-reset/availability';
@@ -26,6 +29,8 @@ import { createSignInFlow } from './signInFlow';
 import type { SignInFlow, SignInState } from './signInFlow';
 import { readSignIn, signInFields } from './signInRules';
 import type { SignInErrors, SignInField, SignInMethod } from './signInRules';
+
+const registrationApi = createRegistrationApi();
 
 function PortalAnchor({
   href,
@@ -123,6 +128,7 @@ export function SignInForm({
   forgotHref = '/forgot-password',
   destination,
   sso,
+  resendApi = registrationApi,
 }: {
   state: Exclude<SignInState, { status: 'signed-in' }>;
   onSubmit: (form: HTMLFormElement) => void;
@@ -133,6 +139,7 @@ export function SignInForm({
   destination?: string;
   /** Continue with Google, when the build enables it. */
   sso?: ReactNode;
+  resendApi?: Pick<RegistrationApi, 'resendActivation'>;
 }) {
   const [method, setMethod] = useState<SignInMethod>(defaultMethod);
   const methodFields = useRef<HTMLDivElement>(null);
@@ -144,6 +151,7 @@ export function SignInForm({
   const offlineNotice = useId();
   const errors = state.status === 'editing' ? state.errors : {};
   const message = state.status === 'editing' ? state.message : undefined;
+  const inactive = state.status === 'editing' ? state.inactive : undefined;
 
   function changeMethod(next: SignInMethod) {
     previousHeight.current =
@@ -283,6 +291,12 @@ export function SignInForm({
       <span className="rs-visually-hidden" role="status">
         {submitting ? 'Signing you in.' : ''}
       </span>
+      {/* Outside the form above, because a phone sign-in gets a form of its own here. */}
+      {inactive && (
+        <div className="auth__resend">
+          <ResendEmail api={resendApi} email={inactive.email} />
+        </div>
+      )}
       {sso}
       <AuthSwitch>
         New to RoomScanner?{' '}
@@ -301,12 +315,14 @@ export function SignInView({
   forgotHref,
   destination,
   sso,
+  resendApi,
 }: {
   flow: SignInFlow;
   registerHref?: string;
   forgotHref?: string;
   destination?: string;
   sso?: ReactNode;
+  resendApi?: Pick<RegistrationApi, 'resendActivation'>;
 }) {
   const state = useSyncExternalStore(
     flow.subscribe,
@@ -335,6 +351,7 @@ export function SignInView({
       registerHref={registerHref}
       forgotHref={forgotHref}
       sso={sso}
+      resendApi={resendApi}
     />
   );
 }

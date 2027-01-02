@@ -8,17 +8,21 @@ import {
 import type { ReactNode } from 'react';
 import { FieldShell, describedBy } from './FieldShell';
 import type { ResendFlow } from './registrationFlow';
+import { useResendWait } from './resendWait';
 
 /** One email field that asks for an emailed link. */
 export function EmailRequestForm({
   flow,
   button,
   confirmation,
+  spaced = false,
   children,
 }: {
   flow: ResendFlow;
   button: string;
   confirmation: (email: ReactNode) => ReactNode;
+  /** Waits between two activation emails to the same address. */
+  spaced?: boolean;
   children?: ReactNode;
 }) {
   const state = useSyncExternalStore(
@@ -30,6 +34,7 @@ export function EmailRequestForm({
   const input = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState('');
   const sending = state.status === 'sending';
+  const wait = useResendWait(spaced ? email : '');
   const error = state.status === 'editing' ? state.error : undefined;
   const message = state.status === 'editing' ? state.message : undefined;
 
@@ -45,7 +50,7 @@ export function EmailRequestForm({
       aria-busy={sending}
       onSubmit={(event) => {
         event.preventDefault();
-        void flow.resend(email);
+        if (wait === 0) void flow.resend(email);
       }}
     >
       {children}
@@ -73,9 +78,9 @@ export function EmailRequestForm({
       <button
         className="rs-button rs-button--primary"
         type="submit"
-        aria-disabled={sending}
+        aria-disabled={sending || wait > 0}
       >
-        {sending ? 'Sending…' : button}
+        {sending ? 'Sending…' : wait > 0 ? `${button} in ${wait}s` : button}
       </button>
       <div role="status">
         {state.status === 'accepted' && (

@@ -2,6 +2,10 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
+import type {
+  RegistrationApi,
+  ResendOutcome,
+} from '../registration/registrationApi';
 import type { SignInApi, SignInOutcome } from './signInApi';
 import { createSignInFlow } from './signInFlow';
 import { SignInView } from './SignInPage';
@@ -13,14 +17,17 @@ import { SignInView } from './SignInPage';
 let host: HTMLDivElement | undefined;
 afterEach(() => host?.remove());
 
-function mount(outcome: SignInOutcome) {
+function mount(
+  outcome: SignInOutcome,
+  resendApi?: Pick<RegistrationApi, 'resendActivation'>,
+) {
   const api: SignInApi = { signIn: vi.fn(async () => outcome) };
   const session = { signIn: vi.fn(), getGeneration: () => 0 };
   const flow = createSignInFlow(api, session);
   host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<SignInView flow={flow} />));
+  act(() => root.render(<SignInView flow={flow} resendApi={resendApi} />));
   const form = host.querySelector('form')!;
   const field = (name: string) =>
     form.elements.namedItem(name) as HTMLInputElement;
@@ -164,4 +171,113 @@ test('CP-LOGIN-M02: keeps the typed identifier after a rejected attempt', async 
   expect(host!.querySelector('[role="alert"]')?.textContent).toBe(
     'The email, phone number or password is incorrect.',
   );
+});
+
+let accounts = 0;
+
+async function inactive(
+  resendActivation: RegistrationApi['resendActivation'],
+  method: 'email' | 'phone' = 'email',
+) {
+  // The wait between two emails belongs to an address, so every test uses its own.
+  const email = `synthetic_${++accounts}@example.com`;
+  const page = mount({ kind: 'not-activated' }, { resendActivation });
+  if (method === 'phone') {
+    act(() => {
+      page.form
+        .querySelector<HTMLInputElement>('input[value="phone"]')!
+        .click();
+    });
+    page.field('phone.dialCode').value = '+84';
+    page.field('phone.number').value = '900000001';
+  } else {
+    page.field('email').value = ` ${email} `;
+  }
+  page.field('password').value = 'Synthetic1!';
+  await page.submit();
+  return { ...page, email };
+}
+
+const resendButton = () =>
+  [...host!.querySelectorAll('button')].find((button) =>
+    /resend|sending/i.test(button.textContent),
+  )!;
+
+test('CP-REG-S03: resends the activation email to the address that was just refused', async () => {
+  let answer: (outcome: ResendOutcome) => void = () => undefined;
+  const resendActivation = vi.fn(
+    () => new Promise<ResendOutcome>((resolve) => (answer = resolve)),
+  );
+  const page = await inactive(resendActivation);
+  expect(resendButton().textContent).toBe('Resend email');
+  expect(resendActivation).not.toHaveBeenCalled();
+
+  resendButton().focus();
+  act(() => resendButton().click());
+  act(() => resendButton().click());
+  expect(resendActivation).toHaveBeenCalledTimes(1);
+  expect(resendActivation).toHaveBeenCalledWith(page.email);
+  expect(resendButton().getAttribute('aria-disabled')).toBe('true');
+  expect(document.activeElement).toBe(resendButton());
+
+  await act(async () => answer({ kind: 'accepted' }));
+  expect(host!.textContent).toContain(
+    `We’ll send a new link to ${page.email}.`,
+  );
+  expect(resendButton().textContent).toBe('Resend email in 20s');
+  expect(resendButton().getAttribute('aria-disabled')).toBe('true');
+  // Asking for an email is not another sign-in attempt.
+  expect(page.api.signIn).toHaveBeenCalledTimes(1);
+  expect(page.field('password').value).toBe('Synthetic1!');
+});
+
+test.each<[ResendOutcome, string]>([
+  [
+    { kind: 'limited', retryAfter: 30 },
+    'Too many attempts. Try again in 30 seconds.',
+  ],
+  [
+    { kind: 'unavailable' },
+    'We cannot send a new link right now. Try again shortly.',
+  ],
+  [
+    { kind: 'unknown' },
+    'We could not confirm your request. Check your connection and try again.',
+  ],
+])(
+  'CP-REG-S03: explains %j and lets the customer retry',
+  async (outcome, message) => {
+    const resendActivation = vi.fn(async () => outcome);
+    await inactive(resendActivation);
+    await act(async () => resendButton().click());
+    const alerts = [...host!.querySelectorAll('[role=alert]')];
+    expect(alerts.map((alert) => alert.textContent)).toContain(message);
+    await act(async () => resendButton().click());
+    expect(resendActivation).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('CP-REG-S03: asks for the email after a phone sign-in', async () => {
+  const resendActivation = vi.fn(async () => ({ kind: 'accepted' as const }));
+  const page = await inactive(resendActivation, 'phone');
+  const form = host!.querySelectorAll('form')[1]!;
+  const input = form.elements.namedItem('email') as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(input, page.email);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => form.requestSubmit());
+  expect(resendActivation).toHaveBeenCalledWith(page.email);
+});
+
+test('only an account that waits for activation gets the resend button', async () => {
+  const page = mount({ kind: 'rejected' });
+  page.field('email').value = 'synthetic_user@example.com';
+  page.field('password').value = 'Synthetic1!';
+  await page.submit();
+  expect(host!.querySelector('[role=alert]')).not.toBeNull();
+  expect(resendButton()).toBeUndefined();
 });
