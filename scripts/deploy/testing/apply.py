@@ -1208,8 +1208,9 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as error:
-        print(f"Testing deployment failed: {error}", file=sys.stderr)
-        # The transport recognizes only this final fixed stage line. Prior stderr
-        # remains private to the direct operator; it is never forwarded by intake.
+        # Emit the fixed label before any dynamic exception detail. The transport
+        # accepts only this first line; legacy diagnostics cannot inject a label
+        # later in their error text. The remaining stderr is never forwarded.
         print(f"RS_TESTING_FAILURE_STAGE={FAILURE_STAGE}", file=sys.stderr)
+        print(f"Testing deployment failed: {error}", file=sys.stderr)
         sys.exit(1)

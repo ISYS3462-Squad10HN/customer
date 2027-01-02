@@ -46,13 +46,16 @@ INTAKE_REASONS = {"unsafe or oversized upload": "upload-rejected",
 
 
 def apply_stage(stderr):
-    # The adapter appends its fixed label after the original diagnostic. Do not
-    # scan, interpolate or expose earlier text, unknown values or trailing data.
+    # Only the reviewed adapter's first line is a stage marker. A legacy error
+    # starts with its diagnostic prefix and may contain arbitrary later lines.
+    # Require the complete marker/diagnostic framing and expose no raw text.
     if not isinstance(stderr, str) or not stderr.endswith("\n"):
         return "unknown"
-    final = stderr[:-1].rsplit("\n", 1)[-1]
+    first, separator, remainder = stderr.partition("\n")
+    if not separator or not remainder.startswith("Testing deployment failed: "):
+        return "unknown"
     prefix = "RS_TESTING_FAILURE_STAGE="
-    stage = final[len(prefix):] if final.startswith(prefix) else ""
+    stage = first[len(prefix):] if first.startswith(prefix) else ""
     return stage if stage in APPLY_STAGES else "unknown"
 
 

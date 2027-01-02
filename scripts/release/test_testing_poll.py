@@ -384,20 +384,24 @@ class PollTests(unittest.TestCase):
 
 
 class OperatorDiagnostics(unittest.TestCase):
-    def test_only_final_allowlisted_adapter_stage_reaches_operator_stderr(self):
+    def test_only_first_framed_allowlisted_adapter_stage_reaches_operator_stderr(self):
         stderr = io.StringIO()
         process = Mock(returncode=1)
         context_manager = Mock()
         context_manager.__enter__ = Mock(return_value=process)
         context_manager.__exit__ = Mock(return_value=False)
         cases = [
-            ("secret-path / bearer fixture\nRS_TESTING_FAILURE_STAGE=bundle-validation\n",
-             "bundle-validation"),
-            ("private-fixture\nRS_TESTING_FAILURE_STAGE=archive-provenance\n",
-             "archive-provenance"),
+            ("RS_TESTING_FAILURE_STAGE=bundle-validation\n"
+             "Testing deployment failed: secret-path / bearer fixture\n", "bundle-validation"),
+            ("RS_TESTING_FAILURE_STAGE=archive-provenance\n"
+             "Testing deployment failed: private-fixture\n", "archive-provenance"),
+            ("Testing deployment failed: legacy fixture\n"
+             "RS_TESTING_FAILURE_STAGE=rollback-verification\n", "unknown"),
             ("RS_TESTING_FAILURE_STAGE=workload-apply\nuntrusted trailing fixture\n", "unknown"),
-            ("RS_TESTING_FAILURE_STAGE=private-fixture\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=private-fixture\nTesting deployment failed: raw\n", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=rollback-verification\n", "unknown"),
             ("RS_TESTING_FAILURE_STAGE=rollback-verification", "unknown"),
+            ("RS_TESTING_FAILURE_STAGE=bundle-validation\nTesting deployment failed: partial", "unknown"),
             ("legacy adapter diagnostic containing private-fixture\n", "unknown"),
         ]
         for child_output, stage in cases:
