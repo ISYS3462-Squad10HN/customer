@@ -69,9 +69,7 @@ services:
       roomscanner.identity.mail.client-hostname: "${ROOMSCANNER_IDENTITY_MAIL_CLIENT_HOSTNAME:-}"
       roomscanner.identity.mail.from: "${ROOMSCANNER_IDENTITY_MAIL_FROM:-}"
       roomscanner.identity.mail.portal-origin: "${ROOMSCANNER_IDENTITY_MAIL_PORTAL_ORIGIN:-}"
-      # No default: absent SMTP authentication must reach Identity as absent, not an empty pair.
-      ROOMSCANNER_IDENTITY_MAIL_USERNAME:
-      ROOMSCANNER_IDENTITY_MAIL_PASSWORD:
+      # Optional SMTP authentication belongs only to compose.production-mail-auth.yml.
       # Google sign-in (#20) has its own switch and also needs sign-in. It stays off until five-vm-layout.md is done.
       roomscanner.identity.sso.enabled: "${ROOMSCANNER_IDENTITY_SSO_ENABLED:-false}"
       roomscanner.identity.sso.google.client-id: "${ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID:-}"

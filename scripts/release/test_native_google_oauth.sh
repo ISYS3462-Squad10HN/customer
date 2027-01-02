@@ -23,17 +23,18 @@ names=("${!ROOMSCANNER_PRODUCTION_GOOGLE_@}")
 identity=("${!ROOMSCANNER_IDENTITY_@}")
 [[ ${#identity[@]} == 1 && ${identity[0]} == ROOMSCANNER_IDENTITY_SSO_ENABLED &&
    "$ROOMSCANNER_IDENTITY_SSO_ENABLED" == false ]] || { touch inherited-google; exit 1; }
-operation= google=0 sandbox=0
+operation= google=0 sandbox=0 mail_auth=0
 for arg in "$@"; do
   case "$arg" in
     */compose.production-google-oauth.yml) google=1 ;;
     */compose.production-sandbox.yml) sandbox=1 ;;
+    */compose.production-mail-auth.yml) mail_auth=1 ;;
     config|up|wait) operation=$arg ;;
   esac
 done
 case "$operation" in
   config) touch config-contacted; exit 1 ;;
-  up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" ]]; touch up-contacted ;;
+  up|wait) [[ "$google" == 0 && "$sandbox" == "$EXPECT_SANDBOX" && "$mail_auth" == 0 ]]; touch up-contacted ;;
   *) exit 1 ;;
 esac
 STUB
@@ -54,6 +55,8 @@ run() {
   ROOMSCANNER_IDENTITY_SSO_ENABLED=true \
   ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_ID=inherited-fixture \
   ROOMSCANNER_IDENTITY_GOOGLE_CLIENT_SECRET=inherited-fixture \
+  ROOMSCANNER_IDENTITY_MAIL_USERNAME=inherited-fixture \
+  ROOMSCANNER_IDENTITY_MAIL_PASSWORD=inherited-fixture \
   EXPECT_SANDBOX="${1:-0}" bash "$deploy" init-stores > check.log 2>&1
 }
 reject_before_compose() {
@@ -64,10 +67,18 @@ for role in backend-a backend-b; do
   prepare "$role"
   run
   [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
-  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=false ROOMSCANNER_IDENTITY_SSO_ENABLED=false
+  prepare "$role" ROOMSCANNER_PRODUCTION_GOOGLE_EGRESS_ENABLED=false ROOMSCANNER_IDENTITY_SSO_ENABLED=false \
+    ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
   run
   [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
-  prepare "$role" ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true
+  # Even when installed, this Identity release-only overlay cannot reach store setup.
+  touch infra/compose.production-mail-auth.yml
+  prepare "$role" ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
+  run
+  [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
+  rm infra/compose.production-mail-auth.yml
+  prepare "$role" ROOMSCANNER_STRIPE_SANDBOX_ENABLED=true ROOMSCANNER_IDENTITY_SSO_ENABLED=true \
+    ROOMSCANNER_IDENTITY_MAIL_USERNAME=ordinary-fixture-user ROOMSCANNER_IDENTITY_MAIL_PASSWORD=ordinary-fixture-password
   run 1
   [[ -e up-contacted && ! -e config-contacted && ! -e inherited-google ]]
   for raw in 'ROOMSCANNER_IDENTITY_SSO_ENABLED=true' 'export ROOMSCANNER_IDENTITY_SSO_ENABLED=true' \
@@ -108,3 +119,4 @@ for role in infra web; do
   reject_before_compose
 done
 printf '%s\n' 'Production Google overlay and SSO are staged only; ordinary native release cannot select them before reviewed configuration recovery.'
+printf '%s\n' 'Store initialization never selects or requires the separate ordinary Identity SMTP overlay.'

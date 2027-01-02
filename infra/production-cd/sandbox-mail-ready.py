@@ -181,6 +181,8 @@ def check_layout(network, identity, allow_enabled=False):
     for entry in env:
         key, _, value = entry.partition("=")
         key = key.lower().replace("_", ".")
+        require(key not in ("roomscanner.identity.mail.username", "roomscanner.identity.mail.password"),
+                "sandbox SMTP authentication must be absent")
         if key == "roomscanner.identity.sandbox-only":
             sandbox_only = value.lower() == "true"
         if key == "roomscanner.identity.mail.enabled" and not allow_enabled:

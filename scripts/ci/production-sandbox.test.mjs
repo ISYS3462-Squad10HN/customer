@@ -126,3 +126,18 @@ test("The opt-in confines Stripe credentials and the private mail network", () =
     /Path=\/api\/webhooks\/payments\/stripe\s*\n\s*- Method=POST/,
   );
 });
+
+
+test("Production application readiness networks stay named vm-link and edge in both modes", () => {
+  const app = ["identity-service", "discovery-service", "commerce-service",
+    "event-service", "notification-service", "review-service", "api-gateway", "service-registry"];
+  for (const sandbox of [false, true]) {
+    const { services, networks } = render(sandbox);
+    for (const component of app) {
+      assert.ok(Object.hasOwn(services[component].networks, "vm-link"), component);
+    }
+    assert.ok(Object.hasOwn(services.web.networks, "edge"));
+    assert.equal(networks["vm-link"].name, "roomscanner-customer-deploy_vm-link");
+    assert.equal(networks.edge.name, "roomscanner-customer-deploy_edge");
+  }
+});

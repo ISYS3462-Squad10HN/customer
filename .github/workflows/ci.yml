@@ -12,6 +12,10 @@ on:
         description: Use the synthetic JP/KR catalogue only for Testing
         type: boolean
         default: false
+      production_google_sign_in:
+        description: Raw Production Web display request from the validated release caller only
+        type: string
+        default: ''
       base_sha:
         type: string
         default: ''
@@ -412,6 +416,20 @@ jobs:
           PRODUCTION_LOCAL_MEDIA_SCOPE: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_LOCAL_ROOM_MEDIA_SCOPE || '' }}
           PRODUCTION_SHARED_MEDIA_SCOPES: ${{ github.event_name == 'release' && inputs.testing_discovery_fixture != true && vars.ROOMSCANNER_PRODUCTION_PMS_ROOM_MEDIA_ORIGINS || '' }}
         run: node scripts/ci/web-media-inputs.mjs
+      - name: Select Google sign-in display input
+        id: web_google
+        if: needs.plan.outputs.web == 'true'
+        env:
+          GOOGLE_EVENT: ${{ github.event_name }}
+          GOOGLE_ACTION: ${{ github.event.action }}
+          GOOGLE_REF: ${{ github.ref }}
+          GOOGLE_REF_PROTECTED: ${{ github.ref_protected }}
+          GOOGLE_PRERELEASE: ${{ github.event.release.prerelease }}
+          GOOGLE_COMPONENT: ${{ inputs.component }}
+          GOOGLE_TESTING_INPUT: ${{ inputs.testing_discovery_fixture }}
+          GOOGLE_TESTING_SIGN_IN: ${{ inputs.testing_discovery_fixture == true && github.ref == 'refs/heads/main' && github.ref_protected == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN || '' }}
+          GOOGLE_PRODUCTION_INPUT: ${{ inputs.production_google_sign_in }}
+        run: node scripts/ci/web-google-inputs.mjs
       - name: Type-check and bundle
         if: needs.plan.outputs.web == 'true'
         working-directory: apps/web
@@ -421,8 +439,8 @@ jobs:
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
           VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
-          # Off until Google sign-in is ready on Testing (#20). Releases keep the button hidden.
-          VITE_SSO_GOOGLE: ${{ inputs.testing_discovery_fixture == true && vars.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN == 'true' && 'true' || 'false' }}
+          # Independently gated, default off; display does not authorize backend SSO (#20).
+          VITE_SSO_GOOGLE: ${{ steps.web_google.outputs.enabled }}
           VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
           VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build

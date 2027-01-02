@@ -196,6 +196,14 @@ case "$role:$COMPONENT" in
   *) echo 'This component is outside the configured VM role.' >&2; exit 1 ;;
 esac
 
+# Only a validated ordinary Identity release needs the authentication overlay.
+# Prerequisites, forward application and rollback all use this same Compose array.
+if (( ! sandbox_enabled )) && [[ "$COMPONENT" == identity-service ]]; then
+  mail_auth_overlay="$compose_root/infra/compose.production-mail-auth.yml"
+  [[ -f "$mail_auth_overlay" ]] || { echo 'Ordinary Identity SMTP Compose file is missing.' >&2; exit 1; }
+  compose+=(-f "$mail_auth_overlay")
+fi
+
 case "$COMPONENT" in
   identity-service) port=8081 ;;
   discovery-service) port=8082 ;;
