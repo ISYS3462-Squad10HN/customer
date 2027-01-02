@@ -82,13 +82,21 @@ def validate_disabled_transition(before, after, approved, gmail=None):
                      and value == "false")
 
     smtp = mail.NETWORKS["production"]
+    mail_roles = set(mail.NETWORKS.values())
+    declared = mail_roles & set(before["networks"])
+    members = {(name, role) for name, service in before["services"].items()
+               for role in mail_roles & set(service.get("networks") or {})}
+    mappings = [(name, host) for name, service in before["services"].items()
+                for host in mail._hosts(service) if mail._hostname(host) == mail.HOST]
     allowed = {"vm-link"}
     if gmail is not None:
         need(isinstance(gmail, dict) and set(gmail) == {"before", "approved"})
         mail.validate_transition(gmail["before"], before, "production", gmail["approved"])
+        need(declared == {smtp} and members == {("identity-service", smtp)}
+             and mappings == [("identity-service", f"{mail.HOST}={gmail['approved']['adapter']}")])
         allowed.add(smtp)
     else:
-        need(smtp not in before["networks"] and not mail._hosts(identity))
+        need(not declared and not members and not mappings and not mail._hosts(identity))
     need(set(identity["networks"]) == allowed and identity["networks"]["vm-link"] in (None, {}))
     need(NETWORK not in before["networks"] and all(
         NETWORK not in (service.get("networks") or {}) and all(mail._hostname(host) != HOST for host in mail._hosts(service))

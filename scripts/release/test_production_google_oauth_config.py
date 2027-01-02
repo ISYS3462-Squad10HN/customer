@@ -170,6 +170,26 @@ class ProductionGoogleDisabledTransition(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 guard.validate_disabled_transition(prior, self.add_google(prior), self.APPROVED)
 
+    def test_unproved_gmail_roles_or_mappings_never_carry_through(self):
+        for mutation in (
+            lambda c: c["services"]["web"].update(extra_hosts=["SMTP.GMAIL.COM.=10.47.0.1"]),
+            lambda c: c["services"]["web"]["networks"].update({"gmail-smtp-production": {}}),
+            lambda c: c["networks"].update({"gmail-smtp": {"internal": True}}),
+            lambda c: c["services"]["web"]["networks"].update({"gmail-smtp": {}}),
+        ):
+            before = self.base()
+            mutation(before)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                guard.validate_disabled_transition(before, self.add_google(before), self.APPROVED)
+
+    def test_gmail_proof_cannot_include_other_service_or_testing_role_membership(self):
+        for role in ("gmail-smtp", "gmail-smtp-production"):
+            prior = self.base()
+            prior["services"]["web"]["networks"][role] = {}
+            before, proof = self.add_gmail(prior)
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                guard.validate_disabled_transition(before, self.add_google(before), self.APPROVED, proof)
+
     def test_disabled_transition_cli_remains_sanitized(self):
         before = self.base()
         payload = {"before": before, "after": self.add_google(before), "approved": self.APPROVED, "gmail": None}
