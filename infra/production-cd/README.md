@@ -124,7 +124,7 @@ Each server:
 
 ## Before the timer is enabled
 
-A reviewed change switches the code on first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. Create it only after a real rollback worked:
+A reviewed change switches the code on first. The timer does not start until `/etc/roomscanner-production-controller/rollback-verified` exists. The controller itself also refuses an ordinary invocation without that existing nonempty regular record, including a manual service start. The one-shot `--only` invocation requires the existing nonempty regular operator rehearsal record and a service running on a single server. These checks neither create the records nor establish the actual rollback evidence. Create the verified rollback record only after a real rollback worked:
 
 1. Send `current` to each server.
 2. Choose a service that runs on one server and has a release waiting. On the controller, write `ONLY=--only=COMPONENT` to `/etc/roomscanner-production-controller/rehearsal`, so that no other service deploys.

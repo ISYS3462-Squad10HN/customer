@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -38,6 +39,7 @@ RELEASE_WORKFLOW = ".github/workflows/release.yml"
 # Waits for a person's approval in GitHub, signs it, then keeps the exact registry image as an artifact.
 APPROVAL_WORKFLOW = ".github/workflows/production-approval.yml"
 APPROVAL_EVENTS = ("workflow_run", "workflow_dispatch")
+OPERATOR_CONFIGURATION = Path("/etc/roomscanner-production-controller")
 NUMBER = "(0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}")
 MAX_RELEASE_PAGES = 10
@@ -449,6 +451,24 @@ def require_automatic_authorization():
     raise Refused("automatic delivery is switched off: the signed-in checks of ADR-004 have not passed on Production")
 
 
+def require_rollout_scope(only):
+    # Mirror the existing timer and one-off rehearsal policy at the command entry point.
+    # These fixed, operator-controlled records are not created or interpreted as approval here.
+    if only is None:
+        name = "rollback-verified"
+        reason = "ordinary delivery requires the operator's verified Production rollback record"
+    else:
+        insist(sum(only in components for components in HOSTS.values()) == 1,
+               "a rehearsal must select one service that runs on exactly one server")
+        name = "rehearsal"
+        reason = "the operator rehearsal record is missing or unusable"
+    try:
+        record = (OPERATOR_CONFIGURATION / name).lstat()
+    except OSError:
+        raise Refused(reason) from None
+    insist(stat.S_ISREG(record.st_mode) and record.st_size > 0, reason)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
@@ -457,6 +477,7 @@ def main():
     args = parser.parse_args()
     try:
         require_automatic_authorization()
+        require_rollout_scope(args.only)
     except Refused as error:
         print(str(error), file=sys.stderr)
         return 1

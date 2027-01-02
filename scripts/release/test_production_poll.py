@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import URLError
 from zipfile import ZipFile
 
@@ -749,11 +749,20 @@ class Alerts(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def run_main(self, state, **changes):
+    def run_main(self, state, *, only=None, rollback_verified=True, rehearsal=False, **changes):
         (state / "github-read-token").write_text("token")
         (state / "alert-url").write_text("https://chat.example/secret\n")
+        operator = state / "operator"
+        operator.mkdir(exist_ok=True)
+        if rollback_verified:
+            (operator / "rollback-verified").write_text("2027-01-03 web/v0.0.3\n")
+        if rehearsal:
+            (operator / "rehearsal").write_text(f"ONLY=--only={only}\n")
         arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+        if only is not None:
+            arguments += ["--only", only]
         with patch.object(sys, "argv", arguments), patch.dict("os.environ", CREDENTIALS_DIRECTORY=str(state)), \
+                patch.object(production_poll, "OPERATOR_CONFIGURATION", operator, create=True), \
                 patch("builtins.print") as output, patch.multiple(production_poll, **changes), \
                 patch("production_poll.require_automatic_authorization"), patch("production_poll.urlopen") as alerts:
             code = production_poll.main()
@@ -772,11 +781,71 @@ class Command(unittest.TestCase):
                 with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
                         patch("builtins.print") as output, patch("production_poll.ReleaseGithub") as github, \
                         patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as state_lock, \
-                        patch("production_poll.sign_manifest") as sign:
+                        patch("production_poll.sign_manifest") as sign, \
+                        patch("production_poll.require_rollout_scope") as scope:
                     self.assertEqual(production_poll.main(), 1)
                 self.assertIn("is switched off", str(output.call_args))
-                for mock in (github, ssh, state_lock, sign):
+                for mock in (github, ssh, state_lock, sign, scope):
                     mock.assert_not_called()
+
+    def test_unscoped_controller_cannot_run_before_the_operator_verified_rollback(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            poller = Mock(return_value=([], True))
+            code, output = self.run_main(state, rollback_verified=False, poll=poller)
+            self.assertEqual(code, 1)
+            self.assertIn("verified Production rollback", output)
+            poller.assert_not_called()
+
+    def test_placeholder_rollback_or_rehearsal_files_do_not_establish_the_operator_record(self):
+        for name, only in (("rollback-verified", None), ("rehearsal", "web")):
+            for kind in ("empty", "directory", "symlink"):
+                with self.subTest(name=name, kind=kind), TemporaryDirectory() as directory:
+                    state = Path(directory)
+                    operator = state / "operator"
+                    operator.mkdir()
+                    marker = operator / name
+                    if kind == "empty":
+                        marker.touch()
+                    elif kind == "directory":
+                        marker.mkdir()
+                    else:
+                        target = operator / "different"
+                        target.write_text("fixture")
+                        marker.symlink_to(target)
+                    poller = Mock(return_value=([], True))
+                    code, _ = self.run_main(state, only=only, rollback_verified=False, poll=poller)
+                    self.assertEqual(code, 1)
+                    poller.assert_not_called()
+
+    def test_rehearsal_requires_the_existing_operator_record_and_a_single_placement(self):
+        for only, armed in (("web", False), ("identity-service", True), ("review-service", True)):
+            with self.subTest(only=only, armed=armed), TemporaryDirectory() as directory:
+                poller = Mock(return_value=([], True))
+                code, output = self.run_main(Path(directory), only=only, rollback_verified=False,
+                                             rehearsal=armed, poll=poller)
+                self.assertEqual(code, 1)
+                self.assertIn("rehearsal", output)
+                poller.assert_not_called()
+        with TemporaryDirectory() as directory:
+            poller = Mock(return_value=([], True))
+            code, _ = self.run_main(Path(directory), only="web", rollback_verified=False,
+                                    rehearsal=True, poll=poller)
+            self.assertEqual(code, 0)
+            self.assertEqual(poller.call_args.args[-1], "web")
+
+    def test_rollout_scope_refusal_precedes_credentials_api_ssh_or_state(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory)
+            arguments = ["production_poll.py", "--state-dir", str(state), "--ssh-config", "/dev/null"]
+            with patch.object(sys, "argv", arguments), patch.dict("os.environ", clear=True), \
+                    patch.object(production_poll, "OPERATOR_CONFIGURATION", state, create=True), \
+                    patch("production_poll.require_automatic_authorization"), \
+                    patch("builtins.print"), patch("production_poll.ReleaseGithub") as github, \
+                    patch("production_poll.SshServers") as ssh, patch("production_poll.locked") as lock:
+                self.assertEqual(production_poll.main(), 1)
+            for operation in (github, ssh, lock):
+                operation.assert_not_called()
 
     def test_github_outage_is_reported_without_details(self):
         def outage(*_):
