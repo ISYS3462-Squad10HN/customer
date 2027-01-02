@@ -39,6 +39,11 @@ key into a quote. Before activation, jointly replay one existing and one seeded
 listing through search, room lookup and the first quote.
 Full text, shared PMS markets and room lookups use separate opt-in ports. See the transport checks below.
 
+For normal search without a city code, match the city name in its country before
+requesting listings. JP and KR use the configured launch markets. Shared search
+uses the PMS city directory for that request. An unknown or ambiguous market
+returns a location error. A directory timeout returns search unavailable.
+
 Keep DISCOVERY_CATALOGUE_ENABLED unset until both Kafka topics exist and the
 provider is ready, including the identity replay above. Configure authenticated Kafka over SASL_SSL with hostname
 verification. Grant Discovery write and describe on rs.cp.pp.room-search.request,
