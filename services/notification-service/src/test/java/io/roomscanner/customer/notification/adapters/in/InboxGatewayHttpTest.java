@@ -5,7 +5,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import io.roomscanner.customer.notification.adapters.out.NotificationStore;
+import io.roomscanner.customer.notification.application.Delivery.EligibilityUnavailable;
+import io.roomscanner.customer.notification.application.Delivery.Event;
 import io.roomscanner.customer.notification.application.Delivery.Hint;
+import io.roomscanner.customer.notification.application.Delivery.Item;
 import io.roomscanner.customer.notification.application.Delivery.Kind;
 import io.roomscanner.customer.notification.application.Delivery.Page;
 import java.net.URI;
@@ -42,6 +45,61 @@ class InboxGatewayHttpTest {
   private final UUID alice = UUID.randomUUID(), bob = UUID.randomUUID();
   private final UUID session = UUID.randomUUID(), token = UUID.randomUUID();
   private final UUID cursor = UUID.randomUUID();
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+    "Seoul,Seoul",
+    "A & B+서울,A+%26+B%2B%EC%84%9C%EC%9A%B8"
+  })
+  void onlySuggestionsLinkToTheirMarket(String city, String encoded) throws Exception {
+    var event =
+        new Event(
+            UUID.randomUUID(),
+            "Festival",
+            city,
+            "KR",
+            "KR-SEL",
+            java.time.LocalDate.of(2027, 4, 12));
+    var suggestion =
+        new Item(
+            UUID.randomUUID(),
+            Kind.EVENT_ROOMS_SUGGESTED,
+            "Suggestions",
+            Instant.EPOCH,
+            false,
+            null,
+            event,
+            List.of());
+    var booking =
+        new Item(
+            UUID.randomUUID(),
+            Kind.BOOKING_CONFIRMED,
+            "Booked",
+            Instant.EPOCH,
+            false,
+            UUID.randomUUID(),
+            null,
+            List.of());
+    when(store.inbox(alice, null, 10)).thenReturn(new Page(List.of(suggestion, booking), cursor));
+    var response = get(hop("/notifications", alice));
+    assertThat(response.statusCode()).isEqualTo(200);
+    var page = new tools.jackson.databind.json.JsonMapper().readTree(response.body());
+    assertThat(page.path("nextCursor").asString()).isEqualTo(cursor.toString());
+    var items = page.path("items");
+    assertThat(items.get(0).path("notificationId").asString())
+        .isEqualTo(suggestion.notificationId().toString());
+    assertThat(items.get(0).path("searchPath").asString())
+        .isEqualTo("/search?city=" + encoded + "&country=KR&cityCode=KR-SEL");
+    assertThat(items.get(1).has("searchPath")).isFalse();
+    assertThat(items.get(1).path("bookingId").asString()).isEqualTo(booking.bookingId().toString());
+  }
+
+  @Test
+  void unhandledEligibilityOutageUsesTheSamePrivateErrorAsStorage() throws Exception {
+    when(store.inbox(alice, null, 10)).thenThrow(new EligibilityUnavailable());
+    error(
+        get(hop("/notifications", alice)), 503, "UNAVAILABLE", "Inbox is temporarily unavailable.");
+  }
 
   private List<String> keys() {
     return List.of("identity:revoked:" + session, "identity:revoked:" + token);
