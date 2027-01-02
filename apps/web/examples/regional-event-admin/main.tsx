@@ -68,7 +68,7 @@ function AdminFixture() {
     }
   }
   return (
-    <StayPreview label="Local administration fixture (sample markets only)">
+    <StayPreview label="Local administration fixture (registered local markets; sample events only)">
       <header
         className="rs-stay-heading"
         data-scene={editor ? undefined : 'seoul'}
