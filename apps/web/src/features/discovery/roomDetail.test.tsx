@@ -89,6 +89,58 @@ test('a detail link can be opened with the market and neither stay date', () => 
   );
 });
 
+test('party-ready detail forwards the selected room, quantity and branch only to local markets', () => {
+  vi.stubEnv('VITE_PP_ROOM_PARTY', 'true');
+  expect(roomDetailApiUrl(providerId, roomId, stay, providerId)).toBe(
+    api + '&roomQuantity=3&adults=4&children=1&branchId=' + providerId,
+  );
+  expect(
+    roomDetailApiUrl(
+      providerId,
+      roomId,
+      { ...stay, cityCode: 'VN-HAN' },
+      providerId,
+    ),
+  ).toBe('/api' + path + '?cityCode=VN-HAN');
+});
+
+test.each([
+  ['ROOM_UNAVAILABLE', 'stayUnavailable'],
+  ['UNRELATED', 'unavailable'],
+] as const)(
+  'only a typed 422 %s becomes an edit-stay outcome',
+  async (code, kind) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ code }, { status: 422 })),
+    );
+    const result = await fetchRoomDetail(
+      api,
+      roomId,
+      new AbortController().signal,
+    );
+    expect(result.kind).toBe(kind);
+    if (result.kind === 'stayUnavailable') {
+      const selection = parseRoomDetailHref(
+        roomDetailHref(providerId, roomId, stay)!,
+      )!;
+      const html = renderToStaticMarkup(
+        <RoomDetailFeedback
+          selection={selection}
+          state={result}
+          retry={vi.fn()}
+        />,
+      );
+      expect(html).toContain(
+        'This room cannot accommodate your selected stay.',
+      );
+      expect(html).toContain('Edit stay in Search');
+      expect(html).toContain('adults=4');
+      expect(html).not.toContain('Continue to checkout');
+    }
+  },
+);
+
 test.each([
   path,
   `${path}?cityCode=JP-TYO&checkInDate=2027-01-12`,

@@ -27,6 +27,15 @@ const lookupKeys = [
   'roomQuantity',
 ] as const;
 
+const partyKeys = ['adults', 'children'] as const;
+
+function sendRoomParty(stay: StayCriteria) {
+  return (
+    import.meta.env.VITE_PP_ROOM_PARTY === 'true' &&
+    /^(JP|KR)-/.test(stay.cityCode)
+  );
+}
+
 function stayParams(stay: StayCriteria, includePreferences = false) {
   const params = new URLSearchParams({ cityCode: stay.cityCode });
   for (const key of stayKeys) {
@@ -148,7 +157,7 @@ export function matchesPreferences(room: Room, criteria: SearchCriteria) {
 }
 
 type RoomFailure = {
-  kind: 'invalid' | 'missing' | 'unavailable';
+  kind: 'invalid' | 'missing' | 'stayUnavailable' | 'unavailable';
 } & FailureInfo;
 export type RoomListOutcome =
   | {
@@ -227,7 +236,11 @@ function isRoom(value: unknown, hasStayDates: boolean): value is Room {
 export function roomListApiUrl(providerId: string, stay: StayCriteria) {
   const params = roomLookupParams(
     stay,
-    sharedMarketOwner(stay.cityCode) ? ['cityCode'] : lookupKeys,
+    sharedMarketOwner(stay.cityCode)
+      ? ['cityCode']
+      : sendRoomParty(stay)
+        ? [...lookupKeys, ...partyKeys]
+        : lookupKeys,
   );
   return `/api/providers/${providerId}/rooms?${params}`;
 }
@@ -242,12 +255,15 @@ export function roomDetailApiUrl(
     stay,
     sharedMarketOwner(stay.cityCode)
       ? ['cityCode']
-      : ['cityCode', 'checkInDate', 'checkOutDate'],
+      : sendRoomParty(stay)
+        ? [...lookupKeys, ...partyKeys]
+        : ['cityCode', 'checkInDate', 'checkOutDate'],
   );
   const country = marketFor(stay.cityCode)?.country;
   // API #35: keep the local PP browser field off until paired acceptance.
   if (
-    import.meta.env.VITE_PP_ROOM_DETAIL_BRANCH === 'true' &&
+    (import.meta.env.VITE_PP_ROOM_DETAIL_BRANCH === 'true' ||
+      sendRoomParty(stay)) &&
     (country === 'JP' || country === 'KR') &&
     branchId
   )
@@ -280,16 +296,20 @@ async function fetchRoomResource<T>(
       signal,
       headers: { Accept: 'application/json' },
     });
-    if (!response.ok)
+    if (!response.ok) {
+      const failure = await failureInfo(response);
       return {
         kind:
           response.status === 400
             ? 'invalid'
             : response.status === 404
               ? 'missing'
-              : 'unavailable',
-        ...(await failureInfo(response)),
+              : failure.roomUnavailable
+                ? 'stayUnavailable'
+                : 'unavailable',
+        ...failure,
       };
+    }
     const { searchParams } = new URL(url, 'https://roomscanner.invalid');
     const cityCode = searchParams.get('cityCode') ?? '';
     const hasStayDates = Boolean(

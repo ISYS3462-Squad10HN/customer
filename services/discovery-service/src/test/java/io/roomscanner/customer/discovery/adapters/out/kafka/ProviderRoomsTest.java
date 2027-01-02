@@ -32,6 +32,119 @@ class ProviderRoomsTest {
   }
 
   @Test
+  void partyLookupRequiresCompatibleRouteBeforeSendAndAfterReply() throws Exception {
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, true, 2, 1, BRANCH);
+    var route = new java.util.concurrent.atomic.AtomicReference<String>();
+    var requests = new ArrayList<tools.jackson.databind.JsonNode>();
+    var adapter =
+        new ProviderRooms(
+            body -> {
+              requests.add(ProviderCatalogue.JSON.readTree(body));
+              route.set("changed-route");
+              return RESPONSE.getBytes(StandardCharsets.UTF_8);
+            },
+            false,
+            route::get);
+    assertThatThrownBy(() -> adapter.detail(selection, ROOM)).isInstanceOf(InvalidReply.class);
+    assertThat(requests).isEmpty();
+    route.set("verified-route");
+    assertThatThrownBy(() -> adapter.detail(selection, ROOM)).isInstanceOf(InvalidReply.class);
+    assertThat(requests).hasSize(1);
+    var sent = requests.getFirst();
+    assertThat(sent.path("roomQuantity").asInt()).isEqualTo(1);
+    assertThat(sent.path("adults").asInt()).isEqualTo(2);
+    assertThat(sent.path("children").asInt()).isEqualTo(1);
+    assertThat(sent.path("branchId").asString()).isEqualTo(BRANCH.toString());
+  }
+
+  @Test
+  void partyRefusalRequiresExactScopeAndSuccessfulEchoesCannotContradictRoom() {
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, true, 2, 1, BRANCH);
+    var refusal =
+        """
+      {"status":"FAILURE","providerId":"%s","cityCode":"JP-TYO","roomId":"%s","branchId":"%s",
+      "rooms":[],"error":{"errorCode":"ERR_ROOM_UNAVAILABLE","message":"Room unavailable"}}
+      """
+            .formatted(PROVIDER, ROOM, BRANCH);
+    assertThatThrownBy(() -> compatible(refusal).detail(selection, ROOM))
+        .isInstanceOf(UnavailableStay.class);
+    assertThatThrownBy(
+            () ->
+                compatible(refusal.replace(BRANCH.toString(), PROVIDER.toString()))
+                    .detail(selection, ROOM))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(
+            () ->
+                compatible(refusal.replace("\"branchId\":\"" + BRANCH + "\",", ""))
+                    .detail(selection, ROOM))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(
+            () ->
+                compatible(
+                        RESPONSE.replace(
+                            "\"status\":\"SUCCESS\"",
+                            "\"status\":\"SUCCESS\",\"roomId\":\"" + PROVIDER + "\""))
+                    .detail(STAY, ROOM))
+        .isInstanceOf(InvalidReply.class);
+  }
+
+  private static ProviderRooms compatible(String reply) {
+    return new ProviderRooms(
+        body -> reply.getBytes(StandardCharsets.UTF_8), false, () -> "verified-route");
+  }
+
+  @Test
+  void extendedNotFoundMustEchoRequestedBranchWithoutLeakingAnAlternative() throws Exception {
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, true, null, null, BRANCH);
+    var reply =
+        """
+        {"status":"NOT_FOUND","providerId":"%s","cityCode":"JP-TYO","roomId":"%s","branchId":"%s",
+        "rooms":[],"error":{"errorCode":"ERR_ROOM_NOT_FOUND","message":"Room not found"}}
+        """
+            .formatted(PROVIDER, ROOM, BRANCH);
+    assertThat(compatible(reply).detail(selection, ROOM)).isEmpty();
+    assertThatThrownBy(
+            () ->
+                compatible(reply.replace(BRANCH.toString(), PROVIDER.toString()))
+                    .detail(selection, ROOM))
+        .isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
+  void aCompatibleQuantityOnlyColdLinkNeverInventsGuests() throws Exception {
+    var selection =
+        new Selection(
+            "JP-TYO", PROVIDER, STAY.arrival(), STAY.departure(), 2, true, null, null, null);
+    var adapter =
+        new ProviderRooms(
+            body -> {
+              var sent = ProviderCatalogue.JSON.readTree(body);
+              assertThat(sent.path("roomQuantity").asInt()).isEqualTo(2);
+              assertThat(sent.has("adults") || sent.has("children") || sent.has("branchId"))
+                  .isFalse();
+              return RESPONSE.getBytes(StandardCharsets.UTF_8);
+            },
+            false,
+            () -> "verified-route");
+    assertThat(adapter.detail(selection, ROOM)).isPresent();
+  }
+
+  @Test
+  void aPartyCanMatchNoRoomsWithoutChangingProviderIdentity() throws Exception {
+    var selection = new Selection("JP-TYO", PROVIDER, null, null, 1, false, 2, null, null);
+    var reply =
+        """
+        {"status":"SUCCESS","providerId":"%s","cityCode":"JP-TYO","providerName":"Lotus",
+        "category":"HOTEL","rooms":[]}
+        """
+            .formatted(PROVIDER);
+    var lookup = new RoomLookup(compatible(reply));
+    assertThat(lookup.list(selection).orElseThrow().rooms()).isEmpty();
+    assertThatThrownBy(() -> new RoomLookup(compatible(reply.replace("Lotus", ""))).list(selection))
+        .isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
   void expandedPpMarketsRequireTheTestingPolicy() throws Exception {
     var city = new Selection("JP-SPK", PROVIDER, null, null, 1);
     assertThatThrownBy(() -> source(RESPONSE).list(city)).isInstanceOf(InvalidSelection.class);

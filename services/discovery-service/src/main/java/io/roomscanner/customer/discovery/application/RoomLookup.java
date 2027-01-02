@@ -31,7 +31,32 @@ public final class RoomLookup {
   }
 
   public record Selection(
-      String cityCode, UUID providerId, LocalDate arrival, LocalDate departure, int quantity) {}
+      String cityCode,
+      UUID providerId,
+      LocalDate arrival,
+      LocalDate departure,
+      int quantity,
+      boolean explicitQuantity,
+      Integer adults,
+      Integer children,
+      UUID branchId) {
+    public Selection(
+        String cityCode, UUID providerId, LocalDate arrival, LocalDate departure, int quantity) {
+      this(cityCode, providerId, arrival, departure, quantity, false, null, null, null);
+    }
+
+    public boolean extended(boolean detail) {
+      return adults != null || (detail && explicitQuantity);
+    }
+  }
+
+  public static final class UnavailableStay extends RuntimeException {}
+
+  /** A new revision on every route change, or null unless all active readers are verified. */
+  @FunctionalInterface
+  public interface CompatibleRoute {
+    String verifiedRevision();
+  }
 
   public record Listing(
       String cityCode,

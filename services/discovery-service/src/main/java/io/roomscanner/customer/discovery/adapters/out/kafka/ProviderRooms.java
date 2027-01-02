@@ -13,14 +13,21 @@ final class ProviderRooms
     implements io.roomscanner.customer.discovery.application.RoomLookup.Catalogue {
   private final ProviderCatalogue.Exchange exchange;
   private final boolean testingMarkets;
+  private final CompatibleRoute route;
 
   ProviderRooms(ProviderCatalogue.Exchange exchange) {
     this(exchange, false);
   }
 
   ProviderRooms(ProviderCatalogue.Exchange exchange, boolean testingMarkets) {
+    this(exchange, testingMarkets, () -> null);
+  }
+
+  ProviderRooms(
+      ProviderCatalogue.Exchange exchange, boolean testingMarkets, CompatibleRoute route) {
     this.exchange = exchange;
     this.testingMarkets = testingMarkets;
+    this.route = route;
   }
 
   @Override
@@ -36,6 +43,9 @@ final class ProviderRooms
   private Optional<Listing> lookup(Selection q, UUID id) throws TimeoutException {
     if (!io.roomscanner.customer.discovery.application.ProviderMarkets.allows(
         q.cityCode(), testingMarkets)) throw new InvalidSelection(InvalidSelection.Reason.LOCATION);
+    boolean extended = q.extended(id != null);
+    var revision = extended ? route.verifiedRevision() : null;
+    if (extended && (revision == null || revision.isBlank())) throw new InvalidReply();
     var request = new LinkedHashMap<String, Object>();
     request.put("cityCode", q.cityCode());
     request.put("providerId", q.providerId());
@@ -44,15 +54,45 @@ final class ProviderRooms
       request.put("checkInDate", q.arrival().toString());
       request.put("checkOutDate", q.departure().toString());
     }
-    if (id == null) request.put("roomQuantity", q.quantity());
+    if (id == null || q.explicitQuantity()) request.put("roomQuantity", q.quantity());
+    if (extended && q.adults() != null) {
+      request.put("adults", q.adults());
+      if (q.children() != null) request.put("children", q.children());
+    }
+    if (extended && q.branchId() != null) request.put("branchId", q.branchId());
     byte[] bytes = exchange.request(ProviderCatalogue.JSON.writeValueAsBytes(request));
+    if (extended && !revision.equals(route.verifiedRevision())) throw new InvalidReply();
     if (bytes == null || bytes.length > 262144) throw new InvalidReply();
     try {
       var r = ProviderCatalogue.JSON.readValue(bytes, Response.class);
       if (!q.providerId().equals(uuid(r.providerId()))
           || !q.cityCode().equals(r.cityCode())
           || r.rooms() == null) throw new InvalidReply();
-      if ("NOT_FOUND".equals(r.status()) && r.rooms().isEmpty()) return Optional.empty();
+      if ("NOT_FOUND".equals(r.status()) && r.rooms().isEmpty()) {
+        if (extended) {
+          if (r.error() == null || !"ERR_ROOM_NOT_FOUND".equals(r.error().errorCode()))
+            throw new InvalidReply();
+          if (id != null) {
+            if (!id.equals(uuid(r.roomId()))
+                || (q.branchId() == null
+                    ? r.branchId() != null
+                    : !q.branchId().equals(uuid(r.branchId())))) throw new InvalidReply();
+          } else if (r.roomId() != null || r.branchId() != null) throw new InvalidReply();
+        }
+        return Optional.empty();
+      }
+      if (extended
+          && id != null
+          && "FAILURE".equals(r.status())
+          && r.rooms().isEmpty()
+          && r.error() != null
+          && "ERR_ROOM_UNAVAILABLE".equals(r.error().errorCode())) {
+        var resolvedBranch = uuid(r.branchId());
+        if (!id.equals(uuid(r.roomId()))
+            || (q.branchId() != null && !q.branchId().equals(resolvedBranch)))
+          throw new InvalidReply();
+        throw new UnavailableStay();
+      }
       if ("FAILURE".equals(r.status())
           && r.rooms().isEmpty()
           && r.error() != null
@@ -62,9 +102,19 @@ final class ProviderRooms
       var rooms = r.rooms().stream().map(x -> x.map(q.arrival() != null)).toList();
       if (id != null && (rooms.size() != 1 || !id.equals(rooms.getFirst().roomId())))
         throw new InvalidReply();
+      if (id != null) {
+        var room = rooms.getFirst();
+        if ((r.roomId() != null && !id.equals(uuid(r.roomId())))
+            || (r.branchId() != null && !uuid(r.branchId()).equals(room.branchId()))
+            || (extended
+                && (room.branchId() == null
+                    || room.quantity() < q.quantity()
+                    || (q.branchId() != null && !q.branchId().equals(room.branchId())))))
+          throw new InvalidReply();
+      }
       return Optional.of(
           new Listing(r.cityCode(), q.providerId(), r.providerName(), r.category(), rooms));
-    } catch (InvalidSelection invalid) {
+    } catch (InvalidSelection | UnavailableStay invalid) {
       throw invalid;
     } catch (RuntimeException malformed) {
       throw new InvalidReply();
@@ -81,6 +131,8 @@ final class ProviderRooms
       String status,
       String cityCode,
       String providerId,
+      String roomId,
+      String branchId,
       String providerName,
       Category category,
       List<Row> rooms,
