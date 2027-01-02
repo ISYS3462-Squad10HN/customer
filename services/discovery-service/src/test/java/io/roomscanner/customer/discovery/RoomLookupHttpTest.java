@@ -228,7 +228,8 @@ class RoomLookupHttpTest {
     var path = "/providers/search?city=Hanoi&country=VN&cityCode=VN-HAN";
     when(gateway.search(eq("SQUAD-10"), eq(Mode.ALL), any()))
         .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-9", row)), null))
-        .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-4", row)), null));
+        .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-4", row)), null))
+        .thenReturn(new Batch<>(List.of(new Owned<>("SQUAD-9", row)), null));
     var item = get(path, 200).path("items").get(0);
     assertThat(item.path("sourceSquadId").asText()).isEqualTo("SQUAD-9");
     assertThat(item.path("listedRoomCount").asInt()).isEqualTo(3);
@@ -237,7 +238,9 @@ class RoomLookupHttpTest {
     assertThat(item.has("overallRating")).isFalse();
     assertThat(item.has("reviewCount")).isFalse();
     get(path, 503);
-    get("/providers/search?city=Hanoi&country=VN", 400);
+    var resolved = get("/providers/search?city=Hanoi&country=VN", 200).path("items").get(0);
+    assertThat(resolved).isEqualTo(item);
+    get("/providers/search?city=Unknown&country=VN", 400);
     get("/providers/search?city=New%20York&country=US&cityCode=US-NYC", 400);
     UUID branch = UUID.randomUUID();
     when(gateway.provider("SQUAD-10", "VN-HAN", PROVIDER))
