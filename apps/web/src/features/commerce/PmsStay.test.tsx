@@ -1239,13 +1239,54 @@ test.each([
 
 test('Partner stays lists each stay, and one unreadable stay doesn’t hide the others', async () => {
   replies['GET '] = () =>
-    json([confirmed, asked, { ...quoted, amountMinor: 'free' }]);
+    json([
+      confirmed,
+      { ...asked, orderId: nextId },
+      {
+        ...quoted,
+        orderId: '019af234-5100-7000-8d00-000000000003',
+        amountMinor: 'free',
+      },
+    ]);
   await mount('/trips?partner=all');
   const rows = Array.from(host.querySelectorAll('.partner-row'));
   expect(rows).toHaveLength(2);
   expect(rows[0]!.textContent).toContain('Booking confirmed');
   expect(rows[1]!.textContent).toContain('Asking the hotel for a price');
+  expect(rows[0]!.getAttribute('href')).not.toBe(rows[1]!.getAttribute('href'));
   expect(text()).toContain('1 stay couldn’t be shown');
+});
+
+test.each([
+  confirmed,
+  asked,
+  { ...quoted, amountMinor: 'free' },
+  { ...asked, orderId: id.toUpperCase() },
+])(
+  'Partner stays hides repeated or conflicting entries for the same order',
+  async (duplicate) => {
+    replies['GET '] = () =>
+      json([confirmed, duplicate, { ...asked, orderId: nextId }]);
+    await mount('/trips?partner=all');
+    const rows = Array.from(host.querySelectorAll('.partner-row'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.getAttribute('href')).toContain(nextId);
+    expect(text()).toContain('1 stay couldn’t be shown');
+  },
+);
+
+test('Partner stays counts each ambiguous order once alongside unreadable entries', async () => {
+  replies['GET '] = () =>
+    json([
+      confirmed,
+      asked,
+      { ...asked, orderId: nextId },
+      { ...quoted, orderId: nextId },
+      { ...quoted, orderId: 'invalid' },
+    ]);
+  await mount('/trips?partner=all');
+  expect(host.querySelectorAll('.partner-row')).toHaveLength(0);
+  expect(text()).toContain('3 stays couldn’t be shown');
 });
 
 test('Partner stays explains an empty list and recovers from a failed one', async () => {
