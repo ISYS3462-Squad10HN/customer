@@ -1262,7 +1262,7 @@ test.each([
   asked,
   { ...quoted, amountMinor: 'free' },
   { ...asked, orderId: id.toUpperCase() },
-  { ...quoted, orderId: id.replace('af', 'AF'), amountMinor: 'free' },
+  { ...quoted, orderId: id.replace('af', 'aF'), amountMinor: 'free' },
 ])(
   'Partner stays hides repeated or conflicting entries for the same order',
   async (duplicate) => {
@@ -1276,7 +1276,7 @@ test.each([
   },
 );
 
-test.each([id.toUpperCase(), id.replace('af', 'AF')])(
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
   'Partner stays normalizes a singleton UUID %s and its detail link',
   async (variant) => {
     replies['GET '] = () =>
@@ -1303,7 +1303,7 @@ test.each([id.toUpperCase(), id.replace('af', 'AF')])(
   },
 );
 
-test.each([id.toUpperCase(), id.replace('af', 'AF')])(
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
   'cold partner detail accepts UUID spelling %s with a canonical owned reply',
   async (variant) => {
     current = confirmed;
@@ -1318,6 +1318,31 @@ test.each([id.toUpperCase(), id.replace('af', 'AF')])(
     ).toBe(true);
   },
 );
+
+test.each([id.toUpperCase(), id.replace('af', 'aF')])(
+  'a pasted payment return with UUID spelling %s only reads the stay',
+  async (variant) => {
+    current = opened;
+    replies['POST /' + id + '/payment-return'] = () => json(waiting);
+    await mount('/trips?partner=' + variant + '&payment=returned');
+    expect(sent('GET', '/' + id)).toHaveLength(1);
+    expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(0);
+    expect(
+      request.mock.calls.every(
+        ([, init]) => !init.method || init.method === 'GET',
+      ),
+    ).toBe(true);
+  },
+);
+
+test('a canonical registered payment return reports once', async () => {
+  current = opened;
+  replies['POST /' + id + '/payment-return'] = () => json((current = waiting));
+  await mount(page + '&payment=returned');
+  expect(sent('POST', '/' + id + '/payment-return')).toHaveLength(1);
+  expect(location.pathname + location.search).toBe(page);
+  expect(heading()).toBe('Checking your payment');
+});
 
 test('cold partner detail normalizes only the same UUID in the read reply', async () => {
   current = {

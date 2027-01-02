@@ -97,11 +97,16 @@ export function PartnerOrderPage({
   // Trips admits only UUIDs. Canonicalize its PMS path, not simulated partner IDs.
   const pmsId = canonicalPmsOrderId(id);
   if (!pmsId) return null;
+  // Only the registered, canonical return URL may report a payment return.
   return (
     <PartnerMode hasReturned={hasReturned}>
       {(mode) =>
         mode === 'PMS' ? (
-          <PmsOrderPage key={pmsId} id={pmsId} hasReturned={hasReturned} />
+          <PmsOrderPage
+            key={pmsId}
+            id={pmsId}
+            hasReturned={hasReturned && id === pmsId}
+          />
         ) : (
           <PartnerOrder key={id} id={id} />
         )
