@@ -28,8 +28,10 @@ tar -tf "$archive" | grep -v '/$' > "$work/files" || {
   echo "No application files found in $target" >&2
   exit 2
 }
-# Amakusa exists only in the fixture city list, so it finds that list inside a web bundle.
-if grep -aqE 'discovery/fixtures/|markets\.tsv|branches\.tsv|Amakusa|FR-LYS|FixturePmsHotel' "$archive"; then
+# Amakusa itself is a registered PP city; only the CP fixture carries the region
+# field after this code/name. Check literal tab-separated data and JS-escaped tabs.
+# Retain path, fixture resource, class and shared-catalogue sentinels.
+if grep -aqE 'discovery/fixtures/|markets\.tsv|branches\.tsv|JP-ABQ(\\t|[[:space:]])Amakusa(\\t|[[:space:]])Kumamoto|FR-LYS|FixturePmsHotel' "$archive"; then
   echo "Discovery fixtures are present in $target, expected none" >&2
   exit 1
 fi

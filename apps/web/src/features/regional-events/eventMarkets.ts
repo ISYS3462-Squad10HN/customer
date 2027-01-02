@@ -1,21 +1,26 @@
 /// <reference types="vite/client" />
-import snapshot from '../discovery/fixtures/markets.tsv?raw';
+import snapshot from './pp-local-event-city-directory.tsv?raw';
 import type { EventMarket } from './eventWrite';
 
-// Provider's registered JP/KR cities support dated requests, including valid empty results.
-// Shared Discovery registrations do not supply an Event suggestion route.
+// The same exact pinned PP source used by Event; no fixture or PMS catalogue fallback.
+const seen = new Set<string>();
 export const markets: readonly EventMarket[] = snapshot
-  .trim()
+  .trimEnd()
   .split(/\r?\n/)
-  .map((row) => {
-    const [cityCode, city] = row.split('\t');
-    if (!cityCode || !/^(JP|KR)-[A-Z]{3}$/.test(cityCode) || !city)
-      throw new Error('Invalid regional event market');
+  .map((line) => {
+    const [cityCode = '', city = '', timeZone = '', ...extra] =
+      line.split('\t');
     const country = cityCode.slice(0, 2);
-    return {
-      cityCode,
-      city,
-      country,
-      timeZone: country === 'JP' ? 'Asia/Tokyo' : 'Asia/Seoul',
-    };
+    if (
+      !/^(JP|KR)-[A-Z]{3}$/.test(cityCode) ||
+      !city ||
+      city !== city.trim() ||
+      [...city].length > 100 ||
+      timeZone !== (country === 'JP' ? 'Asia/Tokyo' : 'Asia/Seoul') ||
+      extra.length ||
+      seen.has(cityCode)
+    )
+      throw new Error('Invalid pinned Provider market directory');
+    seen.add(cityCode);
+    return { city, country, cityCode, timeZone };
   });

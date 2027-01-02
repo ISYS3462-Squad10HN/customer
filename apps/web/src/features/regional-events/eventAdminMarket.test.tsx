@@ -96,8 +96,12 @@ test('Discovery registration cannot enable an event without a dated suggestion r
       expect.arrayContaining(['KR-SEL', 'JP-TYO', 'JP-OSA', 'KR-PUS']),
     );
     expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
-    fields.set('cityCode', 'VN-HAN');
-    expect(readEventForm(fields, markets)).toMatchObject({ field: 'cityCode' });
+    for (const code of ['VN-HAN', 'TH-BKK', 'DE-BER', 'JP-ZZZ']) {
+      fields.set('cityCode', code);
+      expect(readEventForm(fields, markets)).toMatchObject({
+        field: 'cityCode',
+      });
+    }
   } finally {
     vi.unstubAllEnvs();
     vi.resetModules();

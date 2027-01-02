@@ -163,3 +163,5 @@ Verify a foreign provider's PMS rating is never recombined locally. Test
 partial and all-missing coverage, withdrawn providers, legacy PMS replies,
 transport outage, and gate-off rollback. This does not deliver local hotel
 ratings, public review pages, PMS-API-19/20 or paired broker acceptance.
+
+Normal explicit local JP/KR room-list/detail requests reached via Event city-search links use the same pinned PP market directory as [Event](../event-service/CONTEXT.md). The existing general name-only launch-market resolver, shared owner paths, and Testing fixture policy remain unchanged; the owner still supplies scoped replies and all catalogue/availability and failure checks continue. Keep the pin synchronized across each independent build context. This is source compatibility only, not signed paired PP acceptance.

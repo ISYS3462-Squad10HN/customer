@@ -28,7 +28,9 @@ const product = { 'app.jar': 'PK io/roomscanner/customer/discovery/Main.class' }
 test('finds fixture classes and data, and refuses to pass on nothing', () => {
   const fixtures = {
     class: { 'app.jar': 'PK io/roomscanner/customer/discovery/fixtures/TestingProvider.class' },
-    cities: { 'assets/index.js': 'JP-AAB\tAmakusa' },
+    cities: { 'assets/index.js': 'JP-ABQ\\tAmakusa\\tKumamoto\\t天草市' },
+    literalCities: { 'assets/index.js': 'JP-ABQ\tAmakusa\tKumamoto\t天草市' },
+    entireFixture: { 'assets/index.js': JSON.stringify(read('apps/web/src/features/discovery/fixtures/markets.tsv')) },
     moved: { 'app.jar': 'PK BOOT-INF/classes/markets.tsv' },
     branches: { 'app.jar': 'PK BOOT-INF/classes/branches.tsv' },
     sharedCities: { 'assets/index.js': 'FR-LYS' },
@@ -36,6 +38,12 @@ test('finds fixture classes and data, and refuses to pass on nothing', () => {
   };
   for (const [name, files] of Object.entries(fixtures)) assert.equal(check(files), 1, name);
   assert.equal(check(product), 0);
+  // The genuine owner catalogue can contain the same city, not CP fixture metadata.
+  const approved = read('apps/web/src/features/regional-events/pp-local-event-city-directory.tsv');
+  const projected = read('services/event-service/src/main/resources/local-event-city-directory.tsv');
+  assert.equal(check({ 'assets/index.js': JSON.stringify(approved) }), 0);
+  assert.equal(check({ 'BOOT-INF/classes/local-event-city-directory.tsv': projected }), 0);
+  assert.equal(check({ 'BOOT-INF/classes/pp-local-event-city-directory.tsv': approved }), 0);
   assert.equal(check({}), 2);
 });
 
@@ -129,12 +137,13 @@ test('Testing web image check requires its label, exact revision, and both baked
     ['true', 'b'.repeat(40), 'both', 1],
     ['true', sha, 'pp-only', 1],
     ['true', sha, 'pms-only', 1],
+    ['true', sha, 'registered-pp-plus-pms', 1],
   ]) {
     const docker = `docker() {
       case "$*" in
         *io.roomscanner.fixture*) echo '${label}' ;;
         *org.opencontainers.image.revision*) echo '${revision}' ;;
-        run*) [[ "$*" == *"--network none"* && "$*" == *"JP-SPK"* && "$*" == *"FR-LYS"* && '${catalogue}' == both ]] ;;
+        run*) [[ "$*" == *"--network none"* && "$*" == *"JP-ABQ"* && "$*" == *"Kumamoto"* && "$*" == *"FR-LYS"* && '${catalogue}' == both ]] ;;
         *) return 3 ;;
       esac
     }

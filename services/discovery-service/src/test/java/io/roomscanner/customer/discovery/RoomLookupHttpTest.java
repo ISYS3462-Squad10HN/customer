@@ -68,8 +68,39 @@ class RoomLookupHttpTest {
 
   @Test
   void stockRoomRoutesRejectUnregisteredPpMarkets() throws Exception {
-    get(LIST + "?cityCode=JP-SPK", 400);
-    get(DETAIL + "?cityCode=KR-PUS", 400);
+    get(LIST + "?cityCode=JP-ZZZ", 400);
+    get(DETAIL + "?cityCode=KR-ZZZ", 400);
+    verifyNoInteractions(catalogue, gateway);
+  }
+
+  @Test
+  void registeredLocalEventLinkContinuesThroughExplicitSearchAndRoomRoutes() throws Exception {
+    when(localSearch.findExact(any())).thenReturn(new Page(List.of(), null));
+    when(catalogue.list(any())).thenReturn(Optional.empty());
+    when(catalogue.detail(any(), eq(ROOM))).thenReturn(Optional.empty());
+    for (String[] city :
+        List.of(new String[] {"Osaka", "JP", "JP-OSA"}, new String[] {"Busan", "KR", "KR-PUS"})) {
+      assertThat(
+              get(
+                      "/providers/search?city="
+                          + city[0]
+                          + "&country="
+                          + city[1]
+                          + "&cityCode="
+                          + city[2],
+                      200)
+                  .path("items")
+                  .isEmpty())
+          .isTrue();
+      get(LIST + "?cityCode=" + city[2], 404);
+      get(DETAIL + "?cityCode=" + city[2], 404);
+      verify(catalogue)
+          .list(org.mockito.ArgumentMatchers.argThat(q -> city[2].equals(q.cityCode())));
+      verify(catalogue)
+          .detail(
+              org.mockito.ArgumentMatchers.argThat(q -> city[2].equals(q.cityCode())), eq(ROOM));
+    }
+    verifyNoInteractions(gateway);
   }
 
   @Test

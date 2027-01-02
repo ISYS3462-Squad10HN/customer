@@ -2,6 +2,7 @@ package io.roomscanner.customer.event.domain;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -18,22 +19,25 @@ public record RegionalEvent(
     public static final Market SEOUL = new Market("Seoul", "KR", "KR-SEL", ZoneId.of("Asia/Seoul"));
     public static final Market TOKYO = new Market("Tokyo", "JP", "JP-TYO", ZoneId.of("Asia/Tokyo"));
 
-    private static final Map<String, Market> LOCAL = loadLocal();
+    private static final Map<String, Market> LOCAL =
+        loadLocal(Market.class.getResourceAsStream("/local-event-city-directory.tsv"));
 
     public static Map<String, Market> localMarkets() {
       return LOCAL;
     }
 
-    private static Map<String, Market> loadLocal() {
+    static Map<String, Market> loadLocal(InputStream input) {
+      if (input == null)
+        throw new IllegalStateException("Missing pinned local Event market directory");
       var markets = new HashMap<String, Market>();
-      try (var lines =
-          new BufferedReader(
-              new InputStreamReader(
-                  Market.class.getResourceAsStream("/local-event-markets.tsv"),
-                  StandardCharsets.UTF_8))) {
+      try (var lines = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
         for (String row; (row = lines.readLine()) != null; ) {
           var fields = row.split("\t", -1);
-          if (fields.length != 2 || !fields[0].matches("(JP|KR)-[A-Z]{3}") || fields[1].isBlank())
+          if (fields.length != 2
+              || !fields[0].matches("(JP|KR)-[A-Z]{3}")
+              || fields[1].isBlank()
+              || !fields[1].equals(fields[1].strip())
+              || fields[1].codePointCount(0, fields[1].length()) > 100)
             throw new IllegalStateException("Invalid local Event market");
           var code = fields[0];
           var zone = code.startsWith("JP-") ? TOKYO.timeZone() : SEOUL.timeZone();
@@ -43,6 +47,8 @@ public record RegionalEvent(
       } catch (IOException error) {
         throw new UncheckedIOException(error);
       }
+      if (markets.isEmpty())
+        throw new IllegalStateException("Empty pinned local Event market directory");
       return Map.copyOf(markets);
     }
 

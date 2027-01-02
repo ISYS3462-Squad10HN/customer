@@ -2,6 +2,7 @@
 import snapshot from './fixtures/markets.tsv?raw';
 import testingPmsMarkets from './fixtures/pms-markets.json';
 import { testingMarketsReady } from './testingMarketAvailability';
+import { markets as approvedEventMarkets } from '../regional-events/eventMarkets';
 
 export type Destination = {
   cityCode: string;
@@ -141,8 +142,16 @@ export const countryChoices = [
   ),
 ];
 const markets = new Map(searchableCities.map((city) => [city.cityCode, city]));
+// Allow exact city-code links from the pinned local Event directory. Keep the normal
+// Discovery catalogue and fixture/sample search choices unchanged.
+const approvedEventLinks = new Map<string, Destination>(
+  approvedEventMarkets.map((market) => [
+    market.cityCode,
+    { ...market, region: market.city, native: market.city },
+  ]),
+);
 export function marketFor(code: string) {
-  return markets.get(code);
+  return markets.get(code) ?? approvedEventLinks.get(code);
 }
 export function sharedMarketOwner(code: string) {
   const country = marketFor(code)?.country;
@@ -161,7 +170,7 @@ export const featuredCities = [
   'KR-CJU',
   'KR-SEL',
 ]
-  .map(marketFor)
+  .map((code) => markets.get(code))
   .filter((city) => city !== undefined);
 
 const featuredMarketCodes = [

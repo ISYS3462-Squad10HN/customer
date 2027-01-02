@@ -7,3 +7,7 @@
 *.tsx text eol=lf
 *.css text eol=lf
 CHANGELOG.md text eol=lf
+
+# Independent services/builds pin exact PP catalogue and reviewed projection bytes.
+**/pp-local-event-city-directory.tsv text eol=lf
+**/local-event-city-directory.tsv text eol=lf
