@@ -717,6 +717,22 @@ class DeploymentTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "unexpected Compose configuration"):
                         stack.config()
 
+    def test_ordinary_stack_rejects_each_unselected_gmail_declaration(self):
+        services = {name: {} for name in (
+            *deploy.PORTS, "postgres", "kafka", "kafka-init", "kafka-tls", "redis-identity",
+            "redis-discovery", "redis-commerce", "redis-event", "redis-notification", "redis-review")}
+        base = {"name": deploy.PROJECT, "services": services | self.ingress_config()["services"]}
+        stack = deploy.Stack(self.root.resolve(), self.root)
+        variants = [
+            base | {"networks": {"gmail-smtp": {"name": f"{deploy.PROJECT}_gmail-smtp"}}},
+            base | {"services": base["services"] | {"commerce-service": {"networks": {"gmail-smtp": None}}}},
+            base | {"services": base["services"] | {"event-service": {"extra_hosts": ["SMTP.GMAIL.COM.=192.0.2.1"]}}},
+        ]
+        for rendered in variants:
+            with self.subTest(rendered=rendered), patch.object(deploy, "run", return_value=json.dumps(rendered)):
+                with self.assertRaisesRegex(RuntimeError, "unexpected unselected Gmail path"):
+                    stack.config()
+
     def test_declared_ingress_must_be_complete(self):
         port = {"host_ip": "127.0.0.1", "target": 8080, "published": "3000"}
         deploy.guard_ingress(self.ingress_config(), self.root.resolve())

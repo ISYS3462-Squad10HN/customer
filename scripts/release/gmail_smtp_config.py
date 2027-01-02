@@ -1,4 +1,4 @@
-"""Render-only validation of a staged, disabled ordinary Identity SMTP transition.
+"""Render-only validation of staged and separately authorized ordinary Identity SMTP selection.
 
 No host access, state mutation, signatures, activation or deployment decisions.
 Models and approved synthetic/private inputs arrive over stdin, never logged.
@@ -80,10 +80,11 @@ CONFIG_CARRIERS = (
     "springcloudbootstrap", "springmainsources", "springmainenvironmentprefix",
     "loaderpath", "loaderhome", "loaderconfig", "loaderargs", "loadermain",
 )
-DISABLED_FLAGS = {"roomscanneridentitymailenabled", "roomscanneridentitysandboxonly"}
+MAIL_ENABLE_NAME = "roomscanneridentitymailenabled"
+MAIL_ENABLE_KEYS = ("roomscanner.identity.mail.enabled", "ROOMSCANNER_IDENTITY_MAIL_ENABLED")
 
 
-def _ordinary(config):
+def _ordinary(config, *, mail_enabled=False):
     identity = config["services"]["identity-service"]
     env = identity["environment"]
     need(isinstance(env, dict) and not identity.get("network_mode"))
@@ -93,8 +94,11 @@ def _ordinary(config):
         name = _property_name(key)
         if name in CONTROLLED_NAMES:
             need(key in CONTROLLED_KEYS)
-            if name in DISABLED_FLAGS:
+            if name == "roomscanneridentitysandboxonly":
                 need(isinstance(value, str) and value.lower() == "false")
+            if name == MAIL_ENABLE_NAME:
+                expected = "true" if mail_enabled else "false"
+                need(isinstance(value, str) and value.lower() == expected)
         if name.startswith(("roomscanneridentitysandboxkey", "roomscanneridentitysandboxemails")):
             need(value in (None, ""))
         need(not name.startswith(CONFIG_CARRIERS))
@@ -154,6 +158,43 @@ def validate_transition(before, after, scope, approved):
     expected["networks"][network] = bridge
     need(after == expected)
 
+
+def validate_complete_sender(env):
+    # Use the existing Identity settings only. A disabled stage may safely
+    # have no sender yet, while Gmail activation requires both authentication
+    # values and the other existing mandatory sender fields. The application
+    # remains authoritative for sender syntax, TLS and authenticating to Gmail.
+    for field in ("client-hostname", "from", "portal-origin", "username", "password"):
+        keys = (f"roomscanner.identity.mail.{field}",
+                f"ROOMSCANNER_IDENTITY_MAIL_{field.replace('-', '_').upper()}")
+        normalized = _property_name(keys[0])
+        present = {key: value for key, value in env.items() if _property_name(key) == normalized}
+        need(present and set(present) <= set(keys))
+        values = list(present.values())
+        need(all(isinstance(value, str) and value.strip() and value == values[0]
+                 for value in values))
+
+
+def validate_activation_pair(base, disabled, enabled, scope, approved):
+    """Prove the exact reversible mail flag selection for a later protected caller.
+
+    The caller must supply the reviewed base and disabled configuration models
+    from its existing protected state, not reconstruct approval from a current
+    environment. Never persist raw model values or log them as proof. This is
+    not a caller, selector, renderer, authorization or live verification.
+    """
+    validate_transition(base, disabled, scope, approved)
+    identity = _ordinary(enabled, mail_enabled=True)
+    env = identity["environment"]
+    validate_complete_sender(env)
+    # Change only the existing logical enable switch (both Compose aliases).
+    # All approved sender settings, image references, private attachments and
+    # other configuration remain identical; the caller may use the same pair
+    # to verify exact restoration of the previously accepted disabled model.
+    expected = deepcopy(disabled)
+    settings = expected["services"]["identity-service"]["environment"]
+    settings.update(dict.fromkeys(MAIL_ENABLE_KEYS, "true"))
+    need(enabled == expected)
 
 def main(args):
     try:
