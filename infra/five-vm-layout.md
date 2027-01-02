@@ -31,6 +31,8 @@ The local app network supplies each instance's own address to Eureka. Each conta
 
 Commerce and Reviews run in a safe mode for now, set in [compose.vm.yml](compose.vm.yml). Neither service creates or changes tables at startup, and Reviews does not read partner ratings. Commerce also has its demo, Kafka listeners and event relay off, and every database session it opens is read-only. To take one of them live, change these settings in the same reviewed pull request that sets up its database.
 
+The proposed [fixed Gmail submission source](testing-cd/gmail-smtp-egress.md) remains disabled and has separate operator and rollback prerequisites.
+
 ### Turn on sign-in
 
 Customer accounts and sign-in are off until `ROOMSCANNER_IDENTITY_SIGN_IN_ENABLED` is `true` in `.env.vm` on VMs 1 and 2. `ROOMSCANNER_IDENTITY_PROFILE_ENABLED` turns on `/customers/me` and needs sign-in. [Identity's guide](../services/identity-service/README.md) says what each part needs first.
