@@ -117,6 +117,73 @@ class TransactionalMailTest {
     assertEquals("", exercise(Kind.MEMBERSHIP_EXPIRED, "localhost", true, false, false));
   }
 
+  @Test
+  void ignoredLookupInterruptCannotStartALateSubmission() throws Exception {
+    var lookup = new java.util.concurrent.CompletableFuture<Optional<String>>();
+    var entered = new java.util.concurrent.CompletableFuture<Thread>();
+    try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      server.setSoTimeout(300);
+      var relay =
+          new TransactionalMail(
+              id -> {
+                entered.complete(Thread.currentThread());
+                return lookup.join();
+              },
+              server.getInetAddress().getHostAddress(),
+              server.getLocalPort(),
+              FROM,
+              "test",
+              "test",
+              new Properties());
+      assertEquals(
+          MailResult.RETRY,
+          relay.sendWithin(USER, ID, Kind.BOOKING_CONFIRMED, BOOKING, java.time.Duration.ZERO));
+      assertFalse(entered.isDone());
+      var call =
+          pool.submit(
+              () ->
+                  relay.sendWithin(
+                      USER, ID, Kind.BOOKING_CONFIRMED, BOOKING, java.time.Duration.ofSeconds(1)));
+      try {
+        var worker = entered.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(MailResult.RETRY, call.get(4, java.util.concurrent.TimeUnit.SECONDS));
+        lookup.complete(Optional.of(TO));
+        assertTrue(worker.join(java.time.Duration.ofSeconds(3)));
+        assertThrows(java.net.SocketTimeoutException.class, server::accept);
+      } finally {
+        lookup.complete(Optional.empty());
+      }
+    }
+  }
+
+  @Test
+  void stalledGreetingIsDisconnectedBeforeThePerReadTimeout() throws Exception {
+    try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      server.setSoTimeout(4000);
+      var relay =
+          new TransactionalMail(
+              id -> Optional.of(TO),
+              "127.0.0.1",
+              server.getLocalPort(),
+              FROM,
+              "test",
+              "test",
+              new Properties());
+      var call =
+          pool.submit(
+              () ->
+                  relay.sendWithin(
+                      USER, ID, Kind.MEMBERSHIP_EXPIRED, null, java.time.Duration.ofSeconds(2)));
+      try (var stalled = server.accept()) {
+        assertEquals(MailResult.RETRY, call.get(4, java.util.concurrent.TimeUnit.SECONDS));
+        stalled.setSoTimeout(1000);
+        assertEquals(-1, stalled.getInputStream().read());
+      }
+    }
+  }
+
   private static TransactionalMail sender(VerifiedMailbox lookup) {
     return new TransactionalMail(lookup, "localhost", 587, FROM, "test", "test", new Properties());
   }

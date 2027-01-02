@@ -3,6 +3,7 @@ package io.roomscanner.customer.notification.adapters.out.mail;
 import io.roomscanner.customer.notification.application.Delivery.Kind;
 import io.roomscanner.customer.notification.application.Delivery.MailResult;
 import io.roomscanner.customer.notification.application.Delivery.Relay;
+import io.roomscanner.customer.notification.application.Delivery.TimedRelay;
 import io.roomscanner.customer.notification.application.Delivery.VerifiedMailbox;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
@@ -10,8 +11,11 @@ import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,7 +23,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /** SMTP acceptance only. Never read customer contact data from a producer payload. */
-final class TransactionalMail implements Relay {
+final class TransactionalMail implements TimedRelay {
   private final VerifiedMailbox lookup;
   private final Session session;
   private final InternetAddress from;
@@ -75,6 +79,7 @@ final class TransactionalMail implements Relay {
     settings.setProperty("mail.from", sender);
     settings.setProperty("mail.smtp.localhost", "notification.roomscanner.internal");
     settings.setProperty("mail.smtp.auth", "true");
+    settings.setProperty("mail.smtp.quitwait", "false");
     settings.setProperty("mail.smtp.starttls.enable", "true");
     settings.setProperty("mail.smtp.starttls.required", "true");
     settings.setProperty("mail.smtp.ssl.checkserveridentity", "true");
@@ -92,7 +97,41 @@ final class TransactionalMail implements Relay {
   }
 
   @Override
-  public MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId) {
+  public MailResult sendWithin(
+      UUID recipient, UUID intentId, Kind template, UUID bookingId, Duration remaining) {
+    if (!remaining.isPositive()) return MailResult.RETRY;
+    long deadline = System.nanoTime() + Math.min(60_000L, remaining.toMillis()) * 1_000_000L;
+    var result = new CompletableFuture<MailResult>();
+    // Blocking socket I/O on a virtual thread closes the socket on interrupt.
+    Thread attempt =
+        Thread.startVirtualThread(
+            () -> {
+              try {
+                result.complete(submit(recipient, intentId, template, bookingId, result, deadline));
+              } catch (RuntimeException unavailable) {
+                result.complete(MailResult.RETRY);
+              }
+            });
+    try {
+      return result.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    } catch (java.util.concurrent.ExecutionException
+        | java.util.concurrent.TimeoutException unavailable) {
+      // No exception details from the private lookup or transport leave this adapter.
+    }
+    if (result.complete(MailResult.RETRY)) attempt.interrupt();
+    return result.join();
+  }
+
+  private MailResult submit(
+      UUID recipient,
+      UUID intentId,
+      Kind template,
+      UUID bookingId,
+      CompletableFuture<MailResult> result,
+      long deadline) {
+    if (result.isDone() || System.nanoTime() - deadline >= 0) return MailResult.RETRY;
     if (recipient == null || intentId == null) return MailResult.FAILED;
     String body;
     if (template == Kind.BOOKING_CONFIRMED && bookingId != null)
@@ -104,6 +143,8 @@ final class TransactionalMail implements Relay {
 
     try {
       var contact = lookup.resolve(recipient);
+      // A lookup may ignore interruption. Never start SMTP after losing the claim budget.
+      if (result.isDone() || System.nanoTime() - deadline >= 0) return MailResult.RETRY;
       if (contact.isEmpty()) return MailResult.FAILED;
       InternetAddress to;
       try {
@@ -128,10 +169,14 @@ final class TransactionalMail implements Relay {
       message.saveChanges();
       var smtp = (SMTPTransport) session.getTransport("smtp");
       try {
+        if (result.isDone() || System.nanoTime() - deadline >= 0) return MailResult.RETRY;
         smtp.connect(username, password);
         // Jakarta Mail may connect without authenticating when AUTH is not advertised.
         if (!smtp.isSSL() || !smtp.supportsExtension("AUTH")) return MailResult.RETRY;
+        if (result.isDone() || System.nanoTime() - deadline >= 0) return MailResult.RETRY;
         smtp.sendMessage(message, message.getAllRecipients());
+        // Persist DATA acceptance without waiting for QUIT.
+        result.complete(MailResult.ACCEPTED);
         return MailResult.ACCEPTED;
       } finally {
         try {

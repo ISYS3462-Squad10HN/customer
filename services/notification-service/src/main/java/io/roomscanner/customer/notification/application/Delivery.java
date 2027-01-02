@@ -152,6 +152,16 @@ public final class Delivery {
     java.util.Optional<String> resolve(UUID recipient);
   }
 
+  public interface TimedRelay extends Relay {
+    MailResult sendWithin(
+        UUID recipient, UUID intentId, Kind template, UUID bookingId, java.time.Duration remaining);
+
+    @Override
+    default MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId) {
+      return sendWithin(recipient, intentId, template, bookingId, java.time.Duration.ofSeconds(60));
+    }
+  }
+
   public interface Relay {
     /** Resolve contact and sealed activation material privately at delivery time. */
     MailResult send(UUID recipient, UUID intentId, Kind template, UUID bookingId);
