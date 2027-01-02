@@ -134,15 +134,11 @@ class Workflow(unittest.TestCase):
             " reviews.json > approval.json\n",
             "          image=$(jq -er '.record.image' candidate.json)\n",
             "          digest=$(jq -er '.record.digest' candidate.json)\n",
-            "          hash=${digest#sha256:}\n",
-            '--preserve-digests "docker://$image@$digest" dir:image\n',
-            "          printf '%s  image/manifest.json\\n' \"$hash\" | sha256sum --check\n",
-            '"artifact=production-image-$RELEASE_RUN-$(jq -er .run_attempt run.json)"', "actions/attest@",
-            "          subject-name: ${{ steps.release.outputs.image }}\n",
-            "          subject-digest: ${{ steps.release.outputs.digest }}\n",
-            "          predicate-path: approval.json\n", "actions/upload-artifact@",
-            "          path: |\n            candidate.json\n            evidence/\n"
-            "            image/\n          if-no")]
+             """          printf '%s\\n' "image=$image" "digest=$digest" >> "$GITHUB_OUTPUT"\n""",
+             "actions/attest@",
+             "          subject-name: ${{ steps.release.outputs.image }}\n",
+             "          subject-digest: ${{ steps.release.outputs.digest }}\n",
+             "          predicate-path: approval.json\n")]
         self.assertEqual(sorted(order), order)
         self.assertEqual(self.text.count("run: |"), self.text.count("set -euo pipefail"))
 
@@ -161,10 +157,13 @@ python3 -B scripts/release/production_approval.py describe candidate.json run.js
         server = (ROOT / "scripts/deploy/production/apply.py").read_text(encoding="utf-8")
         kind = re.search(r'APPROVAL_TYPE = "([^"]+)"', server)[1]
         self.assertIn(f"predicate-type: {kind}\n", self.text)
-        self.assertIn("evidence/$hash.approval.json", self.text)
 
-    def test_approved_image_is_not_kept_longer_than_the_approval_counts(self):
-        self.assertEqual(["1"], re.findall(r"retention-days: (\d+)", self.text))
+    def test_approval_workflow_never_exports_a_public_deployment_archive(self):
+        self.assertNotIn("actions/upload-artifact@", self.text)
+        self.assertNotIn("skopeo copy", self.text)
+        self.assertNotIn("dir:image", self.text)
+        self.assertNotIn("production-image-", self.text)
+        self.assertNotIn("bundle-path", self.text)
 
 
 if __name__ == "__main__":
