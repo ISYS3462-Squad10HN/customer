@@ -211,6 +211,30 @@ class RatingKafkaAdapterTest {
   }
 
   @Test
+  void rejectsUnusableRecordKeysWithoutPublishingOrReadingAnyStore() {
+    var service = mock(ProviderRatingService.class);
+    var adapter = new RatingKafkaAdapter(service);
+    for (String key : new String[] {null, "", " ", "𠀀".repeat(65)}) {
+      var original = request("{\"providerIds\":[\"prv-A\"]}");
+      var record =
+          new ConsumerRecord<String, byte[]>(original.topic(), 0, 0, key, original.value());
+      original.headers().forEach(record.headers()::add);
+      assertTrue(adapter.reply(record).isEmpty());
+    }
+    verifyNoInteractions(service);
+    var original = request("{\"providerIds\":[\"prv-A\"]}");
+    var mismatch =
+        new ConsumerRecord<String, byte[]>(original.topic(), 0, 0, "other", original.value());
+    original.headers().forEach(mismatch.headers()::add);
+    var failure = adapter.reply(mismatch).orElseThrow();
+    assertEquals("other", failure.key());
+    assertEquals(
+        "ERR_INVALID_REQUEST",
+        json.readTree(failure.value()).path("error").path("errorCode").asString());
+    verifyNoInteractions(service);
+  }
+
+  @Test
   void rejectsMalformedRequestsWithoutReadingAnyStore() {
     var service = mock(ProviderRatingService.class);
     var adapter = new RatingKafkaAdapter(service);
