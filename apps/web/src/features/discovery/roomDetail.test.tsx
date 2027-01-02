@@ -71,7 +71,9 @@ test.each([
   (cityCode, sendsBranch) => {
     vi.stubEnv('VITE_PP_ROOM_DETAIL_BRANCH', 'true');
     const criteria = { ...stay, cityCode };
-    const legacy = api.replace('JP-TYO', cityCode);
+    const legacy = sendsBranch
+      ? api.replace('JP-TYO', cityCode)
+      : `/api${path}?cityCode=${cityCode}`;
     expect(roomDetailApiUrl(providerId, roomId, criteria)).toBe(legacy);
     expect(roomDetailApiUrl(providerId, roomId, criteria, providerId)).toBe(
       sendsBranch ? legacy + '&branchId=' + providerId : legacy,
