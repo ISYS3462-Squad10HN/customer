@@ -271,6 +271,12 @@ test('CP-REG-S03: asks for the email after a phone sign-in', async () => {
   });
   await act(async () => form.requestSubmit());
   expect(resendActivation).toHaveBeenCalledWith(page.email);
+  // This form, also used by the activation page, waits like the button does.
+  expect(form.querySelector('button')!.textContent).toBe(
+    'Send new link in 20s',
+  );
+  await act(async () => form.requestSubmit());
+  expect(resendActivation).toHaveBeenCalledOnce();
 });
 
 test('only an account that waits for activation gets the resend button', async () => {
