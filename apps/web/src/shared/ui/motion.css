@@ -72,6 +72,36 @@
   filter: blur(4px);
 }
 
+/* Pending label: a ring turns before the label while a request runs. */
+.rs-pending-label {
+  position: relative;
+}
+
+.rs-pending-label[data-pending]::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(50% - 0.45rem);
+  inset-inline-end: calc(100% + 0.5rem);
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rs-pending-label[data-pending]::before {
+    animation: rs-pending-spin 0.8s linear infinite;
+  }
+}
+
+@keyframes rs-pending-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 /* Floating label: the label rests in the field and rises when focused or filled. */
 .rs-float {
   position: relative;
@@ -281,6 +311,12 @@
 .rs-morph-hold::after {
   content: attr(data-morph-alt);
   visibility: hidden;
+}
+
+/* Beside a pending label, the reserve also holds room for the ring that turns before
+   it, so the control keeps one size while the request runs. */
+.rs-morph-hold:has(> .rs-pending-label)::after {
+  padding-inline-start: 1.4rem;
 }
 
 @media (prefers-reduced-motion: no-preference) {

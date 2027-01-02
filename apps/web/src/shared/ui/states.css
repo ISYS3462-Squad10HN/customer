@@ -104,3 +104,12 @@
     background-position: -150% 0;
   }
 }
+
+/* Windows high contrast replaces colours, so the shimmer would leave nothing to see.
+   Only the bars take a system colour; what surrounds them keeps the user's colours. */
+@media (forced-colors: active) {
+  .rs-skeleton__line {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+}

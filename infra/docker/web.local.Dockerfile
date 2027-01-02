@@ -12,6 +12,7 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080", "--strict
 
 FROM dependencies AS build
 ARG VITE_COMMERCE_DEMO=false
+ARG VITE_PRIVATE_REVIEWS=false
 ARG VITE_LOCAL_ROOM_MEDIA_SCOPE
 ARG VITE_PMS_ROOM_MEDIA_ORIGINS
 RUN npm run build

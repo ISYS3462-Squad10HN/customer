@@ -404,6 +404,9 @@ services:
       # Empty: none, so all customers share one allowance for /api/auth.
       GATEWAY_TRUSTED_PEERS: "${GATEWAY_TRUSTED_PEERS:-}"
       GATEWAY_TRUSTED_PROXIES: "${GATEWAY_TRUSTED_PROXIES:-2}"
+      # Requests in any 60 seconds: one customer with a valid session, and one address otherwise.
+      GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE: "${GATEWAY_CUSTOMER_REQUESTS_PER_MINUTE:-120}"
+      GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE: "${GATEWAY_ANONYMOUS_REQUESTS_PER_MINUTE:-60}"
     depends_on:
       - service-registry
     ports:

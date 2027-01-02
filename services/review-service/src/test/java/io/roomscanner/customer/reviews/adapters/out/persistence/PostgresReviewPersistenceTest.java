@@ -38,6 +38,11 @@ class PostgresReviewPersistenceTest {
   }
 
   @Test
+  void conflictingCommerceIdentitySurvivesRestart() throws Exception {
+    PostgresReviewPersistenceChecks.conflictingCommerceIdentitySurvivesRestart();
+  }
+
+  @Test
   void observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts() throws Exception {
     PostgresReviewPersistenceChecks
         .observedRevisionMigrationPreservesRowsAndRefusesUnknownConflicts();
@@ -86,6 +91,11 @@ class PostgresReviewPersistenceTest {
   @Test
   void earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence() throws Exception {
     PostgresReviewPersistenceChecks.earlyRefusalUsesLockedDateWithoutLeakingForeignEvidence();
+  }
+
+  @Test
+  void primaryRefusesIncompleteStorageUntilTheMigrationsArePresent() throws Exception {
+    PostgresReviewPersistenceChecks.primaryRefusesIncompleteStorageUntilTheMigrationsArePresent();
   }
 
   @Test

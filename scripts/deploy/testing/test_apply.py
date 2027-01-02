@@ -30,6 +30,154 @@ A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
+class RegistryReadinessTest(unittest.TestCase):
+    def setUp(self):
+        self.stack = deploy.Stack(Path("unused"), Path("unused"), engagement=False)
+        self.stack.assert_data_services = Mock()
+        self.stack.verify_ingress = Mock()
+        self.clients = [unit for unit in deploy.PORTS if unit not in ("web", "service-registry")]
+        self.containers = {
+            unit: {"Id": f"{index + 1:064x}", "Image": OLD,
+                   "State": {"Running": True, "OOMKilled": False}, "RestartCount": 0,
+                   "Config": {"Hostname": f"{index:012x}"}, "NetworkSettings": {"Networks": {
+                       f"{deploy.PROJECT}_app": {"IPAddress": f"172.22.0.{index + 2}"}}}}
+            for index, unit in enumerate(deploy.PORTS)
+        }
+        self.stack.inspect = Mock(side_effect=self.containers.__getitem__)
+        self.expected = dict.fromkeys(deploy.PORTS, OLD)
+        self.config = {"services": {"service-registry": {"environment": {
+            "REGISTRY_PASSWORD": "synthetic-only"}}}}
+        self.registrations = {unit: [self.entry(unit)] for unit in self.clients}
+        self.registry_reads = []
+        self.readiness_reads = []
+
+    def entry(self, unit, **overrides):
+        container = self.containers[unit]
+        hostname = container["Config"]["Hostname"]
+        address = container["NetworkSettings"]["Networks"][f"{deploy.PROJECT}_app"]["IPAddress"]
+        port = str(deploy.PORTS[unit])
+        return {"instanceId": f"{unit}:{hostname}:{port}", "status": "UP",
+                "ipAddr": address, "port": port, "portEnabled": "true"} | overrides
+
+    def http(self, request, timeout=4):
+        if isinstance(request, urllib.request.Request):
+            unit = request.full_url.rsplit("/", 1)[1].lower()
+            self.registry_reads.append(unit)
+            document = deploy.ET.Element("application")
+            for entry in self.registrations[unit]:
+                instance = deploy.ET.SubElement(document, "instance")
+                for field, value in entry.items():
+                    if field in ("portEnabled", "duplicatePort"):
+                        continue
+                    node = deploy.ET.SubElement(instance, field)
+                    node.text = value
+                    if field == "port" and entry.get("portEnabled") is not None:
+                        node.set("enabled", entry["portEnabled"])
+                if entry.get("duplicatePort"):
+                    deploy.ET.SubElement(instance, "port", {"enabled": "true"}).text = entry["port"]
+            return io.BytesIO(deploy.ET.tostring(document))
+        if request.endswith("/actuator/health/readiness"):
+            self.readiness_reads.append(request)
+            return io.BytesIO(b'{"status":"UP"}')
+        if request.endswith("/healthz"):
+            return io.BytesIO(b"ok\n")
+        if request == "http://127.0.0.1:3000/":
+            return io.BytesIO(b"RoomScanner")
+        raise AssertionError("unexpected synthetic HTTP request")
+
+    def verify(self):
+        with patch.object(deploy.OPEN, "open", side_effect=self.http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 151]):
+            self.stack.verify(self.expected, self.config)
+
+    def test_registry_readiness_requires_current_registration_for_all_seven_clients(self):
+        self.assertEqual(len(self.clients), 7)
+        self.verify()
+        self.assertEqual(self.registry_reads, self.clients)
+
+    def test_stale_up_with_reused_app_ip_cannot_pass_for_any_client(self):
+        for unit in self.clients:
+            with self.subTest(unit=unit):
+                current = self.registrations[unit]
+                self.registrations[unit] = [self.entry(
+                    unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")]
+                with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+                    self.verify()
+                self.registrations[unit] = current
+
+    def test_matching_instance_id_also_needs_current_ip_port_and_up_status(self):
+        unit = "commerce-service"
+        stale = self.entry(unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")
+        for changes in ({"ipAddr": "172.22.0.99"}, {"port": "8999"}, {"status": "DOWN"},
+                        {"port": None}, {"portEnabled": "false"}, {"portEnabled": None},
+                        {"portEnabled": "TRUE"}, {"duplicatePort": True},
+                        {"instanceId": self.entry(unit)["instanceId"] + "-stale"}):
+            with self.subTest(changes=changes):
+                self.registrations[unit] = [self.entry(unit, **changes), stale]
+                with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+                    self.verify()
+        self.registrations[unit] = [self.entry(unit), self.entry(unit)]
+        with self.assertRaisesRegex(RuntimeError, f"registry has no current ready instance: {unit}"):
+            self.verify()
+        self.registrations[unit] = [stale, self.entry(unit)]
+        self.verify()  # A separate stale entry cannot replace or invalidate the current one.
+
+    def test_registry_check_rejects_instance_drift_even_with_a_matching_new_registration(self):
+        unit = "api-gateway"
+        different_network = {"Networks": {f"{deploy.PROJECT}_app": {"IPAddress": "172.22.0.99"}}}
+        for change in ({"Id": "f" * 64}, {"Config": {"Hostname": "replacement"}},
+                       {"Id": "f" * 64, "Config": {"Hostname": "replacement"}},
+                       {"NetworkSettings": different_network}, {"Image": NEW}):
+            with self.subTest(change=change):
+                current = self.containers[unit].copy()
+                initial_registration = self.registrations[unit]
+                def http(request, timeout=4):
+                    if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()):
+                        self.containers[unit].update(change)
+                        self.registrations[unit] = [self.entry(unit)]
+                    return self.http(request, timeout)
+                with patch.object(deploy.OPEN, "open", side_effect=http), \
+                        patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
+                        self.assertRaisesRegex(RuntimeError, f"(registry client changed during verification|unexpected runtime state): {unit}"):
+                    self.stack.verify(self.expected, self.config)
+                self.containers[unit] = current
+                self.registrations[unit] = initial_registration
+
+    def test_same_image_replacement_requires_repeating_direct_readiness(self):
+        unit = self.clients[0]
+        changed = False
+        def http(request, timeout=4):
+            nonlocal changed
+            if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()) and not changed:
+                self.containers[unit].update({"Id": "f" * 64, "Config": {"Hostname": "replacement"}})
+                self.registrations[unit] = [self.entry(unit)]
+                changed = True
+            return self.http(request, timeout)
+        with patch.object(deploy.OPEN, "open", side_effect=http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 1]), \
+                patch.object(deploy.time, "sleep") as sleep:
+            self.stack.verify(self.expected, self.config)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.registry_reads, [unit, *self.clients])
+        self.assertEqual(len(self.readiness_reads), 2 * len(self.clients))
+
+    def test_registry_readiness_retries_until_the_current_instance_is_present(self):
+        unit = self.clients[0]
+        correct = self.registrations[unit]
+        self.registrations[unit] = [self.entry(unit, instanceId=f"{unit}:old-container:{deploy.PORTS[unit]}")]
+        def http(request, timeout=4):
+            response = self.http(request, timeout)
+            if isinstance(request, urllib.request.Request) and request.full_url.endswith(unit.upper()):
+                self.registrations[unit] = correct
+            return response
+        with patch.object(deploy.OPEN, "open", side_effect=http), \
+                patch.object(deploy.time, "monotonic", side_effect=[0, 1]), \
+                patch.object(deploy.time, "sleep") as sleep:
+            self.stack.verify(self.expected, self.config)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.registry_reads, [unit, *self.clients])
+
+
 class DeploymentTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -148,6 +296,7 @@ class DeploymentTest(unittest.TestCase):
             self.assertNotIn("FIXTURE_PP_USD_QUOTE_CUTOVER", services[deploy.DISCOVERY]["environment"])
             self.assertEqual(fixture["environment"]["FIXTURE_EVENTS"], "${FIXTURE_EVENTS:-false}")
             self.assertEqual(fixture["environment"]["FIXTURE_PMS_BOOKINGS"], "${FIXTURE_PMS_BOOKINGS:-false}")
+            self.assertEqual(fixture["environment"]["FIXTURE_PMS_RATINGS"], "${FIXTURE_PMS_RATINGS:-false}")
             for unit in (deploy.PROVIDER, deploy.DISCOVERY):
                 self.assertEqual(services[unit]["environment"]["DISCOVERY_CATALOGUE_PMS"],
                                  "${DISCOVERY_CATALOGUE_PMS:-false}")
@@ -520,16 +669,18 @@ class DeploymentTest(unittest.TestCase):
         stack = deploy.Stack(self.root, self.root)
         stack.assert_data_services = Mock()
         stack.verify_ingress = Mock()
-        stack.address = Mock(return_value="172.22.0.6")
+        stack.inspect = Mock(return_value={"Id": "a" * 64, "Image": OLD, "RestartCount": 0,
+            "State": {"Running": True, "OOMKilled": False}, "Config": {"Hostname": "gateway"},
+            "NetworkSettings": {"Networks": {f"{deploy.PROJECT}_app": {"IPAddress": "172.22.0.6"}}}})
         response = io.BytesIO(b'{"status":"UP"}')
         with patch.dict(deploy.PORTS, {"api-gateway": 8080}, clear=True), \
                 patch.object(deploy.OPEN, "open", side_effect=[response, RuntimeError("stop")]) as request, \
                 patch.object(deploy.time, "monotonic", side_effect=[0, 151]), \
                 self.assertRaisesRegex(RuntimeError, "stop"):
-            stack.verify({}, {"services": {}})
+            stack.verify({"api-gateway": OLD}, {"services": {}})
         self.assertEqual(request.call_args_list[0].args[0],
                          "http://172.22.0.6:8080/actuator/health/readiness")
-        stack.address.assert_called_with("api-gateway")
+        stack.inspect.assert_called_once_with("api-gateway")
 
     def test_web_may_not_bypass_the_ingress(self):
         config = self.ingress_config(ports=[
@@ -1152,6 +1303,300 @@ class RetentionTest(unittest.TestCase):
         (self.inbox / C / "notes.txt").touch()
         self.retain()
         self.assertEqual(self.kept(), {A, B, C})
+
+
+class GoogleOAuthBoundaryTest(unittest.TestCase):
+    def config(self):
+        return {
+            "services": {
+                "identity-service": {
+                    "networks": {"app": {}, "google-oauth": {"interface_name": "eth4", "ipv4_address": "10.42.0.2"}},
+                    "extra_hosts": ["oauth2.googleapis.com=10.42.0.1"],
+                    "environment": {"roomscanner.identity.sso.enabled": "false"},
+                },
+                "commerce-service": {"networks": {"app": {}},
+                                     "extra_hosts": ["api.stripe.com=127.0.0.1"]},
+            },
+            "networks": {
+                "app": {"name": deploy.PROJECT + "_app", "internal": True},
+                "google-oauth": {"name": deploy.PROJECT + "_google-oauth", "internal": True,
+                                 "ipam": {"config": [{"subnet": "10.42.0.0/29", "gateway": "10.42.0.1"}]}},
+            },
+        }
+
+    def test_default_stack_has_no_google_path_or_sso(self):
+        config = self.config()
+        google = config["services"]["identity-service"]
+        del google["networks"]["google-oauth"], google["extra_hosts"], config["networks"]["google-oauth"]
+        deploy.guard_google_oauth(config, False)
+        google["environment"]["roomscanner.identity.sso.enabled"] = "true"
+        with self.assertRaisesRegex(RuntimeError, "requires the approved Testing overlay"):
+            deploy.guard_google_oauth(config, False)
+        with self.assertRaisesRegex(RuntimeError, "unexpected Google OAuth path"):
+            deploy.guard_google_oauth(self.config(), False)
+
+    def test_installed_overlay_keeps_identity_only_private_mapping(self):
+        config = self.config()
+        deploy.guard_google_oauth(config, True)
+        config["services"]["identity-service"]["environment"]["roomscanner.identity.sso.enabled"] = "true"
+        deploy.guard_google_oauth(config, True)
+
+    def test_rejects_incomplete_or_nonisolated_rendered_overlay(self):
+        for change in (
+            lambda c: c["networks"].pop("google-oauth"),
+            lambda c: c["services"]["commerce-service"]["networks"].update({"google-oauth": {}}),
+            lambda c: c["networks"]["google-oauth"].update({"internal": False}),
+            lambda c: c["networks"]["google-oauth"].update({"external": True}),
+            lambda c: c["networks"]["google-oauth"].update({"enable_ipv6": True}),
+            lambda c: c["networks"]["google-oauth"].update({"attachable": True}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"subnet": "8.8.8.0/29"}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"subnet": "10.42.0.0/28"}),
+            lambda c: c["networks"]["google-oauth"]["ipam"]["config"][0].update({"gateway": "10.42.0.2"}),
+            lambda c: c["networks"]["app"].update({"ipam": {"config": [{"subnet": "10.42.0.0/24"}]}}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].update({"ipv4_address": "10.42.0.7"}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].update({"interface_name": "eth0"}),
+            lambda c: c["services"]["identity-service"]["networks"]["google-oauth"].pop("interface_name"),
+            lambda c: c["services"]["identity-service"].update({"extra_hosts": []}),
+            lambda c: c["services"]["identity-service"]["extra_hosts"].append("oauth2.googleapis.com=10.42.0.1"),
+            lambda c: c["services"]["identity-service"].update({"extra_hosts": ["oauth2.googleapis.com=10.42.0.3"]}),
+            lambda c: c["services"]["commerce-service"]["extra_hosts"].append("oauth2.googleapis.com=10.42.0.1"),
+        ):
+            config = self.config()
+            change(config)
+            with self.subTest(config=config), self.assertRaisesRegex(RuntimeError, "Google OAuth"):
+                deploy.guard_google_oauth(config, True)
+
+    def live_config(self):
+        name = deploy.PROJECT + "_google-oauth"
+        workload_id, network_id = "e" * 64, "f" * 64
+        identity = {
+            "Id": workload_id, "Name": "/identity-fixture",
+            "Config": {"Env": ["roomscanner.identity.sso.enabled=false"]},
+            "HostConfig": {"ExtraHosts": ["oauth2.googleapis.com:10.42.0.1"], "PortBindings": {}},
+            "NetworkSettings": {"Networks": {deploy.PROJECT + "_app": {},
+                name: {"NetworkID": network_id, "IPAddress": "10.42.0.2", "IPPrefixLen": 29}}, "Ports": {}},
+        }
+        network = {"Id": network_id, "Name": name, "Driver": "bridge", "Scope": "local", "Internal": True,
+                   "IPAM": {"Config": [{"Subnet": "10.42.0.0/29", "Gateway": "10.42.0.1"}]},
+                   "Containers": {workload_id: {"Name": "identity-fixture", "IPv4Address": "10.42.0.2/29",
+                                                "IPv6Address": ""}}}
+        return identity, network
+
+    def test_live_google_layout_requires_exact_identity_peer_and_binding(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.google_oauth = True
+        identity, network = self.live_config()
+        with patch.object(deploy, "run", return_value=json.dumps([network])) as run:
+            stack.verify_google_oauth(self.config(), identity)
+            run.assert_called_once_with(*deploy.DOCKER, "network", "inspect", deploy.PROJECT + "_google-oauth")
+
+        for options in ({}, None, {"com.docker.network.enable_ipv4": "true"},
+                        {"com.docker.network.enable_ipv4": "true",
+                         "com.docker.network.enable_ipv6": "false"}):
+            network["Options"] = options
+            with self.subTest(options=options), patch.object(deploy, "run", return_value=json.dumps([network])):
+                stack.verify_google_oauth(self.config(), identity)
+
+        name = deploy.PROJECT + "_google-oauth"
+        changes = (
+            lambda c, d, n: d["NetworkSettings"]["Networks"].pop(name),
+            lambda c, d, n: d["NetworkSettings"]["Networks"].update({"other": {}}),
+            lambda c, d, n: d["NetworkSettings"]["Networks"][name].update({"IPAddress": "10.42.0.3"}),
+            lambda c, d, n: d["NetworkSettings"]["Networks"][name].update({"NetworkID": "other"}),
+            lambda c, d, n: d["HostConfig"].update({"ExtraHosts": []}),
+            lambda c, d, n: d["HostConfig"]["ExtraHosts"].append("oauth2.googleapis.com:10.42.0.1"),
+            lambda c, d, n: d["Config"].update({"Env": ["roomscanner.identity.sso.enabled=true"]}),
+            lambda c, d, n: n["Containers"].update({"other": {"Name": "other"}}),
+            lambda c, d, n: n.update({"Internal": False}),
+            lambda c, d, n: n.update({"EnableIPv6": True}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv6": "true"}}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv4": "false"}}),
+            lambda c, d, n: n.update({"Options": {"com.docker.network.enable_ipv4": "true",
+                                                 "com.docker.network.bridge.name": "other"}}),
+            lambda c, d, n: n.update({"Options": []}),
+            lambda c, d, n: n["IPAM"]["Config"][0].update({"Gateway": "10.42.0.3"}),
+        )
+        for change in changes:
+            config = self.config()
+            identity, network = self.live_config()
+            change(config, identity, network)
+            with self.subTest(identity=identity, network=network), \
+                    patch.object(deploy, "run", return_value=json.dumps([network])), \
+                    self.assertRaisesRegex(RuntimeError, "Google OAuth"):
+                stack.verify_google_oauth(config, identity)
+
+    def test_disabled_runtime_rejects_residual_google_route_or_sso(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.google_oauth = False
+        actual = {"Config": {"Env": ["roomscanner.identity.sso.enabled=false"]},
+                  "NetworkSettings": {"Networks": {deploy.PROJECT + "_app": {}}}, "HostConfig": {}}
+        with patch.object(deploy, "run") as run:
+            stack.verify_google_oauth({}, actual)
+            actual["HostConfig"]["ExtraHosts"] = ["oauth2.googleapis.com:10.42.0.1"]
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            del actual["HostConfig"]["ExtraHosts"]
+            actual["NetworkSettings"]["Networks"][deploy.PROJECT + "_google-oauth"] = {}
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            del actual["NetworkSettings"]["Networks"][deploy.PROJECT + "_google-oauth"]
+            actual["Config"]["Env"] = ["roomscanner.identity.sso.enabled=true"]
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                stack.verify_google_oauth({}, actual)
+            run.assert_not_called()
+
+    def config_transition(self, directory):
+        images = dict.fromkeys(deploy.PORTS, OLD)
+        (directory / "active.json").write_text(json.dumps({"revision": A, "images": images}))
+        overlay = {unit: {"image": f"roomscanner/{unit}:testing-{OLD[7:]}", "pull_policy": "never"}
+                   for unit in images}
+        (directory / "images.json").write_text(json.dumps({"services": overlay}))
+        stack = Mock(google_oauth=True)
+        stack.inspect.return_value = {"Image": OLD, "State": {"Running": True, "OOMKilled": False}}
+        return stack, images
+
+    def test_config_only_apply_recreates_identity_and_does_not_change_image_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, images = self.config_transition(root)
+            before = (root / "active.json").read_bytes()
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                    patch.object(deploy, "verify_testing_fixture") as fixture:
+                deploy.google_oauth_config(stack, root, "apply")
+            stack.compose.assert_called_once_with(
+                "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                "identity-service", overlay=True, timeout=180)
+            stack.verify.assert_called_once_with(images, stack.config.return_value)
+            fixture.assert_called_once_with(False)
+            self.assertFalse((root / "google-oauth-config.pending").exists())
+            self.assertEqual((root / "active.json").read_bytes(), before)
+
+    def test_config_failure_leaves_hold_until_explicit_reconcile_or_revert(self):
+        for recovery in ("reconcile", "revert"):
+            with self.subTest(recovery=recovery), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, images = self.config_transition(root)
+                marker = root / "google-oauth-config.pending"
+                stack.verify.side_effect = RuntimeError("synthetic readiness failure")
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                        patch.object(deploy, "verify_testing_fixture") as fixture:
+                    with self.assertRaisesRegex(RuntimeError, "synthetic readiness"):
+                        deploy.google_oauth_config(stack, root, "apply")
+                    self.assertEqual(json.loads(marker.read_text()), {"action": "apply", "revision": A})
+                    fixture.assert_not_called()
+                    with self.assertRaisesRegex(RuntimeError, "configuration recovery"):
+                        deploy.google_oauth_config(stack, root, "apply")
+                    if recovery == "revert":
+                        stack.google_oauth = False
+                    stack.verify.side_effect = None
+                    deploy.google_oauth_config(stack, root, recovery)
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(stack.compose.call_count, 2)
+                    fixture.assert_called_once_with(False)
+
+    def test_inspection_absence_is_narrow_to_zero_identity_containers(self):
+        stack = deploy.Stack(Path("/fixture"), Path("/fixture"))
+        stack.compose = Mock(return_value="")
+        with patch.object(deploy, "run") as docker:
+            self.assertIsNone(stack.inspect("identity-service", allow_absent=True))
+            with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                stack.inspect("identity-service")
+            with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                stack.inspect("api-gateway", allow_absent=True)
+            for result in ("malformed-id", "a" * 64 + "\n" + "b" * 64):
+                stack.compose.return_value = result
+                with self.assertRaisesRegex(RuntimeError, "expected one test container"):
+                    stack.inspect("identity-service", allow_absent=True)
+            docker.assert_not_called()
+
+    def test_pending_recovery_recreates_missing_identity_from_accepted_tag(self):
+        for recovery in ("reconcile", "revert"):
+            with self.subTest(recovery=recovery), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, images = self.config_transition(root)
+                before = (root / "active.json").read_bytes()
+                marker = root / "google-oauth-config.pending"
+                marker.write_text(json.dumps({"action": "apply", "revision": A}))
+                stack.google_oauth = recovery != "revert"
+                stack.inspect.side_effect = lambda unit, **kwargs: None if unit == "identity-service" else {"Image": OLD}
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD) as docker, \
+                        patch.object(deploy, "verify_testing_fixture") as fixture:
+                    deploy.google_oauth_config(stack, root, recovery)
+                stack.inspect.assert_any_call("identity-service", allow_absent=True)
+                docker.assert_any_call(*deploy.DOCKER, "image", "inspect", "--format", "{{.Id}}",
+                                       f"roomscanner/identity-service:testing-{OLD[7:]}")
+                self.assertEqual(docker.call_count, len(deploy.PORTS))
+                stack.compose.assert_called_once_with("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                                                      "--force-recreate", "identity-service", overlay=True, timeout=180)
+                stack.verify.assert_called_once_with(images, stack.config.return_value)
+                fixture.assert_called_once_with(False)
+                self.assertFalse(marker.exists())
+                self.assertEqual((root / "active.json").read_bytes(), before)
+
+    def test_recovery_refuses_unheld_absence_other_missing_units_and_wrong_tag(self):
+        for pending, missing, tag, expected in (
+                (False, "identity-service", OLD, "runtime image drift: identity-service"),
+                (True, "api-gateway", OLD, "runtime image drift: api-gateway"),
+                (True, "identity-service", NEW, "unexpected accepted image overlay")):
+            with self.subTest(pending=pending, missing=missing, tag=tag), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                stack, _ = self.config_transition(root)
+                marker = root / "google-oauth-config.pending"
+                if pending:
+                    marker.write_text(json.dumps({"action": "apply", "revision": A}))
+                stack.inspect.side_effect = lambda unit, **kwargs: None if unit == missing else {"Image": OLD}
+                with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=tag), \
+                        patch.object(deploy, "verify_testing_fixture"):
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        deploy.google_oauth_config(stack, root, "reconcile" if pending else "apply")
+                stack.compose.assert_not_called()
+                self.assertEqual(marker.exists(), pending)
+
+    def test_fixture_failure_after_recreation_retains_hold_and_old_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            before = (root / "active.json").read_bytes()
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=OLD), \
+                    patch.object(deploy, "verify_testing_fixture", side_effect=RuntimeError("fixture unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "fixture unavailable"):
+                    deploy.google_oauth_config(stack, root, "apply")
+            self.assertTrue((root / "google-oauth-config.pending").exists())
+            self.assertEqual((root / "active.json").read_bytes(), before)
+            stack.verify.assert_called_once()
+
+    def test_config_transition_refuses_wrong_images_and_unarmed_reconcile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            marker = root / "google-oauth-config.pending"
+            with patch.object(deploy, "secure"), patch.object(deploy, "run", return_value=NEW):
+                with self.assertRaisesRegex(RuntimeError, "configuration recovery"):
+                    deploy.google_oauth_config(stack, root, "reconcile")
+                with self.assertRaisesRegex(RuntimeError, "unexpected accepted image"):
+                    deploy.google_oauth_config(stack, root, "apply")
+            stack.compose.assert_not_called()
+            self.assertFalse(marker.exists())
+
+    def test_current_read_checks_live_google_scope_before_returning_revision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stack, _ = self.config_transition(root)
+            stack.verify_google_oauth.side_effect = RuntimeError("unexpected live Google OAuth path")
+            with self.assertRaisesRegex(RuntimeError, "unexpected live Google OAuth"):
+                deploy.current_revision(stack, root / "active.json", root / "pending.json", self.config())
+            stack.verify_google_oauth.assert_called_once()
+
+    def test_optional_overlay_is_not_loaded_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            self.assertNotIn(str(root / deploy.GOOGLE_COMPOSE), deploy.Stack(root, root).cmd)
+            (root / deploy.GOOGLE_COMPOSE).touch()
+            self.assertIn(str(root / deploy.GOOGLE_COMPOSE), deploy.Stack(root, root).cmd)
+            (root / deploy.ENGAGEMENT_COMPOSE).touch()
+            cmd = deploy.Stack(root, root).cmd
+            self.assertIn(str(root / deploy.ENGAGEMENT_COMPOSE), cmd)
+            self.assertIn(str(root / deploy.GOOGLE_COMPOSE), cmd)
 
 
 class EngagementBoundaryTest(unittest.TestCase):

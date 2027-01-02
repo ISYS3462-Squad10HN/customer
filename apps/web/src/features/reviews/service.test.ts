@@ -430,6 +430,74 @@ test('an empty 415 is a definitive refusal on both review writes', async () => {
   ).rejects.toMatchObject({ kind: 'unsupported-encoding' });
   expect(transport).toHaveBeenCalledTimes(2);
 });
+test('typed gateway rate limiting means no write was dispatched, with no automatic retry', async () => {
+  const transport = vi.fn<ReviewTransport>(
+    async () =>
+      new Response(
+        JSON.stringify({
+          code: 'RATE_LIMITED',
+          message: 'Wait before trying again',
+          traceId: 'synthetic',
+        }),
+        {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '10' },
+        },
+      ),
+  );
+  const service = createReviewService(transport);
+  await expect(service.create(input(), signal())).rejects.toMatchObject({
+    kind: 'rate-limited',
+  });
+  await expect(
+    service.update(sampleReview.reviewId, { overall: 4 }, signal()),
+  ).rejects.toMatchObject({ kind: 'rate-limited' });
+  await expect(
+    service.archive(sampleReview.reviewId, signal()),
+  ).rejects.toMatchObject({ kind: 'rate-limited' });
+  expect(transport).toHaveBeenCalledTimes(3);
+});
+test('typed generic 503 is uncertain for every mutation and never retried', async () => {
+  const transport = vi.fn<ReviewTransport>(async () =>
+    json(
+      {
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Reviews did not answer in time',
+        traceId: 'synthetic',
+      },
+      503,
+    ),
+  );
+  const service = createReviewService(transport);
+  await expect(service.create(input(), signal())).rejects.toMatchObject({
+    kind: 'uncertain',
+  });
+  await expect(
+    service.update(sampleReview.reviewId, { overall: 4 }, signal()),
+  ).rejects.toMatchObject({ kind: 'uncertain' });
+  await expect(
+    service.archive(sampleReview.reviewId, signal()),
+  ).rejects.toMatchObject({ kind: 'uncertain' });
+  expect(transport).toHaveBeenCalledTimes(3);
+});
+test('only typed eligibility 503 is a known create refusal, never retried', async () => {
+  const transport = vi.fn<ReviewTransport>(async () =>
+    json(
+      {
+        code: 'REVIEW_ELIGIBILITY_UNAVAILABLE',
+        message:
+          'Booking eligibility is temporarily unavailable. Your review was not saved.',
+        traceId: 'synthetic',
+      },
+      503,
+    ),
+  );
+  const service = createReviewService(transport);
+  await expect(service.create(input(), signal())).rejects.toMatchObject({
+    kind: 'unavailable',
+  });
+  expect(transport).toHaveBeenCalledOnce();
+});
 test.each([400, 401, 404, 409, 422])(
   'does not classify definitive mutation refusal %s as an unknown success',
   async (status) => {
@@ -439,7 +507,7 @@ test.each([400, 401, 404, 409, 422])(
     });
   },
 );
-test.each([200, 202, 500, 503])(
+test.each([200, 202, 429, 500, 503])(
   'treats unexpected mutation status %s as uncertain without retry',
   async (status) => {
     const transport = vi

@@ -35,6 +35,15 @@ class ReviewServiceApplicationTest {
   }
 
   @Test
+  void eligibilityUnavailabilityDoesNotRemoveReviewsFromReadiness() throws Exception {
+    assertThat(get("/actuator/health/readiness").statusCode()).isEqualTo(200);
+    var eligibility = get("/actuator/health/reviewEligibility");
+    assertThat(eligibility.statusCode()).isEqualTo(503);
+    assertThat(eligibility.body()).contains("\"status\":\"UNKNOWN\"");
+    assertThat(get("/reviews/feedback-options").statusCode()).isEqualTo(200);
+  }
+
+  @Test
   void keepsUnimplementedApplicationRoutesClosed() throws Exception {
     var response = get("/api/v1/scaffold-unimplemented");
 

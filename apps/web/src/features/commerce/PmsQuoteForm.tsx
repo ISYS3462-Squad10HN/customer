@@ -190,12 +190,12 @@ function QuoteForm({ earlier }: { earlier?: PmsOrder }) {
   }
 
   const field = { errors, known };
+  // Not busy: the offline message inside must be read while a request runs.
   return (
     <form
       ref={form}
       className="purchase-summary registration"
       noValidate
-      aria-busy={busy}
       onSubmit={submit}
       onBlur={({ target }) => {
         if (isGuestField(target) && target.value) recheck(target.name);

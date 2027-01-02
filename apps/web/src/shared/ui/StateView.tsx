@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { TravelIllustration } from './TravelGraphics';
 import './states.css';
@@ -16,21 +17,57 @@ export function EmptyState({ title, children, action }: StateProps) {
   );
 }
 
-/** Skeleton rows with a shimmer; the label is read once by assistive tech. */
+/**
+ * The announcement of one loading area, in an element that stays on the page. Keep it
+ * mounted and pass `loading` whenever the area reloads, so the same element speaks every
+ * time. It sits outside any busy region, because assistive tech waits for a busy region
+ * to finish before it reads what is inside.
+ */
+export function LoadingStatus({
+  label,
+  loading,
+}: {
+  label: string;
+  loading: boolean;
+}) {
+  // VoiceOver skips a message identical to the previous one from the same element, even
+  // after the element was emptied. Every other load ends with a no-break space, which is
+  // not read.
+  const [seen, setSeen] = useState({ loading, finished: 0 });
+  if (seen.loading !== loading)
+    setSeen({ loading, finished: seen.finished + (loading ? 0 : 1) });
+  return (
+    <span className="rs-visually-hidden" role="status">
+      {!loading ? '' : seen.finished % 2 ? label + '\u00A0' : label}
+    </span>
+  );
+}
+
+/**
+ * Skeleton rows with a shimmer, and their label in a status element outside the busy
+ * rows. Mount it where the content will appear; when the content reloads in place, keep
+ * it mounted and pass `loading`.
+ */
 export function LoadingState({
   label,
   rows = 3,
+  loading = true,
 }: {
   label: string;
   rows?: number;
+  loading?: boolean;
 }) {
   return (
-    <div className="rs-skeleton" role="status" aria-busy="true">
-      <span className="rs-visually-hidden">{label}</span>
-      {Array.from({ length: rows }, (_, row) => (
-        <span key={row} className="rs-skeleton__line" aria-hidden="true" />
-      ))}
-    </div>
+    <>
+      <LoadingStatus label={label} loading={loading} />
+      {loading && (
+        <div className="rs-skeleton" aria-busy="true" aria-hidden="true">
+          {Array.from({ length: rows }, (_, row) => (
+            <span key={row} className="rs-skeleton__line" />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
