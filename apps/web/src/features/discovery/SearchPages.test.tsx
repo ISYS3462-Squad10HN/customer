@@ -128,6 +128,25 @@ test('Search restores valid details and offers recovery for a mismatched market'
   expect(render('/search')).not.toContain('role="alert"');
 });
 
+test('Search keeps invalid stay details editable and permits a 30-night stay', () => {
+  const render = (query: string) =>
+    renderToStaticMarkup(
+      <DiscoverySearch href={'/search?' + query} navigate={vi.fn()} />,
+    );
+  const start = 'city=Tokyo&country=JP&cityCode=JP-TYO&checkInDate=2099-01-12';
+  expect(render(start + '&checkOutDate=2099-02-11')).toContain(
+    'Searching for rooms',
+  );
+  expect(render(start + '&checkOutDate=2099-02-12')).toContain(
+    '30 nights or fewer',
+  );
+  expect(
+    render(
+      start + '&checkOutDate=2099-02-11&roomQuantity=3&adults=1&children=1',
+    ),
+  ).toContain('Choose at least one guest per room');
+});
+
 test('the result view keeps invalid, empty and unavailable outcomes distinct', () => {
   const retry = vi.fn();
   const actions = {

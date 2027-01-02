@@ -44,6 +44,26 @@ class ProviderRoomsTest {
   }
 
   @Test
+  void onlyAnIdentityBoundInvalidRequestIsAValidationFailure() {
+    var refused =
+        """
+        {"providerId":"%s","cityCode":"JP-TYO","status":"FAILURE","rooms":[],
+        "error":{"errorCode":"ERR_INVALID_REQUEST","message":"Invalid room request."}}
+        """
+            .formatted(PROVIDER);
+    assertThatThrownBy(() -> source(refused).list(STAY))
+        .isInstanceOfSatisfying(
+            InvalidSelection.class,
+            failure -> assertThat(failure.reason()).isEqualTo(InvalidSelection.Reason.REQUEST));
+    assertThatThrownBy(() -> source(refused.replace("JP-TYO", "KR-SEL")).list(STAY))
+        .isInstanceOf(InvalidReply.class);
+    assertThatThrownBy(
+            () ->
+                source(refused.replace("ERR_INVALID_REQUEST", "ERR_SOURCE_UNAVAILABLE")).list(STAY))
+        .isInstanceOf(InvalidReply.class);
+  }
+
+  @Test
   void exactStayAndColdDetailKeepTheOwnersSelection() throws Exception {
     var requests = new ArrayList<String>();
     var lookup =

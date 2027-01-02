@@ -1,4 +1,5 @@
 import { recoveryHint } from './discoveryRequest';
+import { invalidStayMessage } from './stayFeedback';
 import { LoadingStatus } from '../../shared/ui/StateView';
 import '../../shared/ui/states.css';
 import { useEffect, useRef, useState } from 'react';
@@ -144,9 +145,10 @@ export function ProviderSearchFeedback({
     return () => clearTimeout(timer);
   }, [deadline, limited, now]);
   const invalidMessage =
-    failure?.invalidField === 'cityCode'
+    invalidStayMessage(failure?.stayIssue) ??
+    (failure?.invalidField === 'cityCode'
       ? 'Choose a valid destination and search again.'
-      : 'Check your search criteria and try again.';
+      : 'Check your search criteria and try again.');
   const destinationAction =
     failure?.invalidField === 'cityCode' && changeDestination ? (
       <button className="rs-button" type="button" onClick={changeDestination}>
