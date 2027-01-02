@@ -150,18 +150,25 @@ evidence are still required before enablement.
 | Payment page opened, no authoritative return | Keep the original order and payment session. Show the outcome as unverified and reconcile the same order. | The room owner verifies payment. Browser silence or an expired page does not prove an unpaid result or authorize another action. |
 | Create transport timeout or silence | Retry only the stored exact create and correlation within the bounded window. Exhaustion leaves the outcome unknown. | Check the original order. Silence does not authorize a charge, refund, cancellation or new stay. |
 | Authenticated, order-bound OK with OUTCOME_UNKNOWN | Stop requester sends and wait for CREATE_RESOLVED. Keep booking status separate from funds. | The owner supplies the authoritative create result. Verify the order and PMS booking identifiers. |
-| Owner confirms payment or booking | Show booking status separately from funds. Recover the original create and correlation after a lost reply. | The owner decides whether the stay is booked. Verify the exact order and owner identifiers and replay the same create without a second payment. |
+| Owner confirms payment or booking | Show booking status separately from funds. Apply the first definitive, bound create result once. | The owner decides whether the stay is booked. Verify the exact order and owner identifiers; preserve the original create and correlation on transport recovery as above. |
 | Cancellation accepted, refund pending | Show the cancellation and pending refund separately. Continue reading the original order. | The owner refunds its own payment. Record the authoritative cancellation and subsequent funds outcome. |
-| Refund succeeds or fails | Display the latest accepted funds result independently of booking status. A higher owner-confirmed failure can supersede apparent gateway success. | Verify order, amount, currency and increasing funds version. Reject conflicting same-version results and ignore stale replay. Owner-verified manual full completion after terminal failure is final on the owner side. Do not repeat a pending manual refund. |
-| Unused payment or FUNDS_UPDATED | Funds news cannot close an unresolved create or reopen a cancellation. Keep the booking result separate. | Require a separate CREATE_RESOLVED / NOT_CREATED and authoritative full funds return for an unused payment. A partial refund cannot establish closure. |
+| Refund succeeds or fails | Display the latest accepted funds result independently of booking status. A higher owner-confirmed failure can supersede apparent gateway success. | Verify order, amount, currency and increasing funds version. Keep the first accepted result on a conflicting same-version reply and ignore stale replay. The owner may complete the same refund manually only after verified terminal failure, never while the gateway refund is pending or uncertain. Owner-verified manual full completion is final on the owner side; CP records the newer bound result only. |
+| Unused payment or FUNDS_UPDATED | Funds news cannot close an unresolved create or reopen a cancellation. Keep the booking result separate. | For an unresolved create with unused payment, require separate CREATE_RESOLVED (FAILED / NOT_CREATED), authoritative full funds return and durable key closure. A partial refund cannot establish closure. If the owner held no payment, definitive durable closure requires no refund; missing funds news alone does not prove that no payment was held. |
 | Owner switch races with an old return | Preserve the durable REPLACED or CREATE_QUEUED decision described above. Require fresh consent for a separate stay. | Verify both orderings with the owner. An unused payment is refunded by its owner. The proposed CP guard blocks a replacement payable session until the prior outcome is authoritative. |
 | Local provider recovery | Keep the customer refund and provider recovery as separate results and references. | Under #78, verify the original local refund and any provider reversal independently. This local flow does not authorize CP to refund a PMS owner payment. |
 
 The [PMS verification guide](../../verification/commerce-pms-kafka.md) records
 the synthetic replay and recovery checks. Record actual partner evidence on
 the linked issues. This table does not ratify the shared contract or enable
-any payment route. The positive replay must preserve the original create and
-apply a newer bound result once. Negative cases include a wrong order or
-currency, stale or conflicting funds versions, a partial return and a funds
-update without a create result. See [Part 2](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/02-booking-operations.md#L656-L670)
-and [Part 4](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264/technical-documents/pms-contract/04-payment-operations.md#L183-L188).
+any payment route. Verify a lost transport reply across restart using the
+original create and correlation within the bounded window, and no requester
+resend after a bound OK with OUTCOME_UNKNOWN. Verify a higher confirmed gateway
+refund failure followed by the owner's verified manual completion; apply the
+newer bound funds result once. Negative cases include a wrong order or
+currency, stale or conflicting funds versions, a partial return, a funds-only
+update without create resolution, and a manual completion while gateway refund
+status is pending or uncertain. Verify separate durable closure when the
+owner confirms no payment was held, without inventing a refund. See
+[Part 2 §7](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/02-booking-operations.md#L359-L367),
+[Part 2 §9](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/0ebe479c/technical-documents/pms-contract/02-booking-operations.md#L656-L670)
+and [Part 4 §6](https://github.com/RMIT-Squad-9-System-Architecture/pms-master/blob/bda8dc264/technical-documents/pms-contract/04-payment-operations.md#L183-L188).
