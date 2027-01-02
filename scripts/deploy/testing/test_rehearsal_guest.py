@@ -368,7 +368,14 @@ class RuntimeTests(unittest.TestCase):
         units = set(config["services"]) | {deploy.PROVIDER}
         self.stack.compose.return_value = "\n".join(f"{unit} {'a' * 64}" for unit in sorted(units))
         containers = {unit: {"Id": "b" * 64, "Config": {"Labels": {"com.docker.compose.config-hash": "a" * 64}},
-                             "State": {"Status": "running"}, "Mounts": []} for unit in units}
+                             "State": {"Status": "running", "Running": True, "OOMKilled": False},
+                             "RestartCount": 0, "Mounts": []} for unit in units}
+        for unit in set(deploy.PORTS) | {deploy.PROVIDER}:
+            mapped_unit = deploy.DISCOVERY if unit == deploy.PROVIDER else unit
+            containers[unit]["Image"] = PAIR["baseline"]["images"][mapped_unit]
+            containers[unit]["Config"]["Labels"].update({
+                "org.opencontainers.image.source": deploy.REPOSITORY,
+                "org.opencontainers.image.revision": PAIR["baseline"]["source_revisions"][mapped_unit]})
         containers["nginx"]["Mounts"] = [{"Type": "bind", "Source": source,
                                            "Destination": "/etc/nginx/conf.d/default.conf", "RW": False}]
         self.stack.inspect.side_effect = containers.__getitem__
@@ -387,6 +394,26 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(store.Held, "running service configuration"):
             verify()
         containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "a" * 64
+        for unit, field, changed in (
+                ("identity-service", "Image", "sha256:" + "e" * 64),
+                (deploy.PROVIDER, "Image", "sha256:" + "e" * 64),
+                ("web", "State", {"Running": False, "OOMKilled": False}),
+                ("commerce-service", "State", {"Running": True, "OOMKilled": True}),
+                ("event-service", "RestartCount", 1)):
+            with self.subTest(unit=unit, field=field):
+                original = containers[unit][field]
+                containers[unit][field] = changed
+                with self.assertRaisesRegex(store.Held, "image, provenance or state changed"):
+                    verify()
+                containers[unit][field] = original
+        for unit in ("api-gateway", deploy.PROVIDER):
+            labels = containers[unit]["Config"]["Labels"]
+            original = labels["org.opencontainers.image.revision"]
+            labels["org.opencontainers.image.revision"] = "c" * 40
+            with self.assertRaisesRegex(store.Held, "image, provenance or state changed"):
+                verify()
+            labels["org.opencontainers.image.revision"] = original
+        verify()
         self.api.run.return_value = "e" * 64 + "  /etc/nginx/conf.d/default.conf"
         with self.assertRaisesRegex(store.Held, "configuration content"):
             verify()

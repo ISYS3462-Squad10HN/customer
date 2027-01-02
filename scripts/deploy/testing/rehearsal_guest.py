@@ -227,6 +227,15 @@ class GuestRuntime:
             labels = data["Config"]["Labels"] or {}
             store.need(labels.get("com.docker.compose.config-hash") == expected,
                        "running service configuration differs from enrolled revision")
+            mapped_unit = self.api.DISCOVERY if unit == self.api.PROVIDER else unit
+            if mapped_unit in checkpoint["images"]:
+                state = data["State"]
+                store.need(data["Image"] == checkpoint["images"][mapped_unit] and
+                           labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
+                           labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
+                           state["Running"] is True and state["OOMKilled"] is False and
+                           data["RestartCount"] == 0,
+                           "running rehearsal image, provenance or state changed during configuration verification")
             # A service config hash binds mount paths, not the bytes inside a
             # bind-mounted file. Independently compare controlled direct file
             # mounts on running services without exposing their contents.
