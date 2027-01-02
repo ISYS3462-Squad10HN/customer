@@ -802,16 +802,17 @@ class Stack:
             }
         return {"services": services}
 
-    def use_images(self, images, changed, provider=False):
+    def use_images(self, images, changed, provider=False, *, refresh_provider=True):
         overlay = self.image_overlay(images, provider)
         for unit, image in images.items():
             run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
         if not provider and self.overlay.exists() and PROVIDER in json.loads(self.overlay.read_text())["services"]:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
         atomic_json(self.overlay, overlay)
-        if provider:
+        if provider and refresh_provider:
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          PROVIDER, overlay=True, timeout=90)
+        if provider:
             self.verify_provider(images)
         for unit in ORDER:
             if unit in changed:

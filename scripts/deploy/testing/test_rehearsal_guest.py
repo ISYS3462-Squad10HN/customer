@@ -42,7 +42,7 @@ class RecoveryModel:
         stack.inspect.side_effect = self.inspect
         stack.compose.side_effect = self.compose
         stack.rehearsal_hashes.side_effect = self.render
-        stack.use_images.side_effect = lambda *args: STACK_IMPL.use_images(stack, *args)
+        stack.use_images.side_effect = lambda *args, **kwargs: STACK_IMPL.use_images(stack, *args, **kwargs)
         stack.verify_provider.side_effect = lambda images: self.verify_fixture(images)
         stack.verify_restored_mode.side_effect = lambda images, provider: self.verify_fixture(images)
 
@@ -341,7 +341,7 @@ class EntryTests(unittest.TestCase):
         self.transact.assert_not_called()
 
 
-    def exercise_interrupted_overlay(self, interruption, *, drift=None):
+    def exercise_interrupted_overlay(self, interruption, *, drift=None, stopped=None):
         ledger = store.Ledger.commission_empty(self.state / guest.LEDGER_NAME)
         request = {"decision": A, "pair": deepcopy(PAIR), "replacement_units": SCOPE.copy(),
                    "expires_at": int(time.time()) + 300, "rollback_compatible": True}
@@ -388,7 +388,18 @@ class EntryTests(unittest.TestCase):
                 model.containers["identity-service"]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
             elif drift == "fixture-hash":
                 model.containers[deploy.PROVIDER]["Config"]["Labels"]["com.docker.compose.config-hash"] = "e" * 64
-            if drift is not None:
+            if stopped:
+                unit = deploy.PROVIDER if stopped == "fixture" else "identity-service"
+                if stopped == "restore":
+                    model.write_overlay(self.stack.overlay, model.overlays["baseline"])
+                    model.containers[unit]["State"]["Status"] = "created"
+                else:
+                    model.containers[unit]["State"]["Status"] = "exited"
+                model.containers[unit]["State"]["Running"] = False
+                if stopped == "out-of-scope":
+                    model.containers["nginx"]["State"].update(Status="exited", Running=False)
+                    model.containers[unit]["State"].update(Status="running", Running=True)
+            if drift is not None or stopped == "out-of-scope":
                 before = deepcopy(model.updates)
                 with self.assertRaises(store.Held):
                     self.command(["--rehearsal", "recover"], operator=True)
@@ -409,8 +420,13 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(active.read_bytes(), original)
             self.assertEqual(json.loads(self.stack.overlay.read_text(encoding="utf-8")), model.overlays["baseline"])
             self.assertEqual(model.containers[deploy.PROVIDER]["Image"], PAIR["baseline"]["images"][deploy.DISCOVERY])
-            self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], [], True)
-            self.assertTrue(all(unit == deploy.PROVIDER for unit, _ in model.updates))
+            expected_clients = ["identity-service"] if stopped in ("client", "restore") else []
+            self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], expected_clients, True,
+                                                    refresh_provider=interruption == "fixture" or stopped == "fixture")
+            expected_updates = set(expected_clients)
+            if interruption == "fixture" or stopped == "fixture":
+                expected_updates.add(deploy.PROVIDER)
+            self.assertTrue(all(unit in expected_updates for unit, _ in model.updates))
             for unit in deploy.PORTS:
                 self.assertEqual(model.containers[unit]["Image"], PAIR["baseline"]["images"][unit])
             with self.assertRaises(store.Held):
@@ -440,6 +456,18 @@ class EntryTests(unittest.TestCase):
 
     def test_entry_interrupted_recovery_refuses_stale_candidate_fixture_configuration(self):
         self.exercise_interrupted_overlay("fixture", drift="fixture-hash")
+
+    def test_entry_recovers_stopped_baseline_client_during_forward_replacement(self):
+        self.exercise_interrupted_overlay("overlay", stopped="client")
+
+    def test_entry_recovers_stopped_baseline_fixture(self):
+        self.exercise_interrupted_overlay("overlay", stopped="fixture")
+
+    def test_entry_recovers_created_baseline_client_during_restore(self):
+        self.exercise_interrupted_overlay("overlay", stopped="restore")
+
+    def test_entry_refuses_stopped_out_of_scope_service(self):
+        self.exercise_interrupted_overlay("overlay", stopped="out-of-scope")
 
 
 class RuntimeTests(unittest.TestCase):
@@ -562,7 +590,7 @@ class RuntimeTests(unittest.TestCase):
     def test_baseline_restore_does_not_touch_unrelated_units_or_active_checkpoint(self):
         model = self.restoration_model(current="candidate", running="candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True, refresh_provider=True)
         self.assertEqual(self.state.read_bytes(), self.original)
         self.stack.use_images.reset_mock()
         model.containers["commerce-service"]["Image"] = "sha256:" + "e" * 64
@@ -585,7 +613,8 @@ class RuntimeTests(unittest.TestCase):
         model = self.restoration_model(current="candidate")
         del model.containers["discovery-service"]
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True,
+                                                     refresh_provider=False)
         self.stack.use_images.reset_mock()
         real_stack = deploy.Stack(self.root, self.root, engagement=False)
         real_stack.compose = Mock(return_value="")
@@ -610,6 +639,7 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(store.Held, "unrelated rehearsal overlay"):
             self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_not_called()
+
         model.write_overlay(self.stack.overlay, model.overlays["candidate"])
         for unit in ("identity-service", "commerce-service", "nginx", deploy.PROVIDER):
             with self.subTest(unit=unit):
@@ -630,11 +660,30 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_not_called()
 
+    def test_stopped_recovery_rejects_unrelated_or_ambiguous_containers(self):
+        model = self.restoration_model(current="candidate")
+        cases = (
+            ("web", {"Status": "exited", "Running": False}, 0),
+            ("identity-service", {"Status": "dead", "Running": False}, 0),
+            ("identity-service", {"Status": "exited", "Running": False, "OOMKilled": True}, 0),
+            ("identity-service", {"Status": "exited", "Running": False}, 1),
+            (deploy.PROVIDER, {"Status": "paused", "Running": True, "Paused": True}, 0),
+        )
+        for unit, state, restarts in cases:
+            with self.subTest(unit=unit, state=state, restarts=restarts):
+                model.set_container(unit, "baseline")
+                data = model.containers[unit]
+                data["State"].update(state)
+                data["RestartCount"] = restarts
+                with self.assertRaises(store.Held):
+                    self.runtime.restore_baseline(PAIR, SCOPE)
+                self.stack.use_images.assert_not_called()
+                model.set_container(unit, "baseline")
     def test_baseline_overlay_candidate_fixture_is_recoverable_without_recreating_clients(self):
         model = self.restoration_model(current="baseline")
         model.set_container(deploy.PROVIDER, "candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
-        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True, refresh_provider=True)
 
     def test_missing_or_changed_durable_intent_after_recovery_preflight_prevents_restoration(self):
         self.restoration_model(current="candidate")

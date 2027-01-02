@@ -239,12 +239,28 @@ class GuestRuntime:
         mapped_unit = self.api.DISCOVERY if unit == self.api.PROVIDER else unit
         state = data["State"]
         if mapped_unit in checkpoint["images"]:
+            running = (state.get("Running") is True and state.get("Status") == "running" and
+                       state.get("OOMKilled") is False and
+                       not any(state.get(flag, False) for flag in ("Dead", "Paused", "Restarting")) and
+                       data["RestartCount"] == 0)
+            stopped = (allow_stopped and state.get("Running") is False and
+                       state.get("Status") in ("created", "exited") and
+                       state.get("OOMKilled") is False and
+                       not any(state.get(flag, False) for flag in ("Dead", "Paused", "Restarting")) and
+                       data["RestartCount"] == 0)
             store.need(data["Image"] == checkpoint["images"][mapped_unit] and
                        labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
                        labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
-                       (allow_stopped or (state["Running"] is True and state["OOMKilled"] is False and
-                       data["RestartCount"] == 0)),
+                       (running or stopped),
                        "running rehearsal image, provenance or state changed during configuration verification")
+        elif unit in ("kafka-tls", "kafka-init"):
+            store.need(state.get("Status") == "exited" and state.get("ExitCode") == 0,
+                       "unexpected bootstrap state during rehearsal recovery")
+        else:
+            store.need(state.get("Running") is True and state.get("Status") == "running" and
+                       state.get("OOMKilled") is False and
+                       not any(state.get(flag, False) for flag in ("Dead", "Paused", "Restarting")),
+                       "unrelated service stopped during rehearsal recovery")
         # A service config hash binds mount paths, not the bytes inside a
         # bind-mounted file. Compare controlled file mounts and, when running,
         # their contents without exposing values.
@@ -350,10 +366,16 @@ class GuestRuntime:
                 continue
             actual = data["Image"]
             if actual == image:
-                self._configuration_unit(baseline, config, unit, base_hashes[unit], data)
+                # The consumed exact-pair operation may have stopped a baseline
+                # container before removal, or created it before start on restore.
+                self._configuration_unit(baseline, config, unit, base_hashes[unit], data,
+                                         allow_stopped=unit in units)
+                if not data["State"]["Running"]:
+                    changed.append(unit)
             else:
                 store.need(unit in units and actual == candidate["images"][unit],
                            "runtime image outside approved rehearsal pair")
+                self._image(actual, unit, candidate)
                 self._configuration_unit(candidate, config, unit, candidate_hashes[unit], data, allow_stopped=True)
                 changed.append(unit)
         # Compose persists the new overlay and may recreate the fixture before
@@ -370,10 +392,13 @@ class GuestRuntime:
                            "baseline fixture absent without an observed rehearsal replacement")
                 fixture_changed = True
             elif fixture["Image"] == baseline["images"][self.api.DISCOVERY]:
-                self._configuration_unit(baseline, config, self.api.PROVIDER, base_hashes[self.api.PROVIDER], fixture)
+                self._configuration_unit(baseline, config, self.api.PROVIDER, base_hashes[self.api.PROVIDER], fixture,
+                                         allow_stopped=self.api.DISCOVERY in units)
+                fixture_changed = not fixture["State"]["Running"]
             else:
-                store.need(fixture["Image"] == candidate["images"][self.api.DISCOVERY],
+                store.need(self.api.DISCOVERY in units and fixture["Image"] == candidate["images"][self.api.DISCOVERY],
                            "fixture image outside approved rehearsal pair")
+                self._image(fixture["Image"], self.api.DISCOVERY, candidate)
                 self._configuration_unit(candidate, config, self.api.PROVIDER, candidate_hashes[self.api.PROVIDER],
                                          fixture, allow_stopped=True)
                 fixture_changed = True
@@ -393,7 +418,8 @@ class GuestRuntime:
         # Even with zero changed clients the approved baseline overlay/fixture
         # may need restoration. Caller must still verify the complete baseline
         # and require explicit disposition of the unsuccessful rehearsal.
-        self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"])
+        self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"],
+                              refresh_provider=fixture_changed)
 
 
 def run_operator(operation, api, stack, target, state_file, journal_file, enrollment, require_exclusive):
