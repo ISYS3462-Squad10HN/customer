@@ -53,6 +53,8 @@ final class FixtureEventSuggestions {
     }
   }
 
+  record Stay(LocalDate arrival, LocalDate checkout) {}
+
   private FixtureEventSuggestions() {}
 
   static List<Duration> sendAfter(Request request) {
@@ -63,26 +65,39 @@ final class FixtureEventSuggestions {
 
   /** Returns null for an unusable request, because the contract has no error reply for it. */
   static Map<String, Object> reply(Request request, Predicate<String> serves) {
+    return reply(request, serves, Instant.now());
+  }
+
+  static Map<String, Object> reply(Request request, Predicate<String> serves, Instant now) {
     if (request == null || !request.isValid()) return null;
     var market = TestingCatalogue.market(FixtureMarkets.get(request.eventCityCode()));
     if (request.isNamed("test unknown location")
         || market == null
         || !serves.test(market.code())
         || !market.code().startsWith(request.eventCountry() + "-"))
-      return reply(request, "INVALID_LOCATION", List.of());
+      return reply(request, "INVALID_LOCATION", List.of(), now);
     var hotels =
-        request.isNamed("test no rooms") ? List.<Map<String, Object>>of() : best(market, request);
-    return reply(request, hotels.isEmpty() ? "NO_AVAILABLE_PROVIDERS" : "SUCCESS", hotels);
+        request.isNamed("test no rooms")
+            ? List.<Map<String, Object>>of()
+            : best(market, request, now);
+    return reply(request, hotels.isEmpty() ? "NO_AVAILABLE_PROVIDERS" : "SUCCESS", hotels, now);
   }
 
-  private static List<Map<String, Object>> best(FixtureMarkets market, Request request) {
-    var today = LocalDate.now(ZoneId.of("Asia/Tokyo"));
-    var arrival = request.eventStartDate().isBefore(today) ? today : request.eventStartDate();
-    // The guest also sleeps there on the last night of the event.
-    var departure = request.eventEndDate().plusDays(1);
-    if (!departure.isAfter(arrival) || !TestingCatalogue.withinFixtureWindow(arrival, departure))
+  static Stay stayFor(LocalDate start, LocalDate end, LocalDate today) {
+    if (today.isAfter(end)) return null;
+    var arrival = start.isBefore(today) ? today : start;
+    return new Stay(arrival, arrival.equals(end) ? end.plusDays(1) : end);
+  }
+
+  private static List<Map<String, Object>> best(
+      FixtureMarkets market, Request request, Instant now) {
+    var zone = ZoneId.of(market.code().startsWith("KR-") ? "Asia/Seoul" : "Asia/Tokyo");
+    var today = LocalDate.ofInstant(now, zone);
+    var stay = stayFor(request.eventStartDate(), request.eventEndDate(), today);
+    if (stay == null
+        || !TestingCatalogue.withinFixtureWindow(stay.arrival(), stay.checkout(), today))
       return List.of();
-    return FixtureDiscoveryApplication.providers(market, arrival, departure).stream()
+    return FixtureDiscoveryApplication.providers(market, stay.arrival(), stay.checkout()).stream()
         .filter(provider -> provider.rooms().stream().anyMatch(room -> room.quantity() > 0))
         .map(FixtureEventSuggestions::hotel)
         .sorted(BEST_FIRST)
@@ -108,7 +123,7 @@ final class FixtureEventSuggestions {
   }
 
   private static Map<String, Object> reply(
-      Request request, String status, List<Map<String, Object>> hotels) {
+      Request request, String status, List<Map<String, Object>> hotels, Instant now) {
     var reply = new LinkedHashMap<String, Object>();
     reply.put("favoriteId", request.favoriteId());
     reply.put("eventId", request.eventId());
@@ -116,7 +131,7 @@ final class FixtureEventSuggestions {
     reply.put("eventCountry", request.eventCountry());
     reply.put("eventCityCode", request.eventCityCode());
     reply.put("status", status);
-    reply.put("publishedAt", Instant.now().toString());
+    reply.put("publishedAt", now.toString());
     reply.put("topProviders", hotels);
     return reply;
   }

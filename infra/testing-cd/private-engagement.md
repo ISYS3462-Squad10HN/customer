@@ -100,3 +100,46 @@ startup. The private listener refuses to start without bounded deadlines.
 Clients bound the entire response body and verify both the certificate chain
 and the peer workload URI during the TLS handshake. Hostname verification
 remains enabled. Restarting a service without these settings fails closed.
+
+## Optional Testing catalogue for #25 and #114
+
+Only the Testing operator should load these synthetic examples after the signed release checks above. Check the target independently. The transaction setting confirms operator intent and does not identify the host. Run from this directory with psql connected to the Testing event database as the event role.
+
+```sql
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL roomscanner.testing_event_catalogue = 'roomscanner-testing';
+\i engagement-catalogue.sql
+WITH event_days AS (
+  SELECT event_id, city_code, name, time_zone, start_date, end_date,
+         statement_timestamp() AT TIME ZONE time_zone AS local_now
+  FROM regional_event
+  WHERE event_id BETWEEN '50800000-0000-4000-8000-000000000001' AND '50800000-0000-4000-8000-000000000006'
+    AND deleted_at IS NULL
+)
+SELECT city_code, name, time_zone, start_date, end_date, local_now::date AS local_today,
+       (start_date - interval '2 months' - interval '1 day') AS cutoff_local,
+       CASE
+         WHEN local_now::date > end_date THEN NULL
+         WHEN greatest(local_now::date, start_date) = end_date THEN end_date + 1
+         ELSE end_date
+       END AS fixture_checkout,
+       CASE
+         WHEN local_now::date > end_date THEN 'ended'
+         WHEN local_now < start_date - interval '2 months' - interval '1 day' THEN 'deferred'
+         ELSE 'due now'
+       END AS timing
+FROM event_days
+ORDER BY event_id;
+-- Review six nondeleted examples before choosing COMMIT or ROLLBACK.
+```
+
+The original Seoul control stays intact. Repeating the script preserves dates and favourites. An edited, deleted or conflicting fixture aborts the statement. Dates are relative to first insertion in the event city. A later run does not refresh expired examples.
+
+Repeat the SELECT at rehearsal time immediately before favouriting. Six nondeleted rows prove catalogue replay only. Compare each event with its city-local clock, using the [scheduler](../../services/event-service/src/main/java/io/roomscanner/customer/event/domain/FavouriteSuggestionSchedule.java) and the [Testing provider](provider/FixtureEventSuggestions.java).
+
+- Use the Tokyo walk as ongoing only while local_today falls between start_date and end_date inclusive. Check the Seoul market has equal start and end dates and has not ended. For future Tokyo printmaking on 24–26 January, the fixture checks two nights with checkout on 26 January. If first requested on the last event day (or for a one-day event), the fixture checks one night and checks out the following day. An ended event has no stay. These are local fixture checks, not paired Provider Portal evidence.
+- Only expect a deferred jazz or garden alert before local midnight one day before the start date minus two calendar months. From that cutoff through the end date an eligible favourite can trigger immediately. After the end date no new suggestion is due. A 3 January 2027 seed puts the jazz cutoff at 23 January 00:00 in Seoul. On 12 January the walk and one-day market have already ended.
+- Stop a required scenario if its dates no longer apply. Request a separately approved fresh fixture. Preserve existing IDs, dates, schedules and favourites. Do not reset the catalogue.
+
+Open All events with an isolated Premium account and check the applicable Tokyo and Seoul examples. Check Standard accounts see locked rows only. Favouriting is a separate action. The script sends no messages, grants no access and does not enable admin writes or shared markets.
