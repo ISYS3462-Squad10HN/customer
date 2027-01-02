@@ -32,6 +32,40 @@ MAX_BYTES = 1_800_000_000
 MAX_HISTORY = 30
 ADAPTER = "/usr/local/libexec/roomscanner-testing-transport"
 TRANSPORT_LIMIT = 60 * 60  # includes the upload
+# Fixed operator-only diagnostics; no stage or printed reason comes from input.
+CONTROLLER_STAGE = "arguments"
+CONTROLLER_STAGES = frozenset({"arguments", "public-source-gate", "credential-setup",
+                               "controller-lock", "controller-startup", "workflow-identity",
+                               "protected-main", "guest-current", "source-proof", "bundle-staging",
+                               "artifact-selection", "artifact-download", "artifact-digest",
+                               "artifact-verification", "bundle-signing", "candidate-revalidation",
+                               "candidate-current-recheck", "transport-apply", "transport-confirmation"})
+WAITING_REASONS = frozenset({"exact main has no canonical push run yet",
+                             "latest canonical attempt for this exact main is not green",
+                             "documentation-only main push; Testing checkpoint unchanged",
+                             "main or installed checkpoint advanced while downloading; discarding bundle",
+                             "another run attempt superseded the release",
+                             "main advanced immediately before activation"})
+
+
+def report_stage():
+    stage = CONTROLLER_STAGE if CONTROLLER_STAGE in CONTROLLER_STAGES else "unknown"
+    print("Testing controller refused; stage=" + stage, file=sys.stderr, flush=True)
+
+
+def report_refusal():
+    # Process boundary only: no exception, pathname, signed storage URL,
+    # credential, child output or traceback is forwarded to the journal.
+    print("testing rollout refused; the previous successful checkpoint remains authoritative", file=sys.stderr)
+    report_stage()
+    return 1
+
+
+class ControllerParser(argparse.ArgumentParser):
+    def error(self, _message):
+        # argparse's default error can include arbitrary malformed arguments.
+        report_stage()
+        self.exit(2)
 
 
 class Refused(RuntimeError):
@@ -119,6 +153,8 @@ class Github:
         return compare["merge_base_commit"]["sha"] == base and compare["ahead_by"] > 0
 
     def download(self, artifact, dest):
+        global CONTROLLER_STAGE
+        CONTROLLER_STAGE = "artifact-download"
         source = None
         try:
             source = self.client.open(self.request(f"/actions/artifacts/{artifact['id']}/zip"), timeout=30)
@@ -146,6 +182,7 @@ class Github:
                 insist(total <= MAX_BYTES, "artifact is larger than the download limit")
                 h.update(chunk)
                 out.write(chunk)
+        CONTROLLER_STAGE = "artifact-digest"
         insist(f"sha256:{h.hexdigest()}" == artifact["digest"], "GitHub artifact ZIP digest mismatch")
 
 
@@ -297,27 +334,37 @@ def image_id(archive, unit, source):
 
 
 def poll(api, workflow, transport, state, key, sign):
+    global CONTROLLER_STAGE
+    CONTROLLER_STAGE = "workflow-identity"
     insist(api.workflow_id() == workflow, "installed workflow identity no longer matches GitHub")
+    CONTROLLER_STAGE = "protected-main"
     sha = api.branch()
+    CONTROLLER_STAGE = "guest-current"
     current = transport("--current").strip()
+    CONTROLLER_STAGE = "source-proof"
     release = resolve(api, workflow, sha, current)
     if not release.runs:
         return "already on exact main"
     identities = {}
+    CONTROLLER_STAGE = "bundle-staging"
     with TemporaryDirectory(prefix="candidate-", dir=state) as tmp:
         bundle = Path(tmp) / sha
         bundle.mkdir(mode=0o700)
         images = {}
         for unit in sorted(release.images):
+            CONTROLLER_STAGE = "artifact-selection"
             source, run = release.images[unit]
             artifact = select_artifact(api, run, unit)
             identities[unit] = (artifact["id"], artifact["digest"])
             archive_zip = Path(tmp) / f"{unit}.zip"
+            CONTROLLER_STAGE = "artifact-download"
             api.download(artifact, archive_zip)
+            CONTROLLER_STAGE = "artifact-verification"
             archive, compressed_hash = materialize(archive_zip, bundle, unit)
             archive_zip.unlink()
             images[unit] = {"sha256": compressed_hash, "source_revision": source,
                             "id": image_id(archive, unit, source)}
+        CONTROLLER_STAGE = "bundle-signing"
         manifest = {"schema": 1, "target": "roomscanner-main-testing",
                     "repository": f"https://github.com/{REPOSITORY}", "ref": "refs/heads/main",
                     "revision": sha, "base_revision": current, "images": images,
@@ -328,8 +375,13 @@ def poll(api, workflow, transport, state, key, sign):
         data = bundle / "testing-manifest.json"
         data.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
         sign(key, data, bundle / "testing-manifest.sig")
-        if api.branch() != sha or transport("--current").strip() != current:
+        CONTROLLER_STAGE = "candidate-revalidation"
+        if api.branch() != sha:
             raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
+        CONTROLLER_STAGE = "candidate-current-recheck"
+        if transport("--current").strip() != current:
+            raise Pending("main or installed checkpoint advanced while downloading; discarding bundle")
+        CONTROLLER_STAGE = "candidate-revalidation"
         fresh = resolve(api, workflow, sha, current)
         if fresh.runs != release.runs or any(
                 (item["id"], item["digest"]) != identities[unit]
@@ -337,19 +389,21 @@ def poll(api, workflow, transport, state, key, sign):
             raise Pending("another run attempt superseded the release")
         if api.branch() != sha:
             raise Pending("main advanced immediately before activation")
+        CONTROLLER_STAGE = "transport-apply"
         transport("--source-sha", sha, "--bundle", str(bundle))
+        CONTROLLER_STAGE = "transport-confirmation"
         insist(transport("--current").strip() == sha, "transport returned without verified activation")
     return f"testing applied {sha} ({len(images)} changed app images)"
 
 
 def sign_manifest(key, data, signature):
     subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-sign", str(key),
-                    "-out", str(signature), str(data)], check=True)
+                    "-out", str(signature), str(data)], check=True, capture_output=True)
 
 
 def transport_cmd(*args):
     return subprocess.check_output([ADAPTER, *args], timeout=TRANSPORT_LIMIT, text=True,
-                                   env={"PATH": "/usr/bin:/bin"})
+                                   stderr=subprocess.PIPE, env={"PATH": "/usr/bin:/bin"})
 
 
 @contextmanager
@@ -361,26 +415,38 @@ def locked(path):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    global CONTROLLER_STAGE
+    CONTROLLER_STAGE = "arguments"
+    parser = ControllerParser()
     parser.add_argument("--workflow-id", type=int, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     args = parser.parse_args()
+    CONTROLLER_STAGE = "public-source-gate"
     if os.environ.get("ROOMSCANNER_PUBLIC_SOURCE_AUDITED") != "true":
-        raise SystemExit("controller disabled until existing public artifact content is reviewed")
-    creds = Path(os.environ["CREDENTIALS_DIRECTORY"])
-    token = (creds / "github-read-token").read_text().strip()
-    insist(token and not re.search(r"\s", token), "GitHub read credential unavailable")
-    os.umask(0o077)
+        print("controller disabled until existing public artifact content is reviewed", file=sys.stderr)
+        report_stage()
+        return 1
     try:
+        CONTROLLER_STAGE = "credential-setup"
+        creds = Path(os.environ["CREDENTIALS_DIRECTORY"])
+        token = (creds / "github-read-token").read_text().strip()
+        insist(token and not re.search(r"\s", token), "GitHub read credential unavailable")
+        os.umask(0o077)
+    except Exception:
+        return report_refusal()
+    try:
+        CONTROLLER_STAGE = "controller-lock"
         with locked(args.state_dir / "testing.lock"):
+            CONTROLLER_STAGE = "controller-startup"
             print(poll(Github(token), args.workflow_id, transport_cmd, args.state_dir,
                        creds / "testing-signing-key", sign_manifest))
-    except (Pending, BlockingIOError) as error:
-        print(f"waiting: {error}")
-    except (Refused, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        # Do not log authentication headers, signed storage URLs, or adapter output.
-        print("testing rollout refused; the previous successful checkpoint remains authoritative", file=sys.stderr)
-        return 1
+    except Pending as error:
+        reason = str(error)
+        print("waiting: " + (reason if reason in WAITING_REASONS else "release pending"))
+    except BlockingIOError:
+        print("waiting: controller lock or local resource busy")
+    except Exception:
+        return report_refusal()
     return 0
 
 

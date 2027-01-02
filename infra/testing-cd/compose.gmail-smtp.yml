@@ -1,0 +1,26 @@
+# Staged Testing ordinary Identity only. No normal release selects this overlay.
+# No addresses, credentials, public ports, or synthetic sink settings are supplied.
+# Review prerequisites and recovery in ../ordinary-gmail-smtp-config.md.
+services:
+  identity-service:
+    networks:
+      gmail-smtp:
+        # Source reservation only; the operator must verify the existing attachment set.
+        interface_name: eth5
+        ipv4_address: ${TESTING_GMAIL_SMTP_IDENTITY_IP:?set the approved private Identity address}
+    extra_hosts:
+      - "smtp.gmail.com:${TESTING_GMAIL_SMTP_ADAPTER_IP:?set the approved private adapter address}"
+    environment:
+      roomscanner.identity.mail.enabled: "false"
+      ROOMSCANNER_IDENTITY_MAIL_ENABLED: "false"
+      roomscanner.identity.mail.host: "smtp.gmail.com"
+      ROOMSCANNER_IDENTITY_MAIL_HOST: "smtp.gmail.com"
+      roomscanner.identity.mail.port: "587"
+      ROOMSCANNER_IDENTITY_MAIL_PORT: "587"
+networks:
+  gmail-smtp:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${TESTING_GMAIL_SMTP_BRIDGE_SUBNET:?set the approved private bridge subnet}
+          gateway: ${TESTING_GMAIL_SMTP_ADAPTER_IP:?set the approved private adapter address}

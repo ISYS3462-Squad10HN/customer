@@ -81,9 +81,9 @@ class RealDocker(unittest.TestCase):
         record, manifest, parts = self.build("v0.0.1", "ok")
         archive = apply.save_image(io.BytesIO(b"".join(parts)), manifest, record, self.root / "first.tar")
         self.server.docker.load(archive, record)
-        # The built-in network still works when Docker's address pools are used up.
+        # Match the named application network used by the Production web placement.
         self.compose.write_text(f"services:\n  web:\n    image: {apply.reference(record)}\n"
-                                "    network_mode: bridge\n    init: true\n")
+                                "    networks: [edge]\n    init: true\nnetworks:\n  edge: {}\n")
         (self.root / "deployed/web.json").write_text(json.dumps(record))
         docker("compose", "-p", self.project, "-f", str(self.compose), "up", "-d", "--pull", "never")
 

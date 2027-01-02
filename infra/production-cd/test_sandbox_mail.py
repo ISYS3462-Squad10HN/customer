@@ -221,6 +221,21 @@ class SetupReadinessTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Identity JVM command"):
                     ready.check_layout(network, identity)
 
+    def test_sandbox_refuses_ordinary_smtp_authentication_even_when_disabled(self):
+        for name in ("ROOMSCANNER_IDENTITY_MAIL_USERNAME", "ROOMSCANNER_IDENTITY_MAIL_PASSWORD",
+                     "roomscanner.identity.mail.username", "roomscanner.identity.mail.password",
+                     "ROOMSCANNER.IDENTITY.MAIL.USERNAME", "roomscanner_identity_mail_password"):
+            for value in ("fixture-not-a-secret", ""):
+                for allow_enabled in (False, True):
+                    with self.subTest(name=name, preflight=allow_enabled):
+                        network, identity = self.layout()
+                        identity["Config"]["Env"].append(name + "=" + value)
+                        if allow_enabled:
+                            identity["Config"]["Env"][0] = "roomscanner.identity.mail.enabled=true"
+                        with self.assertRaisesRegex(RuntimeError, "sandbox SMTP authentication must be absent") as seen:
+                            ready.check_layout(network, identity, allow_enabled=allow_enabled)
+                        self.assertNotIn("fixture-not-a-secret", str(seen.exception))
+
     def test_running_identity_must_use_the_expected_jvm_truststore(self):
         options = self.JVM_OPTIONS
         invalid = ([],
