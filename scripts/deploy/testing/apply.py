@@ -802,10 +802,10 @@ class Stack:
             }
         return {"services": services}
 
-    def use_images(self, images, changed, provider=False, *, rehearsal_mutation=None, reconcile_fixture=True):
+    def use_images(self, images, changed, provider=False, *, rehearsal_mutation=None, refresh_provider=True):
         # The ordinary path keeps its existing behavior. Only the already
         # authenticated rehearsal supplies the durable per-unit observer.
-        need(reconcile_fixture or rehearsal_mutation is not None, "fixture reconciliation cannot be suppressed")
+        need(refresh_provider or rehearsal_mutation is not None, "fixture reconciliation cannot be suppressed")
         overlay = self.image_overlay(images, provider)
         for unit, image in images.items():
             run(*DOCKER, "image", "tag", image, overlay["services"][unit]["image"])
@@ -813,7 +813,7 @@ class Stack:
             self.compose("rm", "--stop", "--force", PROVIDER, overlay=True)
         atomic_json(self.overlay, overlay)
         if provider:
-            if reconcile_fixture:
+            if refresh_provider:
                 if rehearsal_mutation is not None:
                     rehearsal_mutation(PROVIDER, False)
                 self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",

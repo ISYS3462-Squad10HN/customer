@@ -232,19 +232,39 @@ class GuestRuntime:
         store.need(set(hashes) == expected_units, "incomplete effective Compose service hashes")
         return hashes
 
-    def _configuration_unit(self, checkpoint, config, unit, expected, data, *, allow_stopped=False):
+    @staticmethod
+    def _stable_flags(state):
+        return not any(state.get(flag, False) for flag in ("Dead", "Paused", "Restarting"))
+
+    def _configuration_unit(self, checkpoint, config, unit, expected, data, *,
+                            allow_stopped=False, failed_candidate=False):
         labels = data["Config"]["Labels"] or {}
         store.need(labels.get("com.docker.compose.config-hash") == expected,
                    "running service configuration differs from enrolled revision")
         mapped_unit = self.api.DISCOVERY if unit == self.api.PROVIDER else unit
         state = data["State"]
         if mapped_unit in checkpoint["images"]:
+            running = (state.get("Running") is True and state.get("Status") == "running" and
+                       state.get("OOMKilled") is False and self._stable_flags(state) and
+                       data["RestartCount"] == 0)
+            stopped = (allow_stopped and state.get("Running") is False and
+                       state.get("Status") in ("created", "exited") and state.get("OOMKilled") is False and
+                       self._stable_flags(state) and data["RestartCount"] == 0)
+            # Exact candidate images may genuinely have failed. Recovery
+            # replaces those scoped images, never certifies them as healthy.
             store.need(data["Image"] == checkpoint["images"][mapped_unit] and
                        labels.get("org.opencontainers.image.source") == self.api.REPOSITORY and
                        labels.get("org.opencontainers.image.revision") == checkpoint["source_revisions"][mapped_unit] and
-                       (allow_stopped or (state["Running"] is True and state["Status"] == "running" and
-                       state["OOMKilled"] is False and data["RestartCount"] == 0)),
+                       (running or stopped or (failed_candidate and type(state.get("Running")) is bool)),
                        "running rehearsal image, provenance or state changed during configuration verification")
+        elif unit in ("kafka-tls", "kafka-init"):
+            store.need(state.get("Running") is False and state.get("Status") == "exited" and
+                       state.get("ExitCode") == 0 and self._stable_flags(state),
+                       "unexpected bootstrap state during rehearsal recovery")
+        else:
+            store.need(state.get("Running") is True and state.get("Status") == "running" and
+                       state.get("OOMKilled") is False and self._stable_flags(state),
+                       "unrelated service stopped during rehearsal recovery")
         # A service config hash binds mount paths, not the bytes inside a
         # bind-mounted file. Compare controlled file mounts and, when running,
         # their contents without exposing values.
@@ -259,7 +279,7 @@ class GuestRuntime:
                        matches[0].get("Source") == source and matches[0].get("RW") is False and
                        volume.get("read_only") is True and store.valid_text(store.DIGEST, data.get("Id")),
                        "running controlled configuration mount differs")
-            if allow_stopped and state["Running"] is False:
+            if (allow_stopped or failed_candidate) and state["Running"] is False:
                 # The approved failed replacement may not be executable.
                 # Mounted source must still have the enrolled host digest;
                 # the complete restored runtime will recheck content.
@@ -337,7 +357,7 @@ class GuestRuntime:
         # A stopped old/new-baseline image looks identical after an unrelated
         # failure and interrupted replacement. Only this consumed decision's
         # still-pending exact unit operation can establish ownership.
-        store.need(self._owns_mutation(record, unit) and
+        store.need(self._owns_mutation(record, unit) and self._stable_flags(state) and
                    state["Status"] in ("created", "exited") and state["OOMKilled"] is False and
                    data["RestartCount"] == 0,
                    "stopped baseline is not a verified transaction-owned intermediate")
@@ -399,7 +419,8 @@ class GuestRuntime:
             else:
                 store.need(unit in units and actual == candidate["images"][unit],
                            "runtime image outside approved rehearsal pair")
-                self._configuration_unit(candidate, config, unit, candidate_hashes[unit], data, allow_stopped=True)
+                self._image(actual, unit, candidate)
+                self._configuration_unit(candidate, config, unit, candidate_hashes[unit], data, failed_candidate=True)
                 changed.append(unit)
         # Compose persists the new overlay and may recreate the fixture before
         # the first client replacement. The still-active application IDs alone
@@ -419,10 +440,11 @@ class GuestRuntime:
                                          allow_stopped=stopped)
                 fixture_changed = stopped
             else:
-                store.need(fixture["Image"] == candidate["images"][self.api.DISCOVERY],
+                store.need(self.api.DISCOVERY in units and fixture["Image"] == candidate["images"][self.api.DISCOVERY],
                            "fixture image outside approved rehearsal pair")
+                self._image(fixture["Image"], self.api.DISCOVERY, candidate)
                 self._configuration_unit(candidate, config, self.api.PROVIDER, candidate_hashes[self.api.PROVIDER],
-                                         fixture, allow_stopped=True)
+                                         fixture, failed_candidate=True)
                 fixture_changed = True
         else:
             self.stack.verify_restored_mode(baseline["images"], False)
@@ -442,7 +464,7 @@ class GuestRuntime:
         # and require explicit disposition of the unsuccessful rehearsal.
         self.stack.use_images(baseline["images"], sorted(changed), baseline["fixture"],
                               rehearsal_mutation=self._mutation_hook("baseline"),
-                              reconcile_fixture=fixture_changed)
+                              refresh_provider=fixture_changed)
 
 
 def run_operator(operation, api, stack, target, state_file, journal_file, enrollment, require_exclusive):

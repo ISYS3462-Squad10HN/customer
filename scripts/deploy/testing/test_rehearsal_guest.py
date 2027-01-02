@@ -31,13 +31,13 @@ class RecoveryModel:
         real = STACK_IMPL(directory, state_dir, engagement=False)
         stack.overlay = state_dir / "images.json"
         stack.image_overlay.side_effect = real.image_overlay
-        self.config = {"services": {unit: {} for unit in set(deploy.PORTS) | {"nginx"}}}
+        self.config = {"services": {unit: {} for unit in set(deploy.PORTS) | {"nginx", "kafka-init", "kafka-tls"}}}
         self.overlays = {side: real.image_overlay(PAIR[side]["images"], True) for side in ("baseline", "candidate")}
         self.containers = {}
         self.updates = []
         self.interrupt = None
         self.write_overlay(stack.overlay, self.overlays[current])
-        for unit in set(deploy.PORTS) | {deploy.PROVIDER, "nginx"}:
+        for unit in set(self.config["services"]) | {deploy.PROVIDER}:
             self.set_container(unit, running)
         stack.inspect.side_effect = self.inspect
         stack.compose.side_effect = self.compose
@@ -59,6 +59,8 @@ class RecoveryModel:
             "com.docker.compose.config-hash": self.digest(self.overlays[side], unit)}},
             "State": {"Status": "running", "Running": True, "OOMKilled": False},
             "RestartCount": 0, "Mounts": []}
+        if unit in ("kafka-tls", "kafka-init"):
+            data["State"].update(Status="exited", Running=False, ExitCode=0)
         mapped = deploy.DISCOVERY if unit == deploy.PROVIDER else unit
         if mapped in PAIR[side]["images"]:
             data["Image"] = PAIR[side]["images"][mapped]
@@ -456,6 +458,16 @@ class EntryTests(unittest.TestCase):
                 model.stop_container("identity-service")
             elif drift == "outside-stopped":
                 model.stop_container("service-registry")
+            elif drift == "support-stopped":
+                model.stop_container("nginx")
+            elif drift == "bootstrap-failed":
+                model.containers["kafka-init"]["State"]["ExitCode"] = 1
+            elif drift == "stopped-dead":
+                model.containers["identity-service"]["State"]["Dead"] = True
+            elif drift == "stopped-paused":
+                model.containers["identity-service"]["State"]["Paused"] = True
+            elif drift == "stopped-restarting":
+                model.containers["identity-service"]["State"]["Restarting"] = True
             elif drift == "unapproved-removed":
                 del model.containers["identity-service"]
             elif drift == "unapproved-fixture-removed":
@@ -494,7 +506,7 @@ class EntryTests(unittest.TestCase):
                                                 "forward-client-removed", "forward-fixture-removed",
                                                 "before-marker-completion", "after-marker-completion")
             self.stack.use_images.assert_called_with(PAIR["baseline"]["images"], expected_clients, True,
-                                                     rehearsal_mutation=ANY, reconcile_fixture=expected_fixture)
+                                                     rehearsal_mutation=ANY, refresh_provider=expected_fixture)
             self.assertEqual({unit for unit, side in model.updates[len(before):] if side == "baseline"},
                              set(expected_clients) | ({deploy.PROVIDER} if expected_fixture else set()))
             for unit in [*deploy.PORTS, deploy.PROVIDER]:
@@ -563,6 +575,21 @@ class EntryTests(unittest.TestCase):
 
     def test_entry_recovery_refuses_outside_scope_stopped(self):
         self.exercise_interrupted_overlay("forward-client-stop", drift="outside-stopped")
+
+    def test_entry_refuses_stopped_unrelated_support_service(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="support-stopped")
+
+    def test_entry_refuses_failed_unrelated_bootstrap(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="bootstrap-failed")
+
+    def test_entry_refuses_dead_marked_baseline(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-dead")
+
+    def test_entry_refuses_paused_marked_baseline(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-paused")
+
+    def test_entry_refuses_restarting_marked_baseline(self):
+        self.exercise_interrupted_overlay("forward-client-stop", drift="stopped-restarting")
 
     def test_entry_recovery_refuses_in_scope_removed_without_durable_mutation(self):
         self.exercise_interrupted_overlay("overlay", drift="unapproved-removed")
@@ -705,7 +732,7 @@ class RuntimeTests(unittest.TestCase):
         model = self.restoration_model(current="candidate", running="candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True,
-                                                      rehearsal_mutation=ANY, reconcile_fixture=True)
+                                                      rehearsal_mutation=ANY, refresh_provider=True)
         self.assertEqual(self.state.read_bytes(), self.original)
         self.stack.use_images.reset_mock()
         model.containers["commerce-service"]["Image"] = "sha256:" + "e" * 64
@@ -733,7 +760,7 @@ class RuntimeTests(unittest.TestCase):
         self.enrollment.ledger.pending.return_value["pending_mutations"] = {"discovery-service": "candidate"}
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["discovery-service"], True,
-                                                      rehearsal_mutation=ANY, reconcile_fixture=False)
+                                                      rehearsal_mutation=ANY, refresh_provider=False)
         self.stack.use_images.reset_mock()
         real_stack = deploy.Stack(self.root, self.root, engagement=False)
         real_stack.compose = Mock(return_value="")
@@ -775,7 +802,7 @@ class RuntimeTests(unittest.TestCase):
         model.containers["identity-service"]["Mounts"][0]["RW"] = False
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], ["identity-service"], True,
-                                                      rehearsal_mutation=ANY, reconcile_fixture=False)
+                                                      rehearsal_mutation=ANY, refresh_provider=False)
         self.api.run.assert_not_called()  # No exec into stopped container.
 
     def test_unrelated_overlay_or_runtime_configuration_prevents_even_partial_recovery(self):
@@ -807,12 +834,54 @@ class RuntimeTests(unittest.TestCase):
             self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_not_called()
 
+    def test_stopped_recovery_rejects_unrelated_or_ambiguous_containers(self):
+        model = self.restoration_model(current="candidate")
+        self.enrollment.ledger.pending.return_value["pending_mutations"] = {
+            "identity-service": "candidate", deploy.PROVIDER: "candidate"}
+        cases = (
+            ("web", {"Status": "exited", "Running": False}, 0),
+            ("identity-service", {"Status": "dead", "Running": False}, 0),
+            ("identity-service", {"Status": "exited", "Running": False, "OOMKilled": True}, 0),
+            ("identity-service", {"Status": "exited", "Running": False}, 1),
+            (deploy.PROVIDER, {"Status": "paused", "Running": True, "Paused": True}, 0),
+        )
+        for unit, state, restarts in cases:
+            with self.subTest(unit=unit, state=state, restarts=restarts):
+                model.set_container(unit, "baseline")
+                data = model.containers[unit]
+                data["State"].update(state)
+                data["RestartCount"] = restarts
+                with self.assertRaises(store.Held):
+                    self.runtime.restore_baseline(PAIR, SCOPE)
+                self.stack.use_images.assert_not_called()
+                model.set_container(unit, "baseline")
+
+    def test_failed_exact_candidate_can_still_be_replaced_and_locally_verified(self):
+        model = self.restoration_model(current="candidate", running="candidate")
+        for unit in ("identity-service", deploy.PROVIDER):
+            data = model.containers[unit]
+            data["State"].update(Status="exited", Running=False, OOMKilled=True)
+            data["RestartCount"] = 2
+        self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], SCOPE, True,
+                                                      rehearsal_mutation=ANY, refresh_provider=True)
+        for unit in ("identity-service", deploy.DISCOVERY):
+            self.runtime._image.assert_any_call(PAIR["candidate"]["images"][unit], unit, PAIR["candidate"])
+        self.stack.use_images.reset_mock()
+        def refuse_candidate(image, unit, checkpoint, **kwargs):
+            if checkpoint == PAIR["candidate"]:
+                raise store.Held("synthetic candidate local image metadata mismatch")
+        self.runtime._image.side_effect = refuse_candidate
+        with self.assertRaisesRegex(store.Held, "candidate local image metadata mismatch"):
+            self.runtime.restore_baseline(PAIR, SCOPE)
+        self.stack.use_images.assert_not_called()
+
     def test_baseline_overlay_candidate_fixture_is_recoverable_without_recreating_clients(self):
         model = self.restoration_model(current="baseline")
         model.set_container(deploy.PROVIDER, "candidate")
         self.runtime.restore_baseline(PAIR, SCOPE)
         self.stack.use_images.assert_called_once_with(PAIR["baseline"]["images"], [], True,
-                                                      rehearsal_mutation=ANY, reconcile_fixture=True)
+                                                      rehearsal_mutation=ANY, refresh_provider=True)
 
     def test_missing_or_changed_durable_intent_after_recovery_preflight_prevents_restoration(self):
         self.restoration_model(current="candidate")
