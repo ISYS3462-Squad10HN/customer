@@ -165,3 +165,69 @@ test('transition guard refuses any unrelated, signed-image, route, or mail enabl
     assert.notEqual(validate(scope, staleBefore, staleAfter, approved).status, 0);
   }
 });
+
+
+test('unchanged Spring alias or configuration carriers cannot invalidate disabled normal source proof', () => {
+  for (const [scope, approved] of [['testing', testing], ['production', backendA]]) {
+    const { base, overlay } = scopes[scope];
+    const settings = values(scope, approved);
+    const before = model(scope, base, settings);
+    const staged = model(scope, [...base, overlay], settings);
+    // An override present *before* the transition must not evade exact
+    // before/after equality. These are synthetic model values only.
+    const aliases = [
+      ['spring.application.json', '{"roomscanner":{"identity":{"mail":{"enabled":true}}}}'],
+      ['SPRING_APPLICATION_JSON', ''],
+      ['Spring.Application.Json', '{}'],
+      ['spring_application_json', '{}'],
+      ['roomscanner_identity_mail_enabled', 'true'],
+      ['ROOMSCANNER.IDENTITY.MAIL.ENABLED', 'true'],
+      ['ROOMSCANNER_IDENTITY_MAILENABLED', 'true'],
+      ['RoomScanner.Identity.Mail.Enabled', 'false'],
+      ['roomscanner_identity_mail_host', 'other.example.invalid'],
+      ['roomscanner_identity_mail_port', '1234'],
+      ['roomscanner_identity_sandbox_only', 'true'],
+      ['ROOMSCANNER_IDENTITY_SANDBOXONLY', 'true'],
+      ['roomscanner.identity.sandboxonly', 'true'],
+      ['ROOMSCANNER_IDENTITY_SANDBOX_EMAILS', 'fixture@example.invalid'],
+      ['SPRING_CONFIG_ADDITIONAL_LOCATION', 'file:/synthetic/config.yml'],
+      ['spring.config.import', 'optional:file:/synthetic/config.yml'],
+      ['spring_config_location', 'file:/synthetic/'],
+      ['spring.profiles.include', 'other-fixture'],
+      ['spring.profiles.active', 'other-fixture'],
+      ['spring.cloud.bootstrap.enabled', 'true'],
+      ['JAVA_TOOL_OPTIONS', '-Dspring.application.json={}'],
+      ['JDK_JAVA_OPTIONS', '-Droomscanner.identity.mail.enabled=true'],
+      ['_JAVA_OPTIONS', '@fixture-options'],
+      ['java_tool_options', '-Xmx256m'],
+    ];
+    for (const [key, value] of aliases) {
+      const prior = structuredClone(before), next = structuredClone(staged);
+      prior.services['identity-service'].environment[key] = value;
+      next.services['identity-service'].environment[key] = value;
+      assert.notEqual(validate(scope, prior, next, approved).status, 0, key);
+    }
+    for (const override of [
+      identity => { identity.command = ['--spring.application.json={}']; },
+      identity => { identity.entrypoint = ['synthetic-entrypoint']; },
+      identity => { identity.working_dir = '/synthetic'; },
+      identity => { identity.volumes.push({ type: 'bind', target: '/app/config', source: '/synthetic', read_only: true }); },
+      identity => { identity.configs = [{ source: 'synthetic', target: '/app/application.yml' }]; },
+    ]) {
+      const prior = structuredClone(before), next = structuredClone(staged);
+      override(prior.services['identity-service']); override(next.services['identity-service']);
+      assert.notEqual(validate(scope, prior, next, approved).status, 0);
+    }
+    // Ordinary sender/portal origins, unrelated standard Spring settings
+    // and reviewed Java memory tuning remain unchanged and admissible.
+    for (const candidate of [before, staged]) {
+      Object.assign(candidate.services['identity-service'].environment, {
+        'roomscanner.identity.mail.portal-origin': 'https://portal.example.invalid',
+        'roomscanner.identity.mail.client-hostname': 'mail.example.invalid',
+        SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: '3000',
+        JAVA_TOOL_OPTIONS: '-Xms24m -Xmx256m -XX:+UseSerialGC -XX:ActiveProcessorCount=1',
+      });
+    }
+    assert.equal(validate(scope, before, staged, approved).status, 0);
+  }
+});

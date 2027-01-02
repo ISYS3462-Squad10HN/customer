@@ -6,6 +6,7 @@ Models and approved synthetic/private inputs arrive over stdin, never logged.
 from copy import deepcopy
 import ipaddress
 import json
+import re
 import sys
 
 HOST = "smtp.gmail.com"
@@ -13,7 +14,6 @@ PORT = "587"
 INTERFACE = "eth5"
 NETWORKS = {"testing": "gmail-smtp", "production": "gmail-smtp-production"}
 SYNTHETIC_NETWORKS = {"rs508-mail", "rs508-prod-mail"}
-SYNTHETIC_TRUSTSTORE = "/etc/roomscanner/mail/ca.p12"
 PRIVATE = tuple(ipaddress.IPv4Network(value) for value in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 SETTINGS = {
@@ -53,28 +53,67 @@ def _hostname(mapping):
     return mapping.split("=", 1)[0].split(":", 1)[0].rstrip(".").lower()
 
 
+def _property_name(key):
+    # Spring's relaxed and system-environment resolution use separator/case
+    # variants (including removal of a hyphen). Reject ambiguous spellings
+    # rather than attempting to reproduce its complete precedence algorithm.
+    need(isinstance(key, str))
+    return re.sub(r"[^a-z0-9]", "", key.lower())
+
+
+CONTROLLED_KEYS = frozenset((*SETTINGS, "roomscanner.identity.sandbox-only",
+                            "ROOMSCANNER_IDENTITY_SANDBOX_ONLY"))
+CONTROLLED_NAMES = {_property_name(key) for key in CONTROLLED_KEYS}
+PROFILE_ALIASES = {"SPRING_PROFILES_ACTIVE", "spring.profiles.active"}
+JVM_ALIASES = {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS"}
+JVM_NAMES = {_property_name(key) for key in JVM_ALIASES}
+# The reviewed images run the normal Java entrypoint. Preserve ordinary heap,
+# GC and CPU tuning, but not opaque arguments, external argument files, agents,
+# config properties, or custom startup commands in a disabled-stage proof.
+JVM_TUNING = re.compile(
+    r"(?:-Xm[sx][0-9]+[kKmMgG]?|-XX:MaxRAMPercentage=[0-9]+(?:\.[0-9]+)?|"
+    r"-XX:\+UseSerialGC|-XX:ActiveProcessorCount=[0-9]+|"
+    r"-XX:TieredStopAtLevel=[0-9]+|-XX:ReservedCodeCacheSize=[0-9]+[kKmMgG]?)"
+)
+CONFIG_CARRIERS = (
+    "springapplicationjson", "springconfig", "springcloudconfig",
+    "springcloudbootstrap", "springmainsources", "springmainenvironmentprefix",
+    "loaderpath", "loaderhome", "loaderconfig", "loaderargs", "loadermain",
+)
+DISABLED_FLAGS = {"roomscanneridentitymailenabled", "roomscanneridentitysandboxonly"}
+
+
 def _ordinary(config):
     identity = config["services"]["identity-service"]
     env = identity["environment"]
     need(isinstance(env, dict) and not identity.get("network_mode"))
     need(not (set(config["networks"]) & SYNTHETIC_NETWORKS) and
          not (set(identity["networks"]) & SYNTHETIC_NETWORKS))
-    for key in ("roomscanner.identity.sandbox-only", "ROOMSCANNER_IDENTITY_SANDBOX_ONLY",
-                "roomscanner.identity.mail.enabled", "ROOMSCANNER_IDENTITY_MAIL_ENABLED"):
-        need(str(env.get(key, "false")).lower() == "false")
-    need(not env.get("SPRING_APPLICATION_JSON"))
-    # Keep the reviewed primary discovery interface. Neither command nor JVM
-    # options may override the disabled mail or ordinary/synthetic selection.
+    for key, value in env.items():
+        name = _property_name(key)
+        if name in CONTROLLED_NAMES:
+            need(key in CONTROLLED_KEYS)
+            if name in DISABLED_FLAGS:
+                need(isinstance(value, str) and value.lower() == "false")
+        if name.startswith(("roomscanneridentitysandboxkey", "roomscanneridentitysandboxemails")):
+            need(value in (None, ""))
+        need(not name.startswith(CONFIG_CARRIERS))
+        if name.startswith("springprofiles"):
+            need(key in PROFILE_ALIASES and value in ("local", "default"))
+        if name in JVM_NAMES:
+            need(key in JVM_ALIASES and isinstance(value, str) and
+                 all(JVM_TUNING.fullmatch(arg) for arg in value.split()))
+        if name == "springcloudinetutilsignoredinterfaces":
+            need(key == "SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES")
     need(env.get("SPRING_CLOUD_INETUTILS_IGNOREDINTERFACES") == "eth[1-9][0-9]*")
-    for value in (identity.get("command"), identity.get("entrypoint"), env.get("JAVA_TOOL_OPTIONS"),
-                  env.get("JDK_JAVA_OPTIONS"), env.get("_JAVA_OPTIONS")):
-        rendered = str(value).lower()
-        need(not any(fragment in rendered for fragment in ("roomscanner.identity.mail",
-                 "roomscanner_identity_mail", "roomscanner.identity.sandbox-only",
-                 "roomscanner_identity_sandbox_only", SYNTHETIC_TRUSTSTORE)))
-    need(not any(volume.get("target") == SYNTHETIC_TRUSTSTORE for volume in identity.get("volumes", [])))
+    # Do not infer the effect of another application entrypoint or opaque
+    # configuration mounts. The ordinary reviewed model uses the image's
+    # fixed entrypoint and its one read-only Kafka CA location.
+    need(all(identity.get(key) is None for key in ("command", "entrypoint", "working_dir")))
+    need(not any(identity.get(key) for key in ("configs", "secrets", "volumes_from", "post_start", "pre_stop")))
+    for volume in identity.get("volumes", []):
+        need(volume.get("target") == "/etc/roomscanner/kafka-tls" and volume.get("read_only") is True)
     return identity
-
 
 def validate_transition(before, after, scope, approved):
     """Permit only the exact normal-mode *disabled* Identity overlay delta."""
