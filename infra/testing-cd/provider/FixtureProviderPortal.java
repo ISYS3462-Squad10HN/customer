@@ -209,8 +209,13 @@ final class FixtureProviderPortal implements FixtureResponder {
             : Stream.ofNullable(TestingCatalogue.market(FixtureMarkets.get(request.cityCode())));
     var offers = markets.flatMap(market -> offers(request, market)).toList();
     var rooms = offers.stream().flatMap(offer -> offer.rooms().stream()).toList();
-    if (offers.isEmpty() || (request.roomId() != null && rooms.isEmpty()))
-      return roomsReply("NOT_FOUND", request, List.of());
+    if (offers.isEmpty() || (request.roomId() != null && rooms.isEmpty())) {
+      var notFound = roomsReply("NOT_FOUND", request, List.of());
+      notFound.put(
+          "error",
+          Map.of("errorCode", "ERR_ROOM_NOT_FOUND", "message", "Provider or room not found."));
+      return notFound;
+    }
     var reply = roomsReply("SUCCESS", request, rooms);
     reply.put("providerName", offers.getFirst().providerName());
     reply.put("category", offers.getFirst().category());
@@ -335,7 +340,7 @@ final class FixtureProviderPortal implements FixtureResponder {
       LocalDate checkInDate,
       LocalDate checkOutDate,
       Integer roomQuantity) {
-    // cityCode is optional here: CP sends it, but the published schema lacks it until API #22.
+    // The published cityCode is optional; scoped lookups preserve it on the reply.
     boolean isValid() {
       return providerId != null
           && isValidStay(checkInDate, checkOutDate)
