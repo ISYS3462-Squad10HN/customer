@@ -698,18 +698,28 @@ test('detail and edit loaders call only the owned read and catalogue; creation c
   const route = ReviewsRoute(props) as View;
   const child = route.props.children as View;
   let load!: (signal: AbortSignal) => Promise<unknown>;
+  const detailLoads: Array<(signal: AbortSignal) => Promise<unknown>> = [];
   vi.mocked(useReviewRead).mockImplementation((fn) => {
-    load = fn;
+    detailLoads.push(fn);
     return { loading: true, retry: vi.fn() };
   });
   const owned = driver(() => invoke(child));
   owned.render();
-  await load(new AbortController().signal);
+  expect(detailLoads).toHaveLength(2);
+  await expect(detailLoads[0]!(new AbortController().signal)).resolves.toEqual(
+    sampleReview,
+  );
   expect(runtime.service.get).toHaveBeenCalledWith(
     reviewId,
     expect.any(AbortSignal),
   );
+  expect(runtime.service.options).not.toHaveBeenCalled();
+  await expect(detailLoads[1]!(new AbortController().signal)).resolves.toEqual(
+    feedbackOptions,
+  );
   expect(runtime.service.options).toHaveBeenCalledOnce();
+  expect(runtime.service.get).toHaveBeenCalledOnce();
+  expect(runtime.eligibility).not.toHaveBeenCalled();
   const editor = (
     ReviewsRoute({ ...props, href: `/trips/${eligibleBooking}/review` }) as View
   ).props.children as View;

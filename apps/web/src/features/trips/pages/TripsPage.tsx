@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react';
 import { setBadge } from '../../../shared/headless/navBadges';
-import type { BookingGroup } from '../model/booking.types';
+import { bookingGroups, type BookingGroup } from '../model/booking.types';
 import type { BookingService } from '../services/bookingService';
 import { groupLabels } from '../model/bookingStatus';
 import { useTrips } from '../hooks/useTrips';
@@ -58,12 +58,16 @@ function GroupBookings({
   onOpen,
   onUnauthorized,
   memory,
+  subscribe,
+  isCurrent,
 }: {
   group: BookingGroup;
   service: BookingService;
   onOpen: (id: string) => void;
   onUnauthorized: () => void;
   memory?: TripsMemory;
+  subscribe?: (invalidate: () => void) => () => void;
+  isCurrent?: () => boolean;
 }) {
   const {
     items,
@@ -79,8 +83,42 @@ function GroupBookings({
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useRef<HTMLElement>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const refreshControl = useRef<HTMLButtonElement>(null);
   const pendingFrom = useRef<number | null>(null);
   const detachedWithFocus = useRef(false);
+  const latestRefresh = useRef(refresh);
+  useLayoutEffect(() => {
+    latestRefresh.current = refresh;
+  }, [refresh]);
+  // An authorized inbox update is only a hint, not a booking outcome.
+  // Discard saved group pages and re-read the selected group with its owner.
+  useEffect(() => {
+    if (!subscribe || !isCurrent) return;
+    let timer: number | undefined;
+    const stop = subscribe(() => {
+      if (!isCurrent()) return;
+      bookingGroups.forEach((candidate) => memory?.forget(candidate));
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!isCurrent()) return;
+        pendingFrom.current = null;
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          section.current?.contains(active) &&
+          active.matches('button, a[href]') &&
+          active !== refreshControl.current
+        )
+          heading.current?.focus();
+        latestRefresh.current();
+      }, 500);
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, [subscribe, isCurrent, memory]);
   const bindMore = useCallback((control: HTMLButtonElement | null) => {
     // Ref detachment runs before React removes the terminal paging button.
     // Remember its focus so the following layout effect can reach the new row.
@@ -126,6 +164,7 @@ function GroupBookings({
           {groupLabels[group]}
         </h2>
         <button
+          ref={refreshControl}
           className="rs-button"
           type="button"
           aria-disabled={loading && !loadingMore}
@@ -218,6 +257,8 @@ type TripsPageProps = {
   stayTheme?: boolean;
   // A non-secret per-login identity, never a JWE or refresh token.
   sessionKey?: string;
+  subscribe?: (invalidate: () => void) => () => void;
+  isCurrent?: () => boolean;
 };
 
 /** SCAFFOLD [Phong / mpe1903] mount only while signed in, supply session identity
@@ -230,6 +271,8 @@ export function TripsPage({
   onBookingOpen,
   requestFocus,
   stayTheme,
+  subscribe,
+  isCurrent,
 }: TripsPageProps) {
   const [previous, setScope] = useState<TripsScope>({
     service,
@@ -249,6 +292,8 @@ export function TripsPage({
       requestFocus={requestFocus}
       sessionKey={sessionKey}
       stayTheme={stayTheme}
+      subscribe={subscribe}
+      isCurrent={isCurrent}
     />
   );
 }
@@ -260,6 +305,8 @@ function TripsSession({
   requestFocus,
   sessionKey,
   stayTheme,
+  subscribe,
+  isCurrent,
 }: TripsPageProps) {
   const memory = useTripsMemory(service, sessionKey);
   const [group, setGroup] = useState<BookingGroup>(
@@ -347,6 +394,8 @@ function TripsSession({
             onOpen={open}
             onUnauthorized={onUnauthorized}
             memory={memory}
+            subscribe={subscribe}
+            isCurrent={isCurrent}
           />
           <RecentOrderUpdates
             service={service}

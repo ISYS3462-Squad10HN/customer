@@ -16,6 +16,8 @@ type TripsRouteProps = PortalPageProps & {
   sessionKey: string;
   renderReviewEntry?: (booking: Booking) => ReactNode;
   reviewRevision?: number;
+  subscribe?: (invalidate: () => void) => () => void;
+  isCurrent?: () => boolean;
 };
 
 /** Slots for #173's `trips` and `order` pages. The shell owns session access.
@@ -26,12 +28,16 @@ export function TripsListRoute({
   service,
   sessionKey,
   requestFocus,
+  subscribe,
+  isCurrent,
 }: TripsRouteProps) {
   return (
     <TripsPage
       service={service}
       sessionKey={sessionKey}
       requestFocus={requestFocus}
+      subscribe={subscribe}
+      isCurrent={isCurrent}
       stayTheme
       onBookingOpen={(id) => navigate(`/trips/${encodeURIComponent(id)}`)}
     />

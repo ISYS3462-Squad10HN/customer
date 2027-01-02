@@ -57,6 +57,9 @@ public final class RatingKafkaAdapter {
 
   public Optional<ProducerRecord<String, byte[]>> reply(ConsumerRecord<String, byte[]> record) {
     if (record == null || !REQUEST_TOPIC.equals(record.topic())) return Optional.empty();
+    // A reply must copy a valid PP provider key. Do not echo a null or arbitrarily large
+    // malformed key into the reply producer, where it could stop the listener on every replay.
+    if (!validProviderKey(record.key())) return Optional.empty();
     String correlation;
     try {
       correlation = header(record.headers(), "correlationId");
@@ -101,6 +104,10 @@ public final class RatingKafkaAdapter {
                   "Could not read all requested ratings; retry the batch."));
     }
     return response(record, correlation, result);
+  }
+
+  private static boolean validProviderKey(String key) {
+    return key != null && !key.isBlank() && key.codePointCount(0, key.length()) <= 64;
   }
 
   private List<String> providers(ConsumerRecord<String, byte[]> record)

@@ -78,9 +78,25 @@ export function TripDetails({
     booking.pmsBookingId == null &&
     booking.providerBookingId == null;
   const heading = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const closeControl = useRef<HTMLButtonElement>(null);
   const cancellation = useContext(TripCancellationContext);
   const hasActionOverride = useContext(TripActions) !== null;
   const refresh = () => focusBeforeRefresh(heading.current, retry);
+  // Background reads temporarily unmount owned details and actions. Keep
+  // focus on the persistent heading only when a focused control would vanish.
+  const backgroundRefresh = () => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      panel.current?.contains(active) &&
+      active !== closeControl.current &&
+      active.matches('button, a[href], input, select, textarea') &&
+      !active.closest('dialog[open]')
+    )
+      heading.current?.focus();
+    retry();
+  };
   // Celebrate only a confirmation a read has just shown, never a click or a receipt.
   const lastStatus = useRef<Booking['status']>(undefined);
   useEffect(() => {
@@ -103,12 +119,17 @@ export function TripDetails({
   }, [error, onUnauthorized]);
   // Only the retained status is busy while a read runs, so the heading stays live.
   return (
-    <section className="trips-panel" aria-label="Order details">
+    <section ref={panel} className="trips-panel" aria-label="Order details">
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
           Order details
         </h2>
-        <button type="button" className="rs-button" onClick={onClose}>
+        <button
+          ref={closeControl}
+          type="button"
+          className="rs-button"
+          onClick={onClose}
+        >
           Close details
         </button>
       </div>
@@ -215,7 +236,7 @@ export function TripDetails({
                   retained={retainedValue}
                   blocked={Boolean(error && !retainedValue)}
                   refresh={refresh}
-                  retry={retry}
+                  retry={backgroundRefresh}
                   focusHeading={() => heading.current?.focus()}
                 />
               )}

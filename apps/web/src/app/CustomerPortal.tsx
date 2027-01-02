@@ -105,6 +105,8 @@ export function Trips(props: PortalPageProps) {
         {...props}
         service={login.bookings}
         sessionKey={login.sessionKey}
+        subscribe={login.inboxSource?.subscribe}
+        isCurrent={login.isCurrent}
       />
     )
   );

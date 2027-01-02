@@ -234,11 +234,9 @@ test('list distinguishes empty, unavailable and incomplete reads; long excerpts 
   ).toContain('All reviews loaded');
 });
 test('owned detail uses typed review and catalogue data, rather than raw server HTML or raw feedback codes', () => {
-  vi.mocked(useReviewRead).mockReturnValue({
-    loading: false,
-    value: { review: sampleReview, options: feedbackOptions },
-    retry,
-  });
+  vi.mocked(useReviewRead)
+    .mockReturnValueOnce({ loading: false, value: sampleReview, retry })
+    .mockReturnValueOnce({ loading: false, value: feedbackOptions, retry });
   const markup = render(
     <ReviewsRoute href={`/account/reviews/${reviewId}`} navigate={navigate} />,
   );

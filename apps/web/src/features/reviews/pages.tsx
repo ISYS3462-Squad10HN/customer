@@ -326,17 +326,18 @@ function OwnedReview({
 }) {
   const { service } = useReviews();
   const load = useCallback(
-    async (signal: AbortSignal) => {
-      const [review, options] = await Promise.all([
-        service.get(id, signal),
-        service.options(signal),
-      ]);
-      return { review, options };
-    },
+    (signal: AbortSignal) => service.get(id, signal),
     [service, id],
   );
+  const loadOptions = useCallback(
+    (signal: AbortSignal) => service.options(signal),
+    [service],
+  );
   const result = useReviewRead(load);
-  const current = useAcknowledgedReview(id, result.value?.review);
+  // The public feedback catalogue supplies labels, not ownership or saved scores.
+  // Its failure must not prevent an authorized customer from viewing or removing a review.
+  const catalogue = useReviewRead(loadOptions);
+  const current = useAcknowledgedReview(id, result.value);
   const { heading } = current;
   return (
     <>
@@ -358,7 +359,26 @@ function OwnedReview({
       )}
       {result.value && current.review && !current.archived && (
         <div ref={current.content} className="review-content">
-          <ReviewBody options={result.value.options} review={current.review} />
+          <ReviewBody options={catalogue.value} review={current.review} />
+          {catalogue.loading && <p role="status">Loading feedback labels…</p>}
+          {catalogue.error && (
+            <div className="rs-status" role="status">
+              <p>
+                Feedback labels are temporarily unavailable. Your saved scores
+                and comment are still shown.
+              </p>
+              <button
+                className="rs-button"
+                type="button"
+                onClick={() => {
+                  heading.current?.focus();
+                  catalogue.retry();
+                }}
+              >
+                Retry feedback labels
+              </button>
+            </div>
+          )}
           <div className="review-actions">
             <ReviewLink href={`/account/reviews/${id}/edit`}>
               Edit review

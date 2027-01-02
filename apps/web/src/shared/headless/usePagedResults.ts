@@ -7,6 +7,8 @@ type Memory<T, Q> = {
   read(query: Q): Snapshot<T> | undefined;
   write(query: Q, page: Page<T>, seen: string[]): void;
   forget(query: Q): void;
+  // Optional request-generation fence for caches invalidated by external hints.
+  revision?(query: Q): number;
 };
 
 // The first copy owns its position and data. A final page may contain only repeats.
@@ -53,6 +55,7 @@ export function usePagedResults<T, Q extends string, E>(
   function first(saved?: Snapshot<T>, refreshFallback?: Page<T>) {
     return {
       options,
+      memoryRevision: memory?.revision?.(query),
       cursor: null as Cursor,
       previous: undefined as Page<T> | undefined,
       seen: saved?.seen ?? [],
@@ -62,7 +65,12 @@ export function usePagedResults<T, Q extends string, E>(
   }
 
   const [stored, setRequest] = useState(() => first(memory?.read(query)));
-  type Result = { request: typeof stored; page?: Page<T>; error?: E };
+  type Result = {
+    request: typeof stored;
+    page?: Page<T>;
+    error?: E;
+    memoryRevision?: number;
+  };
   const [result, setResult] = useState<Result | null>(null);
   // Never show another group or session's rows while the new effect starts.
   const request =
@@ -78,6 +86,12 @@ export function usePagedResults<T, Q extends string, E>(
     const controller = new AbortController();
     const { cursor, previous, seen, options: owner } = request;
     const { signal } = controller;
+    // An initial read starts a new snapshot, including StrictMode effect replay.
+    // A continuation must retain the generation of the page it appends to.
+    const memoryRevision =
+      cursor === null && !previous
+        ? owner.memory?.revision?.(owner.query)
+        : request.memoryRevision;
     async function read() {
       try {
         const incoming = await owner.load(cursor, signal);
@@ -90,12 +104,14 @@ export function usePagedResults<T, Q extends string, E>(
         );
         const page: Page<T> = { ...incoming, items };
         if (previous?.partial) page.partial = true;
-        owner.memory?.write(
-          owner.query,
-          page,
-          cursor === null ? seen : [...seen, cursor],
-        );
-        setResult({ request, page });
+        if (owner.memory?.revision?.(owner.query) === memoryRevision) {
+          owner.memory?.write(
+            owner.query,
+            page,
+            cursor === null ? seen : [...seen, cursor],
+          );
+        }
+        setResult({ request, page, memoryRevision });
       } catch (cause) {
         if (!signal.aborted)
           setResult({ request, error: owner.failure(cause) });
@@ -158,6 +174,7 @@ export function usePagedResults<T, Q extends string, E>(
       if (nextCursor === null) return;
       replace({
         options,
+        memoryRevision: current?.memoryRevision ?? request.memoryRevision,
         cursor: nextCursor,
         previous: page,
         saved: undefined,
