@@ -21,7 +21,7 @@ Run `npm run dev` in `apps/web` and open `/examples/graphics/` for the [logo com
 
 - Use the [standalone mark or horizontal wordmark](../../../public/brand/) at the original aspect ratio. The suffix describes the background. Use `-light` on white and `-dark` on deep teal. The SVG paths include the lettering and need no font. Use the mark at 16px for the tab and the wordmark at 32px for the header.
 - The Home link supplies the accessible name `RoomScanner home`. Leave its image alt empty and keep the visible keyboard outline and 44px minimum target. Forced colors use live text.
-- Import `TravelIcon` and `TravelIllustration` from [TravelGraphics](./TravelGraphics.tsx). Icons inherit the text color and use a 24-unit grid with rounded strokes. Choose `stay`, `place`, `luggage`, `sail`, `compass`, `ticket`, `inbox` or `account`. Always provide a text label for the action.
+- Import `TravelIcon` and `TravelIllustration` from [TravelGraphics](./TravelGraphics.tsx). Icons inherit the text color and use a 24-unit grid with rounded strokes. Choose `stay`, `place`, `luggage`, `sail`, `compass`, `ticket`, `inbox`, `account` or `signOut`. Always provide a text label for the action.
 - The static scenes use Home teal, coastal greens and warm sand. They have no behavior or accessible name. The feature supplies the message, live region where appropriate, and recovery action.
 
 ```tsx

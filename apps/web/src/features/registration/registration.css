@@ -231,48 +231,96 @@
   gap: 1.25rem;
 }
 
-.signup-group {
-  padding-block-start: 0.6rem;
-  border-block-start: 1px solid var(--rs-line);
-}
-
-.signup-group legend {
-  padding-inline-end: 0.65rem;
-  font-size: 0.9rem;
-  letter-spacing: 0.01em;
-}
-
-.signup-group__fields {
+.signup-progress {
   display: grid;
-  gap: 0.75rem 0.9rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
 }
 
-.registration--signup .registration__phone {
-  gap: inherit;
+.signup-progress > span {
+  block-size: 0.3rem;
+  border-radius: 1rem;
+  background: var(--rs-line);
 }
 
-.signup-group .registration__field > .registration__hint {
+.signup-progress > :is([data-state='done'], [data-state='now']) {
+  background: var(--rs-color-brand);
+}
+
+.signup-step legend {
+  margin-block-end: var(--rs-space-3);
+  font-size: 1.15rem;
+}
+
+.signup-step__count {
+  display: block;
+  font-size: var(--rs-text-small);
+  font-weight: 500;
+}
+
+.signup-step__fields {
+  display: grid;
+  gap: var(--rs-space-4);
+}
+
+.signup-step .registration__field > .registration__hint {
   order: 1;
 }
 
-.signup-group .registration__field > .registration__error {
+.signup-step .registration__field > .registration__error {
   order: 2;
 }
 
-@media (min-width: 36rem) {
-  .signup-group--personal .signup-group__fields,
-  .signup-group--password .signup-group__fields,
-  .registration--signup
-    .registration__phone:has(> .registration__field > .dial-code) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.signup-actions {
+  display: grid;
+  gap: var(--rs-space-3);
+}
+
+/* The main action comes first for the keyboard and stays at the end of the row. */
+@media (min-width: 26rem) {
+  .signup-actions:has(.signup-actions__back) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
 
-  .signup-group--personal .registration__field:first-child,
-  .registration--signup
-    .registration__phone:has(> :nth-child(3))
-    > :first-child {
-    grid-column: 1 / -1;
+  .signup-actions__back {
+    grid-area: 1 / 1;
   }
+
+  .signup-actions__back,
+  .signup-actions:has(.signup-actions__back) > .rs-button--primary {
+    grid-row: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .signup-progress > span {
+    transition: background var(--rs-motion-enter) var(--rs-ease);
+  }
+
+  .signup-step:not([hidden]) {
+    animation: signup-step var(--rs-motion-enter) var(--rs-ease);
+  }
+
+  @keyframes signup-step {
+    from {
+      opacity: 0.4;
+      transform: translateX(6px);
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .signup-progress > span {
+    border: 1px solid CanvasText;
+  }
+
+  .signup-progress > :is([data-state='done'], [data-state='now']) {
+    background: Highlight;
+  }
+}
+
+.registration-result > .registration {
+  margin-block-end: var(--rs-space-4);
 }
 
 .registration-result h1:focus-visible {

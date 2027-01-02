@@ -1,4 +1,5 @@
 import { waitMessage } from '../../shared/http';
+import { activationRequested } from './resendWait';
 import type {
   ActivationOutcome,
   RegistrationApi,
@@ -65,6 +66,7 @@ export function createRegistrationFlow(
       const outcome = await api.register(input);
       switch (outcome.kind) {
         case 'created':
+          activationRequested(input.email);
           store.set({
             status: 'created',
             email: input.email,
@@ -169,7 +171,11 @@ export type ResendFlow = Flow<ResendState> & {
 export function createResendFlow(
   api: Pick<RegistrationApi, 'resendActivation'>,
 ): ResendFlow {
-  return createEmailRequestFlow((email) => api.resendActivation(email));
+  return createEmailRequestFlow(async (email) => {
+    const outcome = await api.resendActivation(email);
+    if (outcome.kind === 'accepted') activationRequested(email);
+    return outcome;
+  });
 }
 
 /** Asks for an emailed link. Every valid email gets the same answer. */
