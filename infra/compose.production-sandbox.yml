@@ -18,6 +18,10 @@ services:
       JAVA_TOOL_OPTIONS: "-Xmx256m -Djavax.net.ssl.trustStore=/etc/roomscanner/mail/ca.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=PKCS12"
       roomscanner.identity.sandbox-only: "true"
       roomscanner.identity.sso.enabled: "false"
+      # A staged normal-mode client must not reach the isolated test-account container.
+      roomscanner.identity.sso.google.client-id: ""
+      roomscanner.identity.sso.google.client-secret: ""
+      roomscanner.identity.sso.google.redirect-uri: ""
       roomscanner.identity.sandbox-key: "${ROOMSCANNER_SANDBOX_REGISTRATION_KEY:-}"
       roomscanner.identity.sandbox-emails: "${ROOMSCANNER_SANDBOX_EMAILS:-}"
       SPRING_DATASOURCE_URL: "${ROOMSCANNER_SANDBOX_DIRECTORY_JDBC_URL:-}"
