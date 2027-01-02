@@ -22,6 +22,7 @@ class BrowserIdentityHeadersTest {
             "X-Token-Id",
             "X-Session-Expires-At",
             "X-Commerce-Gateway",
+            "X-Reviews-Gateway",
             "X-Event-Gateway",
             "X-Notification-Gateway");
     var request =

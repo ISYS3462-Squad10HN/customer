@@ -21,7 +21,9 @@ export type FailureKind =
   | 'not-found'
   | 'validation'
   | 'too-large'
+  | 'rate-limited'
   | 'unsupported-encoding'
+  | 'ineligible'
   | 'not-yet-allowed'
   | 'conflict'
   | 'unavailable'
@@ -61,16 +63,20 @@ export type ReviewService = {
   ) => Promise<Review>;
   archive: (id: string, signal: AbortSignal) => Promise<void>;
 };
-// SCAFFOLD [Phong / Hùng]: same-origin authenticated transport; honor signal/cache/redirect.
+type ReviewMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+// Same-origin authenticated transport; honor signal/cache/redirect.
 export type ReviewTransport = (
   path: string,
-  init: RequestInit & { signal: AbortSignal },
+  init: RequestInit & { method: ReviewMethod; signal: AbortSignal },
 ) => Promise<Response>;
-// SCAFFOLD [Vinh / Hùng, #100]: trusted evidence, not a new browser HTTP operation.
+// The normal portal never infers eligibility; the create request checks it on the server.
+export type ReviewEligibilityState =
+  'eligible' | 'ineligible' | 'check-on-publish';
 export type EligibilitySource = (
   bookingId: string,
   signal: AbortSignal,
-) => Promise<'eligible' | 'ineligible'>;
+) => Promise<ReviewEligibilityState>;
 export const failureKind = (error: unknown): FailureKind =>
   error instanceof ReviewFailure ? error.kind : 'unavailable';
 export function object(value: unknown): Record<string, unknown> {
@@ -204,7 +210,7 @@ export function createReviewService(
 ): ReviewService {
   async function request<T>(
     path: string,
-    method: string,
+    method: ReviewMethod,
     signal: AbortSignal,
     expected: number,
     decode: (v: unknown) => T,
@@ -250,11 +256,13 @@ export function createReviewService(
           if (response.redirected)
             throw new ReviewFailure(write ? 'uncertain' : 'invalid');
           if (
-            response.status === 422 &&
+            (response.status === 422 || response.status === 503) &&
             method === 'POST' &&
             path === '/api/reviews'
           ) {
-            let refusal = new ReviewFailure('validation');
+            let refusal = new ReviewFailure(
+              response.status === 422 ? 'validation' : 'uncertain',
+            );
             try {
               if (
                 response.headers
@@ -264,7 +272,22 @@ export function createReviewService(
                   .toLowerCase() === 'application/json'
               ) {
                 const value = object(await response.json());
-                if (value.code === 'REVIEW_NOT_YET_ALLOWED') {
+                if (
+                  response.status === 503 &&
+                  value.code === 'REVIEW_ELIGIBILITY_UNAVAILABLE' &&
+                  typeof value.message === 'string' &&
+                  typeof value.traceId === 'string'
+                ) {
+                  refusal = new ReviewFailure('unavailable');
+                } else if (
+                  response.status === 422 &&
+                  value.code === 'REVIEW_NOT_ALLOWED'
+                ) {
+                  refusal = new ReviewFailure('ineligible');
+                } else if (
+                  response.status === 422 &&
+                  value.code === 'REVIEW_NOT_YET_ALLOWED'
+                ) {
                   const date =
                     typeof value.message === 'string'
                       ? /^You can review from (\d{4}-\d{2}-\d{2})$/.exec(
@@ -279,6 +302,31 @@ export function createReviewService(
             }
             if (controller.signal.aborted) throw new ReviewFailure('uncertain');
             throw refusal;
+          }
+          if (write && response.status === 429) {
+            // The typed gateway response is a pre-dispatch refusal, not an unknown write.
+            let throttled = false;
+            try {
+              const retryAfter = response.headers.get('Retry-After') ?? '';
+              if (
+                /^[1-9]\d*$/.test(retryAfter) &&
+                response.headers
+                  .get('content-type')
+                  ?.split(';')[0]
+                  ?.trim()
+                  .toLowerCase() === 'application/json'
+              ) {
+                const value = object(await response.json());
+                throttled =
+                  value.code === 'RATE_LIMITED' &&
+                  typeof value.message === 'string' &&
+                  typeof value.traceId === 'string';
+              }
+            } catch {
+              // A bare or malformed 429 is not verified gateway evidence.
+            }
+            if (controller.signal.aborted) throw new ReviewFailure('uncertain');
+            throw new ReviewFailure(throttled ? 'rate-limited' : 'uncertain');
           }
           if (method === 'POST' || method === 'PATCH') {
             if (response.status === 413) throw new ReviewFailure('too-large');
