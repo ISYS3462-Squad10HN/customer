@@ -341,7 +341,7 @@ test('groups the existing Account actions by purpose', () => {
   const page = new DOMParser().parseFromString(markup, 'text/html');
   const groups = [...page.querySelectorAll('main section[aria-labelledby]')];
   expect(groups.map((group) => group.querySelector('h2')?.textContent)).toEqual(
-    ['Membership', 'Profile and security', 'Reviews', 'Administration'],
+    ['Membership', 'Profile', 'Reviews', 'Administration'],
   );
   expect(groups[0]?.querySelector('a')?.getAttribute('href')).toBe(
     '/account/premium',
@@ -349,7 +349,12 @@ test('groups the existing Account actions by purpose', () => {
   expect(groups[1]?.querySelector('a')?.getAttribute('href')).toBe(
     '/account/profile',
   );
-  expect(groups[1]?.querySelector('button')?.textContent).toBe('Sign out');
+  // Sign out ends the whole session, so it stands beside the page title and not in one group.
+  const buttons = [...page.querySelectorAll('main button')];
+  expect(buttons.map((button) => button.textContent)).toEqual(['Sign out']);
+  expect(buttons[0]?.previousElementSibling?.outerHTML).toBe(
+    '<h1>Account</h1>',
+  );
   expect(groups[2]?.querySelector('a')?.getAttribute('href')).toBe(
     '/account/reviews',
   );

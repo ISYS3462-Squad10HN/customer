@@ -6,7 +6,13 @@ import { validateSignIn } from './signInRules';
 import type { LocalLogin, SignInErrors } from './signInRules';
 
 export type SignInState =
-  | { status: 'editing'; errors: SignInErrors; message?: string }
+  | {
+      status: 'editing';
+      errors: SignInErrors;
+      message?: string;
+      /** The password was right, but the account still waits for activation. */
+      inactive?: { email?: string };
+    }
   | { status: 'submitting' | 'signed-in' };
 
 export type SignInFlow = Flow<SignInState> & {
@@ -103,7 +109,15 @@ export function createSignInFlow(
         });
         return;
       }
-      set({ status: 'editing', errors: {}, message: signInMessage(outcome) });
+      set({
+        status: 'editing',
+        errors: {},
+        message: signInMessage(outcome),
+        // A phone sign-in does not tell the browser which email the account has.
+        ...(outcome.kind === 'not-activated' && {
+          inactive: 'email' in input ? { email: input.email } : {},
+        }),
+      });
     },
   };
 }

@@ -204,12 +204,12 @@ test('reduced motion switches at once and keeps every form control', async () =>
   );
   expect(names).toEqual([
     'email',
+    'password',
+    'repeatPassword',
     'phone.dialCode',
     'phone.number',
     'countryOfResidence',
     'birthday',
     'passportNumber',
-    'password',
-    'repeatPassword',
   ]);
 });

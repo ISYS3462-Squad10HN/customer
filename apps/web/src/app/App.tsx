@@ -103,7 +103,7 @@ function SignOut({ signOut }: { signOut: SignOutRequest }) {
   return (
     <>
       <button
-        className="rs-button"
+        className="rs-button rs-button--primary portal-account__sign-out"
         type="button"
         // Stays focusable, so a failure is announced next to the focused control.
         aria-disabled={state === 'pending'}
@@ -114,6 +114,7 @@ function SignOut({ signOut }: { signOut: SignOutRequest }) {
           if (result !== true) setState(result || 'failed');
         }}
       >
+        <TravelIcon name="signOut" />
         {state === 'pending' ? 'Signing out…' : 'Sign out'}
       </button>
       {failed && (
@@ -158,7 +159,10 @@ function AccountLinks({
 }) {
   return (
     <section className="portal-page portal-account">
-      <h1>Account</h1>
+      <div className="portal-account__header">
+        <h1>Account</h1>
+        {signOut && <SignOut signOut={signOut} />}
+      </div>
       <div className="portal-account__groups">
         <AccountActionGroup
           title="Membership"
@@ -169,13 +173,12 @@ function AccountLinks({
           </PortalLink>
         </AccountActionGroup>
         <AccountActionGroup
-          title="Profile and security"
-          description="Edit your details or end this sign-in session."
+          title="Profile"
+          description="View or edit your details."
         >
           <PortalLink href="/account/profile" className="rs-button">
             Profile
           </PortalLink>
-          {signOut && <SignOut signOut={signOut} />}
         </AccountActionGroup>
         <AccountActionGroup
           title="Reviews"

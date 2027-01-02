@@ -13,6 +13,10 @@
   color: transparent;
 }
 
+.auth__resend {
+  margin-block-start: var(--rs-space-4);
+}
+
 .auth__success {
   display: inline-block;
   color: var(--rs-color-brand);

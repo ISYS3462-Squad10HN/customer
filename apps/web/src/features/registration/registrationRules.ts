@@ -20,16 +20,42 @@ export type ProfileDetails = Pick<
 // The same names the API uses in ApiError details, in the order the form shows them.
 export const registrationFields = [
   'email',
+  'password',
+  'repeatPassword',
   'phone.dialCode',
   'phone.number',
   'countryOfResidence',
   'birthday',
   'passportNumber',
-  'password',
-  'repeatPassword',
 ] as const;
 export type RegistrationField = (typeof registrationFields)[number];
 export type FieldErrors = Partial<Record<RegistrationField, string>>;
+
+/** The sign-up form asks for these one step at a time. */
+export const registrationSteps: readonly {
+  title: string;
+  fields: readonly RegistrationField[];
+}[] = [
+  {
+    title: 'Email and password',
+    fields: ['email', 'password', 'repeatPassword'],
+  },
+  {
+    title: 'Phone and country',
+    fields: ['phone.dialCode', 'phone.number', 'countryOfResidence'],
+  },
+  { title: 'About you', fields: ['birthday', 'passportNumber'] },
+];
+
+/** The first field of a step with a problem. */
+export function problemIn(step: number, errors: FieldErrors) {
+  return registrationSteps[step]!.fields.find((field) => errors[field]);
+}
+
+/** The first step with a problem, or -1. */
+export function stepWithError(errors: FieldErrors) {
+  return registrationSteps.findIndex((_, step) => problemIn(step, errors));
+}
 
 export function isRegistrationField(
   value: unknown,
