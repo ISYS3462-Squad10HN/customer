@@ -383,6 +383,97 @@ class PollTests(unittest.TestCase):
         self.assertFalse((self.path / C).exists())
 
 
+class ControllerDiagnostics(unittest.TestCase):
+    def run_main(self, environment, *, argv=None, read_error=None, poll_effect=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (patch.dict(os.environ, environment, clear=True),
+              patch.object(sys, "argv", argv or ["testing_poll", "--workflow-id", str(ID),
+                                                  "--state-dir", "synthetic-fixture"]),
+              patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", stderr),
+              patch.object(Path, "read_text", return_value="synthetic-fixture-token",
+                           side_effect=read_error),
+              patch.object(testing_poll, "locked", return_value=suppress()),
+              patch.object(testing_poll, "poll", side_effect=poll_effect) as run):
+            try:
+                code = testing_poll.main()
+            except SystemExit as error:
+                code = error.code
+        return code, stdout.getvalue(), stderr.getvalue(), run.call_count
+
+    def test_setup_failures_are_bounded_and_do_not_start_a_poll(self):
+        audit = {"ROOMSCANNER_PUBLIC_SOURCE_AUDITED": "true"}
+        credential_env = dict(audit, CREDENTIALS_DIRECTORY="private-fixture-path")
+        cases = [({}, None, None, 1, "public-source-gate"),
+                 (audit, None, None, 1, "credential-setup"),
+                 (credential_env, None, FileNotFoundError("private-fixture-path"), 1, "credential-setup"),
+                 (audit, ["testing_poll", "--workflow-id", "secret-fixture"], None, 2, "arguments")]
+        for environment, argv, read_error, expected, stage in cases:
+            with self.subTest(stage=stage):
+                code, stdout, stderr, calls = self.run_main(environment, argv=argv, read_error=read_error)
+                self.assertEqual((code, stdout, calls), (expected, "", 0))
+                self.assertIn("Testing controller refused; stage=" + stage + "\n", stderr)
+                self.assertNotIn("private-fixture", stderr)
+                self.assertNotIn("secret-fixture", stderr)
+                self.assertNotIn("Traceback", stderr)
+
+    def test_process_boundary_never_forwards_unknown_exception_or_waiting_text(self):
+        env = {"ROOMSCANNER_PUBLIC_SOURCE_AUDITED": "true", "CREDENTIALS_DIRECTORY": "fixture"}
+        secret = "https://signed-storage.example.invalid/private-fixture-token"
+        code, stdout, stderr, calls = self.run_main(env, poll_effect=RuntimeError(secret))
+        self.assertEqual((code, stdout, calls), (1, "", 1))
+        self.assertEqual(stderr, "testing rollout refused; the previous successful checkpoint remains authoritative\n"
+                                 "Testing controller refused; stage=controller-startup\n")
+        for error, expected in [(Pending(secret), "waiting: release pending\n"),
+                                (Pending("latest canonical attempt for this exact main is not green"),
+                                 "waiting: latest canonical attempt for this exact main is not green\n"),
+                                (BlockingIOError(secret), "waiting: controller lock or local resource busy\n")]:
+            with self.subTest(expected=expected):
+                code, stdout, stderr, calls = self.run_main(env, poll_effect=error)
+                self.assertEqual((code, stdout, stderr, calls), (0, expected, "", 1))
+
+    def test_artifact_and_transport_stages_do_not_advance_on_failure(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for injected_stage, failing in [("artifact-download", "download"),
+                                             ("artifact-verification", "materialize"),
+                                             ("transport-apply", "submit")]:
+                with self.subTest(stage=injected_stage):
+                    api = API()
+                    api.add(C, A, WEB, 10)
+                    def transport(*args):
+                        if args == ("--current",):
+                            return A
+                        if failing == "submit":
+                            raise Refused("synthetic private transport details")
+                        self.fail("artifact failure must not reach transport submission")
+                    sign = Mock(side_effect=lambda _, __, dst: dst.write_bytes(b"synthetic signature"))
+                    error = OSError("synthetic private details")
+                    selected = patch.object(api, "download", side_effect=error) if failing == "download" else (
+                        patch.object(testing_poll, "materialize", side_effect=error) if failing == "materialize"
+                        else suppress())
+                    with selected, self.assertRaises((Refused, OSError)):
+                        poll(api, ID, transport, root, root / "unused-key", sign)
+                    self.assertEqual(testing_poll.CONTROLLER_STAGE, injected_stage)
+                    if failing != "submit":
+                        sign.assert_not_called()
+
+    def test_digest_and_subprocess_outputs_remain_private(self):
+        github = testing_poll.Github("synthetic-fixture-token")
+        with TemporaryDirectory() as temp:
+            archive = Path(temp) / "fixture.zip"
+            with patch.object(github.client, "open", return_value=io.BytesIO(b"synthetic")):
+                with self.assertRaisesRegex(Refused, "digest mismatch"):
+                    github.download({"id": 1, "digest": "sha256:" + "0" * 64}, archive)
+            self.assertEqual(testing_poll.CONTROLLER_STAGE, "artifact-digest")
+        with patch.object(testing_poll.subprocess, "check_output", return_value=A) as runner:
+            self.assertEqual(testing_poll.transport_cmd("--current"), A)
+            self.assertEqual(runner.call_args.kwargs["stderr"], subprocess.PIPE)
+        with patch.object(testing_poll.subprocess, "run") as signer:
+            testing_poll.sign_manifest("unused-key", "unused-data", "unused-signature")
+            self.assertTrue(signer.call_args.kwargs["capture_output"])
+            self.assertTrue(signer.call_args.kwargs["check"])
+
+
 class OperatorDiagnostics(unittest.TestCase):
     def test_only_first_framed_allowlisted_adapter_stage_reaches_operator_stderr(self):
         stderr = io.StringIO()

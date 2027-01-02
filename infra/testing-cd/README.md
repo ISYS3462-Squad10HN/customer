@@ -274,6 +274,15 @@ ancestor, not the last push, and runs the existing path-sensitive CI planner.
 Only changed app images are built and scanned. First build, invalid/missing
 ancestor or explicit recovery does a full build. The public workflow emits
 only existing CI artifact types and non-private workflow job metadata.
+The controller journal records a fixed refusal stage (argument/audit setup,
+credential provisioning, workflow/source proof, artifact selection/download/digest,
+verification, signing, or transport/current confirmation) in addition to the
+existing generic result. The stage is advisory only; no exception text, credential,
+child output or signed storage URL is forwarded. An existing operator may use this
+to locate the next protected check. It is not a delivery receipt or a permission to
+bypass it. Update the external pull controller only through its existing reviewed
+maintenance boundary and only when Testing is already on latest main.
+
 The controller verifies latest protected main, trusted workflow/run/attempt,
 ancestor chain, archive ZIP digest, inner checksum, Docker identity and
 labels. It reads the checkpoint from the guest, transfers only changed
