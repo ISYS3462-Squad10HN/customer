@@ -76,6 +76,11 @@ configuration change is verified.
    Verify an unavailable eligibility service hides the item and retries
    delivery. Record only synthetic IDs and status evidence.
 
+The overlay replaces the default Redis readiness check with the opt-in
+`revocationStore` check. It issues only `EXISTS` on a synthetic revocation
+key, with a two-second timeout. A missing response or Redis error makes
+readiness fail. The reader keeps its restricted ACL and cannot run `INFO`.
+
 ## Rollback
 
 Under the deployment lock, mark the configuration pending and remove the

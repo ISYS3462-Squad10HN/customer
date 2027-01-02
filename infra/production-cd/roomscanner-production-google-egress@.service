@@ -1,0 +1,19 @@
+# Reviewed template; no installation or activation is implied.
+[Unit]
+Description=RoomScanner Production Google-only TLS egress receiver (%i)
+Requires=roomscanner-production-google-egress@%i.socket
+After=roomscanner-production-google-egress@%i.socket
+
+[Service]
+User=rs-production-google
+EnvironmentFile=/etc/roomscanner-production/google-oauth-egress-%i.env
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/roomscanner-production-google-relay.py egress --link-interface ${GOOGLE_LINK_INTERFACE} --link-local ${GOOGLE_LINK_LOCAL} --link-peer ${GOOGLE_LINK_PEER} --link-port ${GOOGLE_LINK_PORT}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=16

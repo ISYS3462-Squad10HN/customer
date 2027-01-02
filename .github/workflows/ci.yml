@@ -39,7 +39,8 @@ jobs:
   plan:
     name: Select affected components
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The final isolated Google fixture may need the existing pinned Docker provisioning.
+    timeout-minutes: 10
     outputs:
       java: ${{ steps.select.outputs.java }}
       web: ${{ steps.select.outputs.web }}
@@ -66,6 +67,7 @@ jobs:
           python3 -B infra/testing-cd/test_mail_sink.py
           python3 -B infra/testing-cd/test_mail_truststore.py
           python3 -B infra/testing-cd/test_engagement_redis_acl.py
+          python3 -B infra/testing-cd/test_google_oauth_relay.py
           python3 -B scripts/deploy/testing/test_rehearsal_ledger.py -v
           python3 -B verification/test_testing_rehearsal_observations.py -v
           python3 -B verification/test_testing_rehearsal_model.py -v
@@ -80,11 +82,21 @@ jobs:
           python3 -B infra/production-cd/test_sandbox_mail.py
           python3 -B infra/production-cd/test_sandbox_stripe.py
           python3 -B scripts/release/test_native_prerequisite.py -v
+          python3 -B scripts/release/test_production_google_oauth_config.py -v
+          bash scripts/release/test_native_google_oauth.sh
           python3 -B scripts/release/test_release_smoke.py
           python3 -B scripts/release/test_production_public_smoke.py
           bash scripts/release/deploy.test.sh
           bash scripts/release/deploy-infra-policy.test.sh
           python3 -B scripts/release/test-verify-bootstrap-set.py -v
+      # Last Docker step: provision only this disposable runner after the existing release checks.
+      - name: Recreate the isolated Google OAuth network fixture
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
+        run: |
+          bash scripts/ci/prepare-docker.sh
+          docker --host unix:///var/run/docker.sock pull busybox:1.37.0
+          python3 -B scripts/deploy/testing/test_google_oauth_docker.py
       - name: Calculate an affected-component plan
         id: select
         run: node scripts/ci/plan.mjs
@@ -407,6 +419,8 @@ jobs:
           WEB_PUBLISHED_AT: ${{ github.event.release.published_at }}
           WEB_REVISION: ${{ github.sha }}
           VITE_TESTING_MARKETS: ${{ inputs.testing_discovery_fixture && 'true' || 'false' }}
+          # Off until Google sign-in is ready on Testing (#20). Releases keep the button hidden.
+          VITE_SSO_GOOGLE: ${{ inputs.testing_discovery_fixture == true && vars.ROOMSCANNER_TESTING_GOOGLE_SIGN_IN == 'true' && 'true' || 'false' }}
           VITE_LOCAL_ROOM_MEDIA_SCOPE: ${{ steps.web_media.outputs.local }}
           VITE_PMS_ROOM_MEDIA_ORIGINS: ${{ steps.web_media.outputs.shared }}
         run: npm run build

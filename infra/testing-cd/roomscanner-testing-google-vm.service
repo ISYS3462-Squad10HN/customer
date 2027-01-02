@@ -1,0 +1,18 @@
+[Unit]
+Description=RoomScanner Testing Identity Google TLS VM adapter
+Requires=roomscanner-testing-google-vm.socket
+After=roomscanner-testing-google-vm.socket
+
+[Service]
+User=rs-testing-google
+EnvironmentFile=/etc/roomscanner-testing/google-oauth-vm.env
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/roomscanner-testing-google-relay.py vm --identity-bridge ${GOOGLE_IDENTITY_BRIDGE} --identity-bind ${GOOGLE_IDENTITY_BIND} --identity-peer ${GOOGLE_IDENTITY_PEER} --link-interface ${GOOGLE_LINK_INTERFACE} --link-local ${GOOGLE_LINK_LOCAL} --link-peer ${GOOGLE_LINK_PEER} --link-port ${GOOGLE_LINK_PORT}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=32M
+TasksMax=8

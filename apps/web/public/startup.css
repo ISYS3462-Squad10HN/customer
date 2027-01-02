@@ -1,0 +1,45 @@
+/* First paint while the portal loads. React replaces the content when it renders.
+   The colours and font mirror the tokens in src/shared/ui/styles.css. */
+.startup {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  padding-inline: 1rem;
+  text-align: center;
+  background: #eff5f4;
+  color: #476071;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  /* A start under 0.8s replaces it before it would appear. */
+  animation: startup-appear 0.3s ease 0.8s both;
+}
+
+.startup p {
+  margin: 0;
+}
+
+noscript .startup {
+  animation: none;
+}
+
+@media (scripting: none) {
+  #root > .startup {
+    display: none;
+  }
+}
+
+@keyframes startup-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup {
+    animation-duration: 0s;
+  }
+}

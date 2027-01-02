@@ -101,12 +101,9 @@ export function TripDetails({
   useLayoutEffect(() => {
     if (error === 'unauthorized') onUnauthorized();
   }, [error, onUnauthorized]);
+  // Only the retained status is busy while a read runs, so the heading stays live.
   return (
-    <section
-      className="trips-panel"
-      aria-label="Order details"
-      aria-busy={loading}
-    >
+    <section className="trips-panel" aria-label="Order details">
       <div className="trips-heading">
         <h2 ref={heading} tabIndex={-1}>
           Order details
@@ -115,10 +112,13 @@ export function TripDetails({
           Close details
         </button>
       </div>
-      {loading && <LoadingState label="Checking latest order status…" />}
+      <LoadingState loading={loading} label="Checking latest order status…" />
       {error && <ReadStatus error={error} retry={refresh} />}
       {retainedValue && (
-        <div className="trips-retained-details">
+        <div
+          className="trips-retained-details"
+          aria-busy={loading || undefined}
+        >
           <p>Showing the last valid order status.</p>
           <h3>{retainedValue.providerName || 'Accommodation'}</h3>
           <BookingStates booking={retainedValue} />

@@ -241,6 +241,23 @@ test('moves focus to the first error, then to the result', async () => {
   expect(host.querySelector('a[href="/sign-in"]')).not.toBeNull();
 });
 
+test('announces a pending change from outside the busy form', async () => {
+  let finish: (outcome: ResetOutcome) => void = () => undefined;
+  const flow = createResetFlow(
+    {
+      confirm: () => new Promise<ResetOutcome>((resolve) => (finish = resolve)),
+    },
+    token,
+    () => undefined,
+  );
+  await act(async () => root.render(<ResetPasswordView flow={flow} />));
+  await submit({ password, repeatPassword: password });
+  const status = host.querySelector('p.registration__live[role="status"]');
+  expect(status?.textContent).toBe('Saving your new password.');
+  expect(status?.closest('[aria-busy]')).toBeNull();
+  await act(async () => finish({ kind: 'changed' }));
+});
+
 test.each([
   ['an expired link', { kind: 'gone' as const }, 'Link no longer works'],
   ['a refused link', { kind: 'malformed' as const }, 'Link not recognised'],

@@ -55,6 +55,31 @@ class Routing(unittest.TestCase):
         self.env["ROOMSCANNER_TESTING_ENABLED"] = "false"
         self.assertEqual(choose_base(self.env, docs, self.never), (True, ""))
 
+    def test_root_changelog_refresh_skips_only_the_reviewed_documentation_scope(self):
+        changelog = self.commit("CHANGELOG.md")
+        self.assertEqual(choose_base(self.env, changelog, self.never), (True, ""))
+        self.env["ROOMSCANNER_TESTING_FULL"] = "false"
+        self.assertEqual(choose_base(self.env, changelog, self.never), (True, ""))
+        self.env["ROOMSCANNER_TESTING_ENABLED"] = "false"
+        self.assertEqual(choose_base(self.env, changelog, self.never), (True, ""))
+        self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+        self.assertEqual(choose_base(self.env, changelog, self.never), (False, ""))
+
+    def test_changelog_mixed_with_runtime_or_unknown_file_never_skips(self):
+        self.commit("CHANGELOG.md")
+        app = self.commit("apps/web/src/app.ts")
+        self.assertFalse(documentation_only(self.base, app))
+        self.assertEqual(choose_base(self.env, app, self.never), (False, ""))
+        self.env["CI_PUSH_BEFORE"] = app
+        self.commit("CHANGELOG.md")
+        unknown = self.commit("unknown/CHANGELOG.md")
+        self.assertFalse(documentation_only(app, unknown))
+
+    def test_runtime_rename_into_changelog_cannot_hide_a_deletion(self):
+        self.git("mv", "apps/web/src/app.ts", "CHANGELOG.md")
+        self.git("commit", "-qm", "remove runtime input")
+        self.assertFalse(documentation_only(self.base, self.git("rev-parse", "HEAD")))
+
     def test_real_app_or_workflow_changes_remain_forced_full(self):
         docs = self.commit("docs/api/M2-Feature-Audit.md")
         self.env["CI_PUSH_BEFORE"] = docs
@@ -66,7 +91,8 @@ class Routing(unittest.TestCase):
 
     def test_rebound_uses_earlier_green_proof_not_skipped_docs_head(self):
         app_pending = self.commit("services/commerce-service/src/main/App.java")
-        docs_head = self.commit("docs/api/M2-Feature-Audit.md")
+        self.commit("docs/api/M2-Feature-Audit.md")
+        docs_head = self.commit("CHANGELOG.md")
         self.env["CI_PUSH_BEFORE"] = app_pending
         self.assertEqual(choose_base(self.env, docs_head, self.never), (True, ""))
         rebound = self.commit("apps/web/src/app.ts")

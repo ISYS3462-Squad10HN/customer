@@ -35,4 +35,21 @@ class FixturePmsConfiguration {
     return FixtureProviderPortalConfiguration.bookingLink(
         FixturePmsBookings::new, properties, USER, password);
   }
+
+  /** Proposed rating exchanges stay off until their Testing-only topics and ACLs exist. */
+  @Bean
+  @ConditionalOnProperty(name = "fixture.pms-ratings", havingValue = "true")
+  FixturePmsRatings fixturePmsRatings() {
+    return new FixturePmsRatings();
+  }
+
+  @Bean
+  @ConditionalOnProperty(name = "fixture.pms-ratings", havingValue = "true")
+  ConcurrentMessageListenerContainer<String, byte[]> fixturePmsRatingsListener(
+      FixturePmsRatings ratings,
+      KafkaProperties properties,
+      @Value("${fixture.pms-kafka-password:}") String password) {
+    return FixtureProviderPortalConfiguration.listen(
+        ratings, properties, USER, password, "roomscanner.pms.fixture.ratings");
+  }
 }
